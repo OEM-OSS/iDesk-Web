@@ -198,11 +198,12 @@ it('clears a relay field saved before it had any effect, once, on a bundled inst
     Setting::put('relay_server', 'stale.example.com:21117');
     Setting::put('relay_servers', json_encode([['address' => 'relay.example.com:21117', 'geo' => '']]));
 
-    config(['idesk.embedded_server' => false]);
+    // This shipped migration still reads the legacy key exposed by config/cortendesk.php.
+    config(['cortendesk.embedded_server' => false]);
     $migration->up();
     expect(DB::table('settings')->where('key', 'relay_server')->value('value'))->toBe('stale.example.com:21117');
 
-    config(['idesk.embedded_server' => true]);
+    config(['cortendesk.embedded_server' => true]);
     $migration->up();
     expect(DB::table('settings')->where('key', 'relay_server')->exists())->toBeFalse()
         ->and(DB::table('settings')->where('key', 'relay_servers')->exists())->toBeTrue();
