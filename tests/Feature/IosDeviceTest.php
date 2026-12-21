@@ -20,7 +20,7 @@ function iosDevice(string $id, string $os): Device
 }
 
 beforeEach(function () {
-    config(['cortendesk.native_webclient' => true, 'cortendesk.webclient_url' => 'https://web.example.com/']);
+    config(['idesk.native_webclient' => true, 'idesk.webclient_url' => 'https://web.example.com/']);
     $this->admin = User::factory()->admin()->create();
 });
 

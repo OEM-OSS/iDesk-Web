@@ -128,7 +128,7 @@ return [
         'emailTrustedDeviceDays' => 'güvenilir tarayıcı süresi (gün)',
         'entryAlias' => 'takma ad',
         'entryNote' => 'not',
-        'entryRustdeskId' => 'RustDesk ID',
+        'entryRustdeskId' => 'iDesk ID',
         'expiresDays' => 'geçerlilik süresi (gün)',
         'file' => 'dosya',
         'formConfirmationTimeout' => 'doğrulama zaman aşımı',

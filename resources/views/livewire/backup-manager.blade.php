@@ -208,7 +208,7 @@
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label">{{ __('backups.directory') }}</label>
-                                    <input type="text" class="form-control" wire:model="ftpPath" placeholder="backups/cortendesk" @disabled(! $canManage)>
+                                    <input type="text" class="form-control" wire:model="ftpPath" placeholder="backups/idesk" @disabled(! $canManage)>
                                     <div class="form-text">{{ __('backups.created_if_missing_relative_to') }}</div>
                                 </div>
                                 <div class="col-12">
@@ -238,7 +238,7 @@
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label">{{ __('backups.folder_prefix') }}</label>
-                                    <input type="text" class="form-control" wire:model="s3Prefix" placeholder="cortendesk" @disabled(! $canManage)>
+                                    <input type="text" class="form-control" wire:model="s3Prefix" placeholder="idesk" @disabled(! $canManage)>
                                 </div>
                                 <div class="col-sm-6">
                                     <label class="form-label">{{ __('backups.access_key_id') }}</label>

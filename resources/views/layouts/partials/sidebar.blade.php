@@ -2,10 +2,10 @@
 
     <a href="{{ route('overview') }}" class="rd-sidebar-logo">
         <span class="rd-logo-lg">
-            <img src="{{ asset('assets/images/cortendesk-logo-light.svg') }}" alt="CortenDesk" height="24"/>
+            <img src="{{ asset('assets/images/idesk-logo-light.svg') }}" alt="iDesk" height="24"/>
         </span>
         <span class="rd-logo-sm">
-            <img src="{{ asset('assets/images/cortendesk-sm.svg') }}" alt="CortenDesk" height="52" class="mx-auto d-block"/>
+            <img src="{{ asset('assets/images/idesk-sm.svg') }}" alt="iDesk" height="52" class="mx-auto d-block"/>
         </span>
     </a>
 
@@ -63,16 +63,16 @@
                 </li>
             @endif
 
-            @if (config('cortendesk.native_webclient'))
+            @if (config('idesk.native_webclient'))
                 <li class="rd-nav-item">
-                    <a href="{{ route('webclient') }}" target="cortendesk-webclient" rel="noopener" class="rd-nav-link">
+                    <a href="{{ route('webclient') }}" target="idesk-webclient" rel="noopener" class="rd-nav-link">
                         <i class="ri-global-line"></i>
                         <span> {{ __('common.web_client') }} </span>
                     </a>
                 </li>
-            @elseif (config('cortendesk.webclient_url'))
+            @elseif (config('idesk.webclient_url'))
                 <li class="rd-nav-item">
-                    <a href="{{ config('cortendesk.webclient_url') }}" target="_blank" rel="noopener" class="rd-nav-link">
+                    <a href="{{ config('idesk.webclient_url') }}" target="_blank" rel="noopener" class="rd-nav-link">
                         <i class="ri-global-line"></i>
                         <span> {{ __('common.web_client') }} </span>
                     </a>
@@ -165,7 +165,7 @@
                 </li>
 
                 @php
-                    $rdgenUrl = \App\Models\Setting::get('rdgen_url', config('cortendesk.rdgen_url'));
+                    $rdgenUrl = \App\Models\Setting::get('rdgen_url', config('idesk.rdgen_url'));
                 @endphp
                 @if ($rdgenUrl)
                     <li class="rd-nav-item">
@@ -180,14 +180,12 @@
 
     </div>
 
-    {{-- Pinned under the scrolling menu: the sponsor link for everyone, then
-         the release status for whoever can act on it. --}}
+    {{-- Project feedback is public. Only settings users see the release status. --}}
     <div class="rd-sidebar-foot">
-        <a href="https://cortendesk.com/sponsor" target="_blank" rel="noopener" class="rd-nav-link rd-sidebar-sponsor"
-           title="{{ __('nav.sponsor_cortendesk_title') }}">
-            <i class="ri-heart-3-line"></i>
-            <span>{{ __('nav.sponsor_cortendesk') }}</span>
-            <i class="ri-arrow-right-up-line rd-sidebar-sponsor-ext"></i>
+        <a href="https://github.com/OEM-OSS/iDesk-Web/issues" target="_blank" rel="noopener noreferrer" class="rd-nav-link rd-sidebar-feedback">
+            <i class="ri-feedback-line"></i>
+            <span>{{ __('nav.feedback') }}</span>
+            <i class="ri-arrow-right-up-line rd-sidebar-feedback-ext"></i>
         </a>
 
         @if ($canSettings)
@@ -200,7 +198,7 @@
             @endphp
             <div class="rd-sidebar-version">
                 <button type="button" class="rd-sidebar-version-num" data-bs-toggle="modal" data-bs-target="#rd-about"
-                        title="{{ __('nav.about_cortendesk') }}">v{{ config('cortendesk.api_version') }}</button>
+                        title="{{ __('nav.about_cortendesk') }}">v{{ config('idesk.api_version') }}</button>
                 {{-- With the update check off there is nothing to report. With an
                      upgrade out, the badge says it. --}}
                 @if (\App\Support\UpdateChecker::enabled() && ! $rdUpgrade)

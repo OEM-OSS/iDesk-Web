@@ -198,7 +198,7 @@ it('validates the salt', function () {
 
 it('can be switched off', function () {
     escrowBook($this->owner);
-    config(['cortendesk.webclient_address_book_passwords' => false]);
+    config(['idesk.webclient_address_book_passwords' => false]);
 
     askPassword($this->owner)->assertNotFound();
 });

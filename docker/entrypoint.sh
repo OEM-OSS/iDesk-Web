@@ -1,5 +1,5 @@
 #!/bin/sh
-# CortenDesk container bootstrap: bring up the ID server and relay, render the
+# iDesk container bootstrap: bring up the ID server and relay, render the
 # nginx config, ensure APP_KEY and database exist, migrate, cache, then hand
 # off to supervisord.
 set -e
@@ -7,7 +7,9 @@ cd /app
 
 # artisan switches to www-data when run as root in this image (see artisan);
 # the setup below needs root. Unset again before supervisord starts.
-export CORTENDESK_AS_ROOT=1
+export IDESK_AS_ROOT=1
+. /app/docker/installation.sh
+idesk_import_settings
 
 _is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
@@ -29,8 +31,8 @@ if _is_uint "$_fd_soft" && [ "$_fd_soft" -lt "$_fd_want" ]; then
 fi
 FD_LIMIT="$(ulimit -Sn)"
 if _is_uint "$FD_LIMIT" && [ "$FD_LIMIT" -lt 4096 ]; then
-    echo "[cortendesk] WARNING: only $FD_LIMIT open files allowed (hard limit $_fd_hard)."
-    echo "[cortendesk]          Larger fleets need more: docker run --ulimit nofile=65536:65536"
+    echo "[idesk] WARNING: only $FD_LIMIT open files allowed (hard limit $_fd_hard)."
+    echo "[idesk]          Larger fleets need more: docker run --ulimit nofile=65536:65536"
 fi
 
 # --- console port ------------------------------------------------------------
@@ -38,14 +40,14 @@ fi
 # belong to the ID server and relay, so those are refused. A bad value stops
 # the container: falling back to 8080 would leave the console unreachable on
 # the port the operator mapped, and the healthcheck would probe the wrong one.
-CORTENDESK_HTTP_PORT="${CORTENDESK_HTTP_PORT:-8080}"
-if ! _is_uint "$CORTENDESK_HTTP_PORT" || [ "$CORTENDESK_HTTP_PORT" -lt 1 ] \
-    || [ "$CORTENDESK_HTTP_PORT" -gt 65535 ] || [ "$CORTENDESK_HTTP_PORT" -eq 9000 ] \
-    || { [ "$CORTENDESK_HTTP_PORT" -ge 21115 ] && [ "$CORTENDESK_HTTP_PORT" -le 21119 ]; }; then
-    echo "[cortendesk] CORTENDESK_HTTP_PORT='$CORTENDESK_HTTP_PORT' is not usable: pick 1-65535, not 9000 or 21115-21119" >&2
+IDESK_HTTP_PORT="${IDESK_HTTP_PORT:-8080}"
+if ! _is_uint "$IDESK_HTTP_PORT" || [ "$IDESK_HTTP_PORT" -lt 1 ] \
+    || [ "$IDESK_HTTP_PORT" -gt 65535 ] || [ "$IDESK_HTTP_PORT" -eq 9000 ] \
+    || { [ "$IDESK_HTTP_PORT" -ge 21115 ] && [ "$IDESK_HTTP_PORT" -le 21119 ]; }; then
+    echo "[idesk] IDESK_HTTP_PORT='$IDESK_HTTP_PORT' is not usable: pick 1-65535, not 9000 or 21115-21119" >&2
     exit 1
 fi
-export CORTENDESK_HTTP_PORT
+export IDESK_HTTP_PORT
 
 # --- log level ---------------------------------------------------------------
 # One knob for the console (LOG_LEVEL), hbbs/hbbr (RUST_LOG) and php-fpm's
@@ -54,15 +56,15 @@ export CORTENDESK_HTTP_PORT
 # word there silences them, so map onto those. Their debug is limited to the
 # servers' own modules: a global debug adds HTTP client chatter every 5 seconds.
 _fpm_access=/proc/self/fd/2
-if [ -n "${CORTENDESK_LOG_LEVEL:-}" ]; then
-    _ll="$(echo "$CORTENDESK_LOG_LEVEL" | tr 'A-Z' 'a-z')"
+if [ -n "${IDESK_LOG_LEVEL:-}" ]; then
+    _ll="$(echo "$IDESK_LOG_LEVEL" | tr 'A-Z' 'a-z')"
     case "$_ll" in
-        debug)                    _rl=info,hbbs=debug,hbbr=debug,hbb_common=debug ;;
+        debug)                    _rl=info,idesk_server=debug,idesk_hbbs=debug,idesk_hbbr=debug,hbbs=debug,hbbr=debug,hbb_common=debug ;;
         info|notice)              _rl=info ;;
         warn|warning)             _ll=warning; _rl=warn ;;
         error|critical|alert|emergency) _rl=error ;;
         *)
-            echo "[cortendesk] WARNING: CORTENDESK_LOG_LEVEL='$CORTENDESK_LOG_LEVEL' is not one of debug, info, notice, warning, error, critical; ignoring it"
+            echo "[idesk] WARNING: IDESK_LOG_LEVEL='$IDESK_LOG_LEVEL' is not one of debug, info, notice, warning, error, critical; ignoring it"
             _ll="" ;;
     esac
     if [ -n "$_ll" ]; then
@@ -83,16 +85,27 @@ chown www-data:www-data /data
 
 # --- the embedded ID server and relay ----------------------------------------
 # hbbs and hbbr run in this container by default. Set
-# CORTENDESK_EMBEDDED_SERVER=false to leave them out and point the console at
+# IDESK_EMBEDDED_SERVER=false to leave them out and point the console at
 # servers you run yourself.
-RD_DIR=/data/rustdesk
 
-case "${CORTENDESK_EMBEDDED_SERVER:-true}" in
+case "${IDESK_EMBEDDED_SERVER:-true}" in
     0|false|FALSE|no|NO|off|OFF) EMBEDDED=0 ;;
     *)                           EMBEDDED=1 ;;
 esac
 # Normalised for the console's config, which reads it as a boolean.
-if [ "$EMBEDDED" = 1 ]; then export CORTENDESK_EMBEDDED_SERVER=true; else export CORTENDESK_EMBEDDED_SERVER=false; fi
+if [ "$EMBEDDED" = 1 ]; then export IDESK_EMBEDDED_SERVER=true; else export IDESK_EMBEDDED_SERVER=false; fi
+idesk_select_storage /data
+# A restarted container may have cached the previous paths or credentials.
+rm -f /app/bootstrap/cache/config.php
+if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
+    APP_KEY="$(cat /data/.app_key)"
+    export APP_KEY
+fi
+# A wrong external schema must not become a fresh console during an upgrade.
+if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ]; then
+    php artisan migrate:status --no-interaction >/dev/null ||
+        idesk_error 'Cannot find an existing migration history. Check the database and its availability before upgrading.'
+fi
 
 # The public address clients use to reach this host. Everything below is
 # derived from it, so a single APP_URL is enough for a working deployment.
@@ -120,25 +133,27 @@ if [ "$EMBEDDED" = 1 ]; then
         if [ -f "$RD_DIR/$_f.restore" ]; then
             mv -f "$RD_DIR/$_f.restore" "$RD_DIR/$_f"
             [ "$_f" = db_v2.sqlite3 ] && rm -f "$RD_DIR/db_v2.sqlite3-wal" "$RD_DIR/db_v2.sqlite3-shm"
-            echo "[cortendesk] adopted restored $_f"
+            echo "[idesk] adopted restored $_f"
         fi
     done
 
-    # The private key from a Docker secret or any mounted file (#138). It
-    # wins over the one in the volume, restored ones included, on every boot.
-    if [ -n "${CORTENDESK_PRIVATE_KEY_FILE:-}" ]; then
-        if [ ! -r "$CORTENDESK_PRIVATE_KEY_FILE" ]; then
-            echo "[cortendesk] CORTENDESK_PRIVATE_KEY_FILE=$CORTENDESK_PRIVATE_KEY_FILE is not readable" >&2
+    # A mounted key must agree with the current or restored identity.
+    if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
+        if [ ! -r "$IDESK_PRIVATE_KEY_FILE" ]; then
+            echo "[idesk] IDESK_PRIVATE_KEY_FILE=$IDESK_PRIVATE_KEY_FILE is not readable" >&2
             exit 1
         fi
-        _sk="$(tr -d ' \r\n' < "$CORTENDESK_PRIVATE_KEY_FILE")"
+        _sk="$(tr -d ' \r\n' < "$IDESK_PRIVATE_KEY_FILE")"
         if [ "$(printf '%s' "$_sk" | base64 -d 2>/dev/null | wc -c)" -ne 64 ]; then
-            echo "[cortendesk] CORTENDESK_PRIVATE_KEY_FILE does not hold a RustDesk private key (base64 of 64 bytes, the content of id_ed25519)" >&2
+            echo "[idesk] IDESK_PRIVATE_KEY_FILE does not hold an iDesk private key (base64 of 64 bytes, the content of id_ed25519)" >&2
             exit 1
         fi
-        if [ "$(tr -d ' \r\n' 2>/dev/null < "$RD_DIR/id_ed25519")" != "$_sk" ]; then
+        if [ -s "$RD_DIR/id_ed25519" ] && [ "$(tr -d ' \r\n' < "$RD_DIR/id_ed25519")" != "$_sk" ]; then
+            idesk_error 'Mounted private key conflicts with the existing server identity.'
+        fi
+        if [ ! -s "$RD_DIR/id_ed25519" ]; then
             printf '%s' "$_sk" > "$RD_DIR/id_ed25519"
-            echo "[cortendesk] server private key taken from CORTENDESK_PRIVATE_KEY_FILE"
+            echo "[idesk] server private key taken from IDESK_PRIVATE_KEY_FILE"
         fi
         chmod 600 "$RD_DIR/id_ed25519"
         unset _sk
@@ -152,7 +167,7 @@ if [ "$EMBEDDED" = 1 ]; then
     if [ ! -f "$RD_DIR/id_ed25519" ]; then
         _n=0
         while [ "$_n" -lt 300 ]; do
-            _pair="$(cortendesk-utils genkeypair)"
+            _pair="$(idesk-utils genkeypair)"
             _pub="$(echo "$_pair" | awk '/Public Key:/ {print $3}')"
             _sec="$(echo "$_pair" | awk '/Secret Key:/ {print $3}')"
             case "$_pub" in
@@ -160,12 +175,16 @@ if [ "$EMBEDDED" = 1 ]; then
             esac
             break
         done
+        case "$_pub" in
+            ''|*[/:]*) idesk_error 'Could not generate a usable public key.' ;;
+        esac
+        [ -n "$_sec" ] || idesk_error 'Key generator returned no private key.'
         # No trailing newline: the key is compared byte for byte, and hbbs
         # writes these files the same way.
         printf '%s' "$_sec" > "$RD_DIR/id_ed25519"
         printf '%s' "$_pub" > "$RD_DIR/id_ed25519.pub"
         chmod 600 "$RD_DIR/id_ed25519"
-        echo "[cortendesk] generated the server key pair in $RD_DIR"
+        echo "[idesk] generated the server key pair in $RD_DIR"
     fi
 
     # hbbs takes its public key from the private key (the last 32 of its 64
@@ -175,102 +194,108 @@ if [ "$EMBEDDED" = 1 ]; then
     _derived="$(tr -d ' \r\n' < "$RD_DIR/id_ed25519" | base64 -d 2>/dev/null | tail -c 32 | base64 | tr -d '\n')"
     if [ "$(tr -d ' \r\n' < "$RD_DIR/id_ed25519" | base64 -d 2>/dev/null | wc -c)" -eq 64 ]; then
         if [ "$(tr -d ' \r\n' 2>/dev/null < "$RD_DIR/id_ed25519.pub")" != "$_derived" ]; then
-            [ -f "$RD_DIR/id_ed25519.pub" ] && echo "[cortendesk] WARNING: id_ed25519.pub did not match the private key; replaced it with the key hbbs uses"
+            [ -f "$RD_DIR/id_ed25519.pub" ] && echo "[idesk] WARNING: id_ed25519.pub did not match the private key; replaced it with the key hbbs uses"
             printf '%s' "$_derived" > "$RD_DIR/id_ed25519.pub"
         fi
     else
-        echo "[cortendesk] WARNING: $RD_DIR/id_ed25519 is not a valid private key; hbbs will refuse to start"
+        idesk_error 'Invalid server identity. Restore the original key before starting.'
     fi
 
     # Adopting a data directory from a separate hbbs/hbbr install: the files
     # arrive owned by root, and these processes do not run as root.
     chown -R www-data:www-data "$RD_DIR"
 
-    # The link between hbbs and the console (docs/server-link.md): hbbs pulls
+    # The link between hbbs and the console: hbbs pulls
     # the device policy with this secret and the console signs web client
     # tickets with it. Generated once into /data, like APP_KEY. hbbs reaches
     # the console over loopback through nginx.
-    if [ -z "${CORTENDESK_SERVER_SECRET:-}" ]; then
+    if [ -z "${IDESK_SERVER_SECRET:-}" ]; then
         if [ ! -s /data/.server_secret ]; then
             php -r 'echo bin2hex(random_bytes(32));' > /data/.server_secret
             chmod 600 /data/.server_secret
-            echo "[cortendesk] generated the server link secret (persisted in the /data volume)"
+            echo "[idesk] generated the server link secret (persisted in the /data volume)"
         fi
-        CORTENDESK_SERVER_SECRET="$(cat /data/.server_secret)"
+        IDESK_SERVER_SECRET="$(cat /data/.server_secret)"
     fi
-    export CORTENDESK_SERVER_SECRET
-    export CORTENDESK_CONSOLE_URL="${CORTENDESK_CONSOLE_URL:-http://127.0.0.1:$CORTENDESK_HTTP_PORT}"
+    export IDESK_SERVER_SECRET
+    export IDESK_CONSOLE_URL="${IDESK_CONSOLE_URL:-http://127.0.0.1:$IDESK_HTTP_PORT}"
 
     # What the console tells clients, and what hbbs tells them about the relay.
     # An explicit setting always wins; these only fill in the blanks.
-    export CORTENDESK_ID_SERVER="${CORTENDESK_ID_SERVER:-$HOST:21116}"
-    export CORTENDESK_RELAY_SERVER="${CORTENDESK_RELAY_SERVER:-$HOST:21117}"
-    export CORTENDESK_PUBLIC_KEY="${CORTENDESK_PUBLIC_KEY:-$(cat "$RD_DIR/id_ed25519.pub")}"
-    export RUSTDESK_RELAY_ADVERTISED="$CORTENDESK_RELAY_SERVER"
+    export IDESK_ID_SERVER="${IDESK_ID_SERVER:-$HOST:21116}"
+    export IDESK_RELAY_SERVER="${IDESK_RELAY_SERVER:-$HOST:21117}"
+    if [ -n "${IDESK_PUBLIC_KEY:-}" ] && [ "$IDESK_PUBLIC_KEY" != "$_derived" ]; then
+        idesk_error 'Advertised public key differs from this server identity. Check the mounted volume and IDESK_PUBLIC_KEY.'
+    fi
+    export IDESK_PUBLIC_KEY="$_derived"
+    # Older server images read only the legacy names.
+    export CORTENDESK_CONSOLE_URL="$IDESK_CONSOLE_URL" CORTENDESK_SERVER_SECRET="$IDESK_SERVER_SECRET"
+    if [ -n "${IDESK_POLICY_INTERVAL:-}" ]; then export CORTENDESK_POLICY_INTERVAL="$IDESK_POLICY_INTERVAL"; fi
+    export IDESK_RELAY_ADVERTISED="$IDESK_RELAY_SERVER"
     # The ws bridge is a loopback hop now, not a network one.
-    export RUSTDESK_WS_HOST="${RUSTDESK_WS_HOST:-127.0.0.1}"
+    export IDESK_WS_HOST="${IDESK_WS_HOST:-127.0.0.1}"
     # Whose X-Forwarded-For hbbs and hbbr believe for a WebSocket client: this
     # container's nginx. Add your proxy if it reaches 21118/21119 directly.
-    export CORTENDESK_WS_TRUSTED_PROXIES="${CORTENDESK_WS_TRUSTED_PROXIES:-127.0.0.1/32}"
+    export IDESK_WS_TRUSTED_PROXIES="${IDESK_WS_TRUSTED_PROXIES:-127.0.0.1/32}"
 
-    cp /etc/cortendesk/rustdesk-server.conf /etc/supervisor.d/rustdesk-server.conf
+    cp /etc/idesk/idesk-server.conf /etc/supervisor.d/idesk-server.conf
 
     case "$HOST" in
         localhost|127.0.0.1|"")
-            echo "[cortendesk] WARNING: APP_URL has no public hostname, so clients"
-            echo "[cortendesk]          will be told the relay is at '$HOST:21117'"
-            echo "[cortendesk]          and every session that needs it will hang."
-            echo "[cortendesk]          Set APP_URL to the address clients reach."
+            echo "[idesk] WARNING: APP_URL has no public hostname, so clients"
+            echo "[idesk]          will be told the relay is at '$HOST:21117'"
+            echo "[idesk]          and every session that needs it will hang."
+            echo "[idesk]          Set APP_URL to the address clients reach."
             ;;
     esac
 else
-    rm -f /etc/supervisor.d/rustdesk-server.conf
-    echo "[cortendesk] embedded ID server and relay are off (CORTENDESK_EMBEDDED_SERVER)"
+    rm -f /etc/supervisor.d/idesk-server.conf
+    echo "[idesk] embedded ID server and relay are off (IDESK_EMBEDDED_SERVER)"
 fi
 
 # --- backups ------------------------------------------------------------------
 # Settings -> Backups writes its archives here, in the /data volume for the
 # same reason the installers are. With the embedded server the ID server's
 # data directory goes into every backup too (key pair, peer database).
-export CORTENDESK_BACKUPS_PATH="${CORTENDESK_BACKUPS_PATH:-/data/backups}"
-mkdir -p "$CORTENDESK_BACKUPS_PATH"
+export IDESK_BACKUPS_PATH="${IDESK_BACKUPS_PATH:-/data/backups}"
+mkdir -p "$IDESK_BACKUPS_PATH"
 # -R: archives written by a root `docker exec` before 1.14 were unreadable to
 # the console (listed as "v? unknown", could not be deleted).
-chown -R www-data:www-data "$CORTENDESK_BACKUPS_PATH"
-chmod 700 "$CORTENDESK_BACKUPS_PATH"
+chown -R www-data:www-data "$IDESK_BACKUPS_PATH"
+chmod 700 "$IDESK_BACKUPS_PATH"
 if [ "$EMBEDDED" = 1 ]; then
-    export CORTENDESK_RUSTDESK_DIR="${CORTENDESK_RUSTDESK_DIR:-$RD_DIR}"
+    export IDESK_SERVER_DIR="$RD_DIR"
 fi
 
 # --- uploaded client installers ----------------------------------------------
 # System -> Client Downloads writes here. Default it into the /data volume:
 # nothing is mounted at /app/storage, so a default under storage/ would silently
 # lose every uploaded build the next time the container is recreated.
-export CORTENDESK_DOWNLOADS_PATH="${CORTENDESK_DOWNLOADS_PATH:-/data/downloads}"
-mkdir -p "$CORTENDESK_DOWNLOADS_PATH"
-chown www-data:www-data "$CORTENDESK_DOWNLOADS_PATH"
+export IDESK_DOWNLOADS_PATH="${IDESK_DOWNLOADS_PATH:-/data/downloads}"
+mkdir -p "$IDESK_DOWNLOADS_PATH"
+chown www-data:www-data "$IDESK_DOWNLOADS_PATH"
 # nginx sends the files (X-Accel-Redirect); see the internal location in
 # nginx.conf.template.
-export CORTENDESK_DOWNLOADS_ACCEL=/_cortendesk_downloads
+export IDESK_DOWNLOADS_ACCEL=/_idesk_downloads
 
 # Upload ceiling. One variable sizes every layer an installer upload passes
-# through: the app's own limit, PHP and nginx. CORTENDESK_DOWNLOADS_MAX_KB is
+# through: the app's own limit, PHP and nginx. IDESK_DOWNLOADS_MAX_KB is
 # the older spelling and still honoured when the MB one is unset.
-if [ -n "${CORTENDESK_DOWNLOADS_MAX_MB:-}" ]; then
-    _max_mb="$CORTENDESK_DOWNLOADS_MAX_MB"
-elif _is_uint "${CORTENDESK_DOWNLOADS_MAX_KB:-}"; then
-    _max_mb=$(( (CORTENDESK_DOWNLOADS_MAX_KB + 1023) / 1024 ))
+if [ -n "${IDESK_DOWNLOADS_MAX_MB:-}" ]; then
+    _max_mb="$IDESK_DOWNLOADS_MAX_MB"
+elif _is_uint "${IDESK_DOWNLOADS_MAX_KB:-}"; then
+    _max_mb=$(( (IDESK_DOWNLOADS_MAX_KB + 1023) / 1024 ))
 else
     _max_mb=512
 fi
 if ! _is_uint "$_max_mb" || [ "$_max_mb" -lt 1 ]; then
-    echo "[cortendesk] WARNING: CORTENDESK_DOWNLOADS_MAX_MB='$_max_mb' is not a whole number of MB; using 512"
+    echo "[idesk] WARNING: IDESK_DOWNLOADS_MAX_MB='$_max_mb' is not a whole number of MB; using 512"
     _max_mb=512
 fi
-export CORTENDESK_DOWNLOADS_MAX_MB="$_max_mb"
+export IDESK_DOWNLOADS_MAX_MB="$_max_mb"
 # Headroom over the app limit: Livewire accepts 1 MB more than it so the
-# operator sees CortenDesk's own message, plus the multipart framing.
-export CORTENDESK_UPLOAD_BODY_MB=$((_max_mb + 16))
+# operator sees iDesk's own message, plus the multipart framing.
+export IDESK_UPLOAD_BODY_MB=$((_max_mb + 16))
 
 # Scratch space for an upload in flight. nginx, PHP and Livewire each hold a
 # copy of the file while it arrives. In the container's own layer, three copies
@@ -278,19 +303,19 @@ export CORTENDESK_UPLOAD_BODY_MB=$((_max_mb + 16))
 # fails with nothing in the log (issue #192). Keep them beside the finished
 # files instead, on the volume sized for them; Save is then a rename. Emptied
 # at boot: no upload in flight survives a restart.
-export CORTENDESK_UPLOAD_TMP="$CORTENDESK_DOWNLOADS_PATH/.incoming"
-rm -rf "$CORTENDESK_UPLOAD_TMP"
-mkdir -p "$CORTENDESK_UPLOAD_TMP/nginx" "$CORTENDESK_UPLOAD_TMP/php"
-chown www-data:www-data "$CORTENDESK_UPLOAD_TMP" "$CORTENDESK_UPLOAD_TMP/php"
-chown nginx:nginx "$CORTENDESK_UPLOAD_TMP/nginx"
-chmod 711 "$CORTENDESK_UPLOAD_TMP"
-chmod 700 "$CORTENDESK_UPLOAD_TMP/nginx" "$CORTENDESK_UPLOAD_TMP/php"
+export IDESK_UPLOAD_TMP="$IDESK_DOWNLOADS_PATH/.incoming"
+rm -rf "$IDESK_UPLOAD_TMP"
+mkdir -p "$IDESK_UPLOAD_TMP/nginx" "$IDESK_UPLOAD_TMP/php"
+chown www-data:www-data "$IDESK_UPLOAD_TMP" "$IDESK_UPLOAD_TMP/php"
+chown nginx:nginx "$IDESK_UPLOAD_TMP/nginx"
+chmod 711 "$IDESK_UPLOAD_TMP"
+chmod 700 "$IDESK_UPLOAD_TMP/nginx" "$IDESK_UPLOAD_TMP/php"
 
-cat > /usr/local/etc/php/conf.d/zz-cortendesk-uploads.ini <<EOF
-; Written by entrypoint.sh from CORTENDESK_DOWNLOADS_MAX_MB. Edits are lost.
-upload_max_filesize = ${CORTENDESK_UPLOAD_BODY_MB}M
-post_max_size = ${CORTENDESK_UPLOAD_BODY_MB}M
-upload_tmp_dir = ${CORTENDESK_UPLOAD_TMP}/php
+cat > /usr/local/etc/php/conf.d/zz-idesk-uploads.ini <<EOF
+; Written by entrypoint.sh from IDESK_DOWNLOADS_MAX_MB. Edits are lost.
+upload_max_filesize = ${IDESK_UPLOAD_BODY_MB}M
+post_max_size = ${IDESK_UPLOAD_BODY_MB}M
+upload_tmp_dir = ${IDESK_UPLOAD_TMP}/php
 EOF
 
 # --- php-fpm pool size ---------------------------------------------------------
@@ -298,7 +323,7 @@ EOF
 # needs one, so a few hundred devices fill it, requests queue up in nginx and
 # the console stops answering (issue #93). A worker is roughly 35-40 MB.
 # Default: 24 workers, or fewer when the container has a memory limit, so that
-# a full pool stays under about half of it. CORTENDESK_FPM_MAX_CHILDREN wins.
+# a full pool stays under about half of it. IDESK_FPM_MAX_CHILDREN wins.
 _mem_mb=""
 for _f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
     if [ -r "$_f" ]; then
@@ -312,9 +337,9 @@ if _is_uint "$_mem_mb" && [ "$_mem_mb" -gt 0 ]; then
     [ "$_fpm_default" -gt 24 ] && _fpm_default=24
     [ "$_fpm_default" -lt 5 ] && _fpm_default=5
 fi
-_fpm_max="${CORTENDESK_FPM_MAX_CHILDREN:-$_fpm_default}"
+_fpm_max="${IDESK_FPM_MAX_CHILDREN:-$_fpm_default}"
 if ! _is_uint "$_fpm_max" || [ "$_fpm_max" -lt 1 ]; then
-    echo "[cortendesk] WARNING: CORTENDESK_FPM_MAX_CHILDREN='$_fpm_max' is not a whole number above 0; using $_fpm_default"
+    echo "[idesk] WARNING: IDESK_FPM_MAX_CHILDREN='$_fpm_max' is not a whole number above 0; using $_fpm_default"
     _fpm_max="$_fpm_default"
 fi
 # Spare workers scale with the pool: 24 gives min 3, start 6, max 12.
@@ -325,9 +350,9 @@ _fpm_start=$((_fpm_max / 4))
 [ "$_fpm_start" -gt "$_fpm_max_spare" ] && _fpm_start="$_fpm_max_spare"
 # The file sorts after www.conf and docker.conf, so these values win. The only
 # later file, zz-docker.conf, sets daemonize and nothing else.
-cat > /usr/local/etc/php-fpm.d/zz-cortendesk-fpm.conf <<EOF
-; Written by entrypoint.sh from CORTENDESK_FPM_MAX_CHILDREN and
-; CORTENDESK_LOG_LEVEL. Edits are lost.
+cat > /usr/local/etc/php-fpm.d/zz-idesk-fpm.conf <<EOF
+; Written by entrypoint.sh from IDESK_FPM_MAX_CHILDREN and
+; IDESK_LOG_LEVEL. Edits are lost.
 [global]
 ; Let workers finish their request on a reload or stop instead of being killed.
 process_control_timeout = 10s
@@ -336,7 +361,7 @@ process_control_timeout = 10s
 ; Only nginx in this container talks to php-fpm. The base image listens on
 ; every interface, which exposes FastCGI to the rest of the Docker network.
 listen = 127.0.0.1:9000
-; /dev/null when CORTENDESK_LOG_LEVEL is warning or quieter.
+; /dev/null when IDESK_LOG_LEVEL is warning or quieter.
 access.log = ${_fpm_access}
 pm = dynamic
 pm.max_children = ${_fpm_max}
@@ -353,7 +378,7 @@ if [ -z "${APP_KEY:-}" ]; then
         php artisan key:generate --show > /data/.app_key
         chown www-data:www-data /data/.app_key
         chmod 600 /data/.app_key
-        echo "[cortendesk] generated APP_KEY (persisted in the /data volume)"
+        echo "[idesk] generated APP_KEY (persisted in the /data volume)"
     fi
     APP_KEY="$(cat /data/.app_key)"
     export APP_KEY
@@ -375,35 +400,35 @@ tries=0
 until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     tries=$((tries + 1))
     if [ "$tries" -ge 30 ]; then
-        echo "[cortendesk] database not reachable after 150s:" >&2
+        echo "[idesk] database not reachable after 150s:" >&2
         cat /tmp/migrate.err >&2
         exit 1
     fi
-    echo "[cortendesk] waiting for database... ($tries)"
+    echo "[idesk] waiting for database... ($tries)"
     sleep 5
 done
 
 # First boot: create the admin account (no-op once any user exists).
 php artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
 
-# The relay list saved on Settings -> Server, for hbbs (see rustdesk-server.conf).
+# The relay list saved on Settings -> Server, for hbbs (see idesk-server.conf).
 # Written as root here; the console rewrites the file as www-data on a save.
 if [ "$EMBEDDED" = 1 ]; then
-    php artisan cortendesk:relay-servers --no-interaction || echo "[cortendesk] WARNING: could not read the saved relay list; hbbs uses $RUSTDESK_RELAY_ADVERTISED"
+    php artisan idesk:relay-servers --no-interaction || echo "[idesk] WARNING: could not read the saved relay list; hbbs uses $IDESK_RELAY_ADVERTISED"
     if [ -f "$RD_DIR/.env" ]; then chown www-data:www-data "$RD_DIR/.env"; fi
 fi
 
-# --- nginx: point the ws bridge at the RustDesk server ------------------------
-# RUSTDESK_WS_HOST > host part of CORTENDESK_ID_SERVER > localhost.
-if [ -z "${RUSTDESK_WS_HOST:-}" ]; then
-    _id_server="${CORTENDESK_ID_SERVER:-127.0.0.1}"
+# --- nginx: point the ws bridge at the iDesk server ------------------------
+# IDESK_WS_HOST > host part of IDESK_ID_SERVER > localhost.
+if [ -z "${IDESK_WS_HOST:-}" ]; then
+    _id_server="${IDESK_ID_SERVER:-127.0.0.1}"
     case "$_id_server" in
         # [2001:db8::1]:21116 — strip the port, keep the brackets nginx needs.
-        \[*\]*) RUSTDESK_WS_HOST="${_id_server%%\]*}]" ;;
-        *)       RUSTDESK_WS_HOST="${_id_server%%:*}" ;;
+        \[*\]*) IDESK_WS_HOST="${_id_server%%\]*}]" ;;
+        *)       IDESK_WS_HOST="${_id_server%%:*}" ;;
     esac
 fi
-export RUSTDESK_WS_HOST
+export IDESK_WS_HOST
 
 # Per-request DNS for the ws bridge: use the container's own resolver.
 NGINX_RESOLVER="${NGINX_RESOLVER:-$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf)}"
@@ -421,22 +446,22 @@ export NGINX_RESOLVER
 # Connections per nginx worker. A proxied request holds two descriptors (client
 # and php-fpm or the ws upstream), so each worker may open twice as many files,
 # capped at what the container allows.
-_ngx_conn="${CORTENDESK_NGINX_WORKER_CONNECTIONS:-4096}"
+_ngx_conn="${IDESK_NGINX_WORKER_CONNECTIONS:-4096}"
 if ! _is_uint "$_ngx_conn" || [ "$_ngx_conn" -lt 64 ]; then
-    echo "[cortendesk] WARNING: CORTENDESK_NGINX_WORKER_CONNECTIONS='$_ngx_conn' is not a whole number of at least 64; using 4096"
+    echo "[idesk] WARNING: IDESK_NGINX_WORKER_CONNECTIONS='$_ngx_conn' is not a whole number of at least 64; using 4096"
     _ngx_conn=4096
 fi
 _ngx_files=$((_ngx_conn * 2))
 if _is_uint "$_fd_hard" && [ "$_ngx_files" -gt "$_fd_hard" ]; then
     _ngx_files="$_fd_hard"
     if [ "$_ngx_conn" -gt "$_ngx_files" ]; then
-        echo "[cortendesk] WARNING: $_ngx_conn nginx connections need more open files than the hard limit ($_fd_hard); using $_ngx_files"
+        echo "[idesk] WARNING: $_ngx_conn nginx connections need more open files than the hard limit ($_fd_hard); using $_ngx_files"
         _ngx_conn="$_ngx_files"
     fi
 fi
 export NGINX_WORKER_CONNECTIONS="$_ngx_conn" NGINX_WORKER_RLIMIT_NOFILE="$_ngx_files"
 
-envsubst '${RUSTDESK_WS_HOST} ${NGINX_RESOLVER} ${CORTENDESK_UPLOAD_BODY_MB} ${CORTENDESK_UPLOAD_TMP} ${CORTENDESK_DOWNLOADS_PATH} ${CORTENDESK_HTTP_PORT} ${NGINX_WORKER_CONNECTIONS} ${NGINX_WORKER_RLIMIT_NOFILE}' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
+envsubst '${IDESK_WS_HOST} ${NGINX_RESOLVER} ${IDESK_UPLOAD_BODY_MB} ${IDESK_UPLOAD_TMP} ${IDESK_DOWNLOADS_PATH} ${IDESK_HTTP_PORT} ${NGINX_WORKER_CONNECTIONS} ${NGINX_WORKER_RLIMIT_NOFILE}' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
 
 php artisan config:cache --no-interaction -q
 php artisan route:cache --no-interaction -q
@@ -445,13 +470,14 @@ php artisan view:cache --no-interaction -q
 # Hand storage back to www-data: the caches above were built as root, and a
 # root `docker exec` before 1.14 could leave cache folders php-fpm cannot write.
 chown -R www-data:www-data /app/storage /app/bootstrap/cache
-unset CORTENDESK_AS_ROOT
+unset IDESK_AS_ROOT CORTENDESK_AS_ROOT
 
 if [ "$EMBEDDED" = 1 ]; then
-    echo "[cortendesk] ready — console on :$CORTENDESK_HTTP_PORT, ID server on :21116, relay on :21117"
-    echo "[cortendesk] server ${CORTENDESK_SERVER_VERSION:-?}, key ${CORTENDESK_PUBLIC_KEY}"
+    echo "[idesk] ready — console on :$IDESK_HTTP_PORT, ID server on :21116, relay on :21117"
+    echo "[idesk] server ${IDESK_SERVER_VERSION:-?}, key ${IDESK_PUBLIC_KEY}"
 else
-    echo "[cortendesk] ready — listening on :$CORTENDESK_HTTP_PORT (ws bridge -> ${RUSTDESK_WS_HOST}:21118/21119)"
+    echo "[idesk] ready — listening on :$IDESK_HTTP_PORT (ws bridge -> ${IDESK_WS_HOST}:21118/21119)"
 fi
-echo "[cortendesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
+echo "[idesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
+touch /data/.idesk-installed
 exec supervisord -c /etc/supervisord.conf

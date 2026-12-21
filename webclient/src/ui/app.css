@@ -1,4 +1,4 @@
-/* CortenDesk web client — top bar, command dock, side panel, connect overlay.
+/* iDesk web client — top bar, command dock, side panel, connect overlay.
    Dark by default; light overrides keyed off the console's data-bs-theme.
    Palette mirrors the console's own tokens so the client reads as the same
    product, not a bolted-on page. */
@@ -11,8 +11,8 @@
   --rd-border: #2a3444;
   --rd-fg: #e7ebf3;
   --rd-muted: #8d97aa;
-  --rd-accent: #e2652e;
-  --rd-accent-2: #c9531f;
+  --rd-accent: #0073b7;
+  --rd-accent-2: #005d9a;
   --rd-accent-fg: #ffffff;
   --rd-danger: #ff5d5d;
   --rd-ok: #38c98e;
@@ -29,8 +29,8 @@
   --rd-border: #d8dee8;
   --rd-fg: #1d2430;
   --rd-muted: #66707f;
-  --rd-accent: #d35a24;
-  --rd-accent-2: #b74a1a;
+  --rd-accent: #006fb4;
+  --rd-accent-2: #005d9a;
   --rd-accent-fg: #ffffff;
   --rd-danger: #d43a3a;
   --rd-ok: #1f9e6d;
@@ -96,9 +96,6 @@
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.01em;
-}
-.rd-tb-name span {
-  color: var(--rd-accent);
 }
 .rd-tb-sub {
   font-size: 10.5px;
@@ -1450,16 +1447,12 @@
   height: 60px;
   border-radius: 14px;
   object-fit: contain;
-  filter: drop-shadow(0 6px 16px rgba(201, 83, 31, 0.4));
 }
 .rd-wordmark {
   font-size: 40px;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--rd-fg);
-}
-.rd-wordmark span {
-  color: var(--rd-accent);
 }
 .rd-tagline {
   margin-top: 14px;
@@ -1564,13 +1557,13 @@
   width: 76px;
   border: 0;
   border-radius: 14px;
-  background: linear-gradient(160deg, #e77e42 0%, var(--rd-accent) 55%, var(--rd-accent-2) 100%);
+  background: linear-gradient(160deg, #0383ca 0%, var(--rd-accent) 55%, var(--rd-accent-2) 100%);
   color: #fff;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 16px rgba(201, 83, 31, 0.35);
+  box-shadow: 0 6px 16px rgba(2, 148, 233, 0.35);
   transition: filter 0.15s ease, transform 0.05s ease, opacity 0.15s ease;
 }
 .rd-go:hover:not(:disabled) {

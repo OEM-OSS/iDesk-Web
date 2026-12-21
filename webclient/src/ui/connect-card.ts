@@ -48,8 +48,8 @@ export function renderConnectCard(overlay: HTMLElement, opts: ConnectCardOptions
   overlay.innerHTML = `
     <div class="rd-card">
       <div class="rd-brand">
-        <img class="rd-logo" src="/rdclient/logo.png" alt="CortenDesk" width="60" height="60">
-        <span class="rd-wordmark">Corten<span>Desk</span></span>
+        <img class="rd-logo" src="/rdclient/logo.png" alt="iDesk" width="60" height="60">
+        <span class="rd-wordmark">iDesk</span>
       </div>
       <div class="rd-tagline">${opts.tagline}</div>
       <div class="rd-divider" aria-hidden="true"></div>

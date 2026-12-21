@@ -23,3 +23,12 @@ tests
 Dockerfile
 docker-compose.yml
 /test
+
+# Browser code is rebuilt from the lockfile in GitHub Actions.
+public/rdclient/*
+!public/rdclient/logo.png
+!public/rdclient/icon-192.png
+!public/rdclient/icon-512.png
+!public/rdclient/maskable-512.png
+!public/rdclient/apple-touch-icon.png
+!public/rdclient/manifest.webmanifest

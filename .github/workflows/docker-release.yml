@@ -13,10 +13,15 @@ on:
         default: ""
         type: string
       server_version:
-        description: "oemoss/idesk-server tag to bundle (default 1.5.1)"
+        description: "Server tag (empty uses the Dockerfile pin)"
         required: false
-        default: "1.5.1"
+        default: ""
         type: string
+      validate_only:
+        description: "Test and assemble both images without Docker Hub login or publication"
+        required: false
+        default: false
+        type: boolean
       push_latest:
         description: "Also push :latest, :<major>.<minor>, and :<major> tags"
         required: false
@@ -27,7 +32,11 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
   build-push:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +46,7 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Verify Docker Hub credentials
+        if: github.event_name == 'release' || !inputs.validate_only
         env:
           DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_PASS: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -46,26 +56,31 @@ jobs:
             exit 1
           fi
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - if: github.event_name == 'release' || !inputs.validate_only
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Work out the tags
         id: tags
+        env:
+          REQUESTED_SERVER: ${{ inputs.server_version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -eu
           HUB_IMAGE="docker.io/oemoss/idesk"
           if [ "${{ github.event_name }}" = "release" ]; then
-            version="${{ github.event.release.tag_name }}"
+            version="$RELEASE_TAG"
             version="${version#v}"
             push_rolling="false"
             if [ "${{ github.event.release.prerelease }}" = "false" ]; then
               push_rolling="true"
             fi
-            server_ver="1.5.1"
           else
-            input_ver="${{ inputs.version }}"
+            input_ver="$REQUESTED_VERSION"
             input_ver="${input_ver#v}"
             if [ -n "$input_ver" ]; then
               version="$input_ver"
@@ -73,14 +88,22 @@ jobs:
               version="$(tr -d '[:space:]' < VERSION)"
             fi
             push_rolling="${{ inputs.push_latest }}"
-            server_ver="${{ inputs.server_version }}"
-            if [ -z "$server_ver" ]; then
-              server_ver="1.5.1"
-            fi
           fi
 
-          if [ -z "$version" ]; then
-            echo "Failed to determine image version" >&2
+          server_ver="${REQUESTED_SERVER:-$(sed -n 's/^ARG SERVER_VERSION=//p' Dockerfile)}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/test ]; then
+            version="test-${GITHUB_SHA::12}"
+            push_rolling=false
+          fi
+          for tag in "$version" "$server_ver"; do
+            if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+              echo "Expected a single Docker tag" >&2
+              exit 1
+            fi
+          done
+
+          if [[ "$server_ver" == test-* && "$push_rolling" == true && "$VALIDATE_ONLY" != true ]]; then
+            echo "Select a released Server tag before publishing rolling Web tags." >&2
             exit 1
           fi
 
@@ -104,7 +127,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'release' || !inputs.validate_only }}
           build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: |

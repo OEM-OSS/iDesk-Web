@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * A custom RustDesk client build offered for download.
+ * A client build offered for download.
  *
  * The bytes live on the private `downloads` disk and are only ever streamed by
  * ClientDownloadController, so nothing here — and nothing in a view — should

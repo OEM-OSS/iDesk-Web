@@ -164,7 +164,7 @@ it('runs from the scheduled command', function () {
     staleDevice(['last_online_at' => now()->subMinutes(30)]);
     $session = openSession();
 
-    $this->artisan('cortendesk:close-stale-sessions')->assertSuccessful();
+    $this->artisan('idesk:close-stale-sessions')->assertSuccessful();
 
     expect($session->fresh()->closed_at)->not->toBeNull();
 });

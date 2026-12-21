@@ -19,8 +19,8 @@ function streamToFile(bool $enabled = true): Closure
 {
     $file = tempnam(sys_get_temp_dir(), 'audit');
     config([
-        'cortendesk.audit_log' => $enabled,
-        'logging.channels.cortendesk_audit.handler_with.stream' => $file,
+        'idesk.audit_log' => $enabled,
+        'logging.channels.idesk_audit.handler_with.stream' => $file,
     ]);
     Log::forgetChannel(AuditLogStream::CHANNEL);
 
@@ -28,7 +28,7 @@ function streamToFile(bool $enabled = true): Closure
         $lines = array_values(array_filter(explode("\n", (string) file_get_contents($file))));
 
         foreach ($lines as $line) {
-            expect($line)->toStartWith('{"cortendesk_audit":1,')
+            expect($line)->toStartWith('{"idesk_audit":1,')
                 ->and(strlen($line))->toBeLessThanOrEqual(AuditLogStream::MAX_LINE_BYTES);
         }
 
@@ -262,8 +262,8 @@ it('keeps every line under the byte cap, cutting the longest strings first', fun
 
 it('never fails the request when the stream cannot be written', function () {
     config([
-        'cortendesk.audit_log' => true,
-        'logging.channels.cortendesk_audit.handler_with.stream' => '/nonexistent-dir/audit.log',
+        'idesk.audit_log' => true,
+        'logging.channels.idesk_audit.handler_with.stream' => '/nonexistent-dir/audit.log',
     ]);
     Log::forgetChannel(AuditLogStream::CHANNEL);
 
@@ -279,9 +279,9 @@ it('writes to the scheduler\'s descriptor in the console, where stderr goes nowh
     $inode = fstat($handle)['ino'];
     $fd = collect(scandir('/dev/fd'))->first(fn ($n) => ctype_digit($n) && (@stat('/dev/fd/'.$n)['ino'] ?? null) === $inode);
 
-    config(['cortendesk.audit_log' => true, 'logging.channels.cortendesk_audit.handler_with.stream' => 'php://stderr']);
+    config(['idesk.audit_log' => true, 'logging.channels.idesk_audit.handler_with.stream' => 'php://stderr']);
     Log::forgetChannel(AuditLogStream::CHANNEL);
-    putenv('CORTENDESK_AUDIT_LOG_FD='.$fd);
+    putenv('IDESK_AUDIT_LOG_FD='.$fd);
 
     try {
         ConsoleAudit::system('backup.create', 'Scheduled backup: done');
@@ -289,25 +289,25 @@ it('writes to the scheduler\'s descriptor in the console, where stderr goes nowh
 
         $line = json_decode(trim(file_get_contents($file)), true);
         expect($line)->toMatchArray(['event' => 'backup.create', 'summary' => 'Scheduled backup: done'])
-            ->and(config('logging.channels.cortendesk_audit.handler_with.stream'))->toBe('php://fd/'.$fd);
+            ->and(config('logging.channels.idesk_audit.handler_with.stream'))->toBe('php://fd/'.$fd);
     } finally {
-        putenv('CORTENDESK_AUDIT_LOG_FD');
+        putenv('IDESK_AUDIT_LOG_FD');
         fclose($handle);
     }
 });
 
 it('keeps stderr when the scheduler\'s descriptor is not open, and a file stream as it is', function () {
-    putenv('CORTENDESK_AUDIT_LOG_FD=987');
+    putenv('IDESK_AUDIT_LOG_FD=987');
 
     try {
-        config(['logging.channels.cortendesk_audit.handler_with.stream' => 'php://stderr']);
+        config(['logging.channels.idesk_audit.handler_with.stream' => 'php://stderr']);
         (new ReflectionMethod(AuditLogStream::class, 'useSchedulerDescriptor'))->invoke(null);
-        expect(config('logging.channels.cortendesk_audit.handler_with.stream'))->toBe('php://stderr');
+        expect(config('logging.channels.idesk_audit.handler_with.stream'))->toBe('php://stderr');
 
         $read = streamToFile();
         ConsoleAudit::system('device.approve', 'to the file');
         expect(array_column($read(), 'summary'))->toBe(['to the file']);
     } finally {
-        putenv('CORTENDESK_AUDIT_LOG_FD');
+        putenv('IDESK_AUDIT_LOG_FD');
     }
 });

@@ -48,11 +48,7 @@ export const QUALITY = { best: 4, balanced: 3, speed: 2 } as const; // ImageQual
  * Fallback only. The real version is injected per request by the console
  * (window.__RD__.version) and read via overlayVersion() below.
  *
- * The web client is not released independently — it only ships inside a
- * CortenDesk release — so it carries the project version rather than one of
- * its own. Taking it at runtime matters: the bundle is rebuilt only when
- * webclient/src changes, so a version baked in at build time would still claim
- * the older release on every release that did not touch the client.
+ * The web client ships with the iDesk console and shares its runtime version.
  */
 export const OVERLAY_VERSION = 'dev';
 
@@ -146,32 +142,49 @@ export function cursorCss(pngDataUrl: string, hotx: number, hoty: number): strin
   return `url("${pngDataUrl}") ${x} ${y}, auto`;
 }
 
-// "Save password" persists only h1 = SHA256(pw||salt) (hex), keyed by device —
-// never the plaintext. h1 is a per-device login credential (same thing the
-// native RustDesk client stores), so it is scoped per peerId.
-const SAVED_PW_PREFIX = 'cortendesk.rdpw.';
+type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share'>;
+
+// A saved login hash or persistent terminal belongs to one signed-in viewer on
+// one server. Old device-only keys have no owner, so never fall back to them.
+export function peerStorageKey(
+  kind: 'rdpw' | 'terminal',
+  cfg: StorageIdentity | undefined,
+  peerId: string,
+): string | null {
+  if (!cfg || cfg.share || !/^web-[1-9][0-9]*$/.test(cfg.myId) || !peerId) return null;
+  const serverKey = cfg.serverKeyB64?.trim().replace(/=$/, '');
+  if (!serverKey || !/^[A-Za-z0-9+/]{43}$/.test(serverKey)) return null;
+  return `idesk.${kind}.v1.${cfg.myId}.${serverKey}.${peerId}`;
+}
+
 /** The page's device has an address-book password the user may sign in with. */
 export function addressBookReady(g: RdGlobalConfig | undefined, peerId: string): boolean {
   return !!g?.addressBook?.available && !!peerId && normalizePeerId(g.peerId ?? '') === peerId;
 }
 
-export function loadSavedHash(peerId: string): string | null {
+export function loadSavedHash(cfg: StorageIdentity | undefined, peerId: string): string | null {
+  const key = peerStorageKey('rdpw', cfg, peerId);
+  if (!key) return null;
   try {
-    return localStorage.getItem(SAVED_PW_PREFIX + peerId);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
-export function saveSavedHash(peerId: string, hashHex: string): void {
+export function saveSavedHash(cfg: StorageIdentity | undefined, peerId: string, hashHex: string): void {
+  const key = peerStorageKey('rdpw', cfg, peerId);
+  if (!key) return;
   try {
-    localStorage.setItem(SAVED_PW_PREFIX + peerId, hashHex);
+    localStorage.setItem(key, hashHex);
   } catch {
     /* storage unavailable / full — non-fatal */
   }
 }
-export function clearSavedHash(peerId: string): void {
+export function clearSavedHash(cfg: StorageIdentity | undefined, peerId: string): void {
+  const key = peerStorageKey('rdpw', cfg, peerId);
+  if (!key) return;
   try {
-    localStorage.removeItem(SAVED_PW_PREFIX + peerId);
+    localStorage.removeItem(key);
   } catch {
     /* non-fatal */
   }
@@ -230,7 +243,7 @@ function relayHold(): { relayHoldMs?: number } {
 }
 
 /**
- * Public networks whose NAT does not hairpin (CORTENDESK_WEBRTC_HAIRPIN_CIDRS);
+ * Public networks whose NAT does not hairpin (IDESK_WEBRTC_HAIRPIN_CIDRS);
  * diagnostics: ?rtchairpin=<cidr,...> overrides them, ?rtchairpin=off clears them.
  */
 function hairpin(w: { hairpinCidrs?: string[] }): { hairpinCidrs?: string[] } {

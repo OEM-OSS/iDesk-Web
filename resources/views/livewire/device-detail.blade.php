@@ -29,10 +29,10 @@
                 @unless ($device->trashed())
                     @if ($device->canBeControlled())
                         <a href="{{ \App\Support\ClientLink::to($device->rustdesk_id) }}" class="btn btn-sm btn-outline-light"
-                           title="{{ __('common.connect_with_rustdesk') }}"><i class="ri-links-line me-1"></i>{{ __('devices.rustdesk') }}</a>
-                        @if (config('cortendesk.native_webclient'))
+                           title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}"><i class="ri-links-line me-1"></i>{{ \App\Support\ClientLink::label() }}</a>
+                        @if (config('idesk.native_webclient'))
                             <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}"
-                               target="cortendesk-webclient" rel="noopener" class="btn btn-sm btn-primary">
+                               target="idesk-webclient" rel="noopener" class="btn btn-sm btn-primary">
                                 <i class="ri-remote-control-line me-1"></i>{{ __('devices.connect') }}</a>
                         @endif
                     @endif
@@ -312,7 +312,7 @@
                     <i class="ri-arrow-right-s-line rd-dd-tile-go"></i>
                 </a>
             </div>
-            @if (config('cortendesk.share_links'))
+            @if (config('idesk.share_links'))
                 <div class="col-md-4">
                     <a href="#" wire:click.prevent="{{ $canEdit && ! $device->trashed() ? 'startShare' : "setTab('details')" }}" class="card rd-dd-tile">
                         <i class="ri-share-forward-line"></i>
@@ -589,7 +589,7 @@
 
                 {{-- Its own component (polls on its own clock); here so it is not
                      below a long notification list (#156). --}}
-                @if (config('cortendesk.share_links'))
+                @if (config('idesk.share_links'))
                     @livewire(App\Livewire\DeviceShares::class, ['deviceId' => $device->id], key('device-shares-'.$device->id))
                 @endif
             </div>

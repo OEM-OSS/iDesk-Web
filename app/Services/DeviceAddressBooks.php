@@ -65,7 +65,7 @@ class DeviceAddressBooks
             'rustdesk_id' => $device->rustdesk_id,
             'alias' => $device->alias ?: null,
             'hostname' => $device->hostname ?: null,
-            'platform' => $device->rustdeskPlatform(),
+            'platform' => $device->clientPlatform(),
             'username' => $device->username ?: null,
             'tag_ids' => [],
         ];

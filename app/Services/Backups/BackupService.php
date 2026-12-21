@@ -37,18 +37,23 @@ use Throwable;
  *   db/<table>.ndjson.gz           one JSON object per row
  *   files/app_key                  config('app.key') at backup time
  *   files/server_secret            when the console-server link is on
- *   files/rustdesk/id_ed25519      the embedded server's key pair and
- *   files/rustdesk/id_ed25519.pub  peer database, when it runs in this
- *   files/rustdesk/db_v2.sqlite3   container (CORTENDESK_RUSTDESK_DIR)
+ *   files/idesk-server/            embedded server keys and peer database
+ *                                  from IDESK_SERVER_DIR
+ * Legacy format 1 archives store these three files under files/rustdesk/.
  */
 class BackupService
 {
     public const FORMAT = 1;
 
-    public const PREFIX = 'cortendesk-backup-';
+    private const APP = 'idesk';
+
+    /** The archive's app marker determines its directory, regardless of its filename. */
+    private const SERVER_DIRS = [self::APP => 'idesk-server', 'cortendesk' => 'rustdesk'];
+
+    public const PREFIX = self::APP.'-backup-';
 
     /** A backup file name: our prefix, a timestamp, an optional tag. Also what the download route accepts. */
-    public const NAME_PATTERN = '/^cortendesk-backup-\d{8}-\d{6}(?:-[a-z0-9]{1,16})?\.tar$/';
+    public const NAME_PATTERN = '/\A(?:idesk|cortendesk)-backup-(\d{8}-\d{6})(?:-[a-z0-9]{1,16})?\.tar\z/';
 
     /** Per-process or per-request state, not data: neither backed up nor touched on restore. */
     public const SKIP_TABLES = [
@@ -68,10 +73,11 @@ class BackupService
     public const ENCRYPTED_COLUMNS = [
         'settings' => ['value'],
         'users' => ['totp_secret'],
+        'address_books' => ['default_password_enc'],
         'address_book_entries' => ['password_enc'],
     ];
 
-    public const RUSTDESK_FILES = ['id_ed25519', 'id_ed25519.pub', 'db_v2.sqlite3'];
+    public const SERVER_FILES = ['id_ed25519', 'id_ed25519.pub', 'db_v2.sqlite3'];
 
     /**
      * Retention tiers, all applied at once: the newest N backups, the first
@@ -212,7 +218,7 @@ class BackupService
     /** The timestamp baked into one of our file names, or null for anything else. */
     public static function createdAtFromName(string $name): ?Carbon
     {
-        if (! preg_match('/^cortendesk-backup-(\d{8}-\d{6})/', $name, $m)) {
+        if (! preg_match(self::NAME_PATTERN, $name, $m)) {
             return null;
         }
         try {
@@ -226,9 +232,9 @@ class BackupService
 
     public function directory(): string
     {
-        $dir = rtrim((string) config('cortendesk.backups_path'), '/');
+        $dir = rtrim((string) config('idesk.backups_path'), '/');
         if ($dir === '') {
-            throw new RuntimeException('No backup directory is configured (CORTENDESK_BACKUPS_PATH).');
+            throw new RuntimeException('No backup directory is configured (IDESK_BACKUPS_PATH).');
         }
         if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
             throw new RuntimeException("Cannot create the backup directory {$dir}.");
@@ -250,14 +256,14 @@ class BackupService
         $dir = $this->directory();
         $rows = [];
 
-        foreach (glob($dir.'/'.self::PREFIX.'*.tar') ?: [] as $path) {
+        foreach (glob($dir.'/*-backup-*.tar') ?: [] as $path) {
             $name = basename($path);
-            if (! preg_match(self::NAME_PATTERN, $name)) {
+            if (! preg_match(self::NAME_PATTERN, $name) || ! is_file($path)) {
                 continue;
             }
 
             // A sidecar another user wrote (artisan run as root) is skipped,
-            // not fatal; the row then shows the file's own time.
+            // not fatal. Use the embedded timestamp when the sidecar is missing.
             $manifest = null;
             if (is_readable($path.'.json')) {
                 $decoded = json_decode((string) @file_get_contents($path.'.json'), true);
@@ -277,13 +283,13 @@ class BackupService
                 'name' => $name,
                 'path' => $path,
                 'size' => (int) filesize($path),
-                'created_at' => $created ?? Carbon::createFromTimestamp((int) filemtime($path)),
+                'created_at' => $created ?? self::createdAtFromName($name) ?? Carbon::createFromTimestamp((int) filemtime($path)),
                 'manifest' => $manifest,
             ];
         }
 
-        // The timestamp is in the name, so a name sort is a time sort.
-        usort($rows, fn ($a, $b) => strcmp($b['name'], $a['name']));
+        // Sort across both prefixes, including archives copied from an older host.
+        usort($rows, fn ($a, $b) => $b['created_at'] <=> $a['created_at'] ?: strcmp($b['name'], $a['name']));
 
         return $rows;
     }
@@ -344,6 +350,7 @@ class BackupService
         // no size check catches. The second one leaves the target alone.
         // flock rather than a cache lock: the kernel lets go when a run dies,
         // so a killed run cannot hold it.
+        // Keep the same locks as the previous release during an upgrade.
         $handle = false;
         foreach ([storage_path('framework/backup-copy.lock'), sys_get_temp_dir().'/cortendesk-backup-copy.lock'] as $path) {
             if ($handle = @fopen($path, 'c') ?: @fopen($path, 'r')) {
@@ -419,7 +426,11 @@ class BackupService
         $name = preg_match(self::NAME_PATTERN, $originalName) ? $originalName : null;
         $dir = $this->directory();
         if ($name === null || is_file($dir.'/'.$name)) {
-            $name = self::PREFIX.now()->format('Ymd-His').'-upload.tar';
+            $base = self::PREFIX.now()->format('Ymd-His').'-upload';
+            $name = $base.'.tar';
+            for ($i = 2; is_file($dir.'/'.$name); $i++) {
+                $name = $base.$i.'.tar';
+            }
         }
 
         if (! @copy($sourcePath, $dir.'/'.$name)) {
@@ -445,7 +456,7 @@ class BackupService
 
         try {
             $pkg = $work.'/pkg';
-            if (! mkdir($pkg.'/db', 0700, true) || ! mkdir($pkg.'/files/rustdesk', 0700, true)) {
+            if (! mkdir($pkg.'/db', 0700, true) || ! mkdir($pkg.'/files/'.self::SERVER_DIRS[self::APP], 0700, true)) {
                 throw new RuntimeException("Cannot write to {$dir}.");
             }
 
@@ -458,8 +469,8 @@ class BackupService
 
             $manifest = [
                 'format' => self::FORMAT,
-                'app' => 'cortendesk',
-                'app_version' => (string) config('cortendesk.api_version'),
+                'app' => self::APP,
+                'app_version' => (string) config('idesk.api_version'),
                 'created_at' => now()->toIso8601String(),
                 'trigger' => $trigger,
                 'app_url' => (string) config('app.url'),
@@ -544,23 +555,24 @@ class BackupService
         file_put_contents($dir.'/app_key', (string) config('app.key'));
         $files[] = 'app_key';
 
-        $secret = (string) config('cortendesk.server_secret');
+        $secret = (string) config('idesk.server_secret');
         if ($secret !== '') {
             file_put_contents($dir.'/server_secret', $secret);
             $files[] = 'server_secret';
         }
 
-        $rd = (string) config('cortendesk.rustdesk_dir');
-        if ($rd !== '' && is_dir($rd)) {
-            foreach (self::RUSTDESK_FILES as $name) {
-                $source = $rd.'/'.$name;
+        $server = (string) config('idesk.server_dir');
+        if ($server !== '' && is_dir($server)) {
+            foreach (self::SERVER_FILES as $name) {
+                $source = $server.'/'.$name;
                 if (! is_file($source) || ! is_readable($source)) {
                     continue;
                 }
+                $relative = self::SERVER_DIRS[self::APP].'/'.$name;
                 $name === 'db_v2.sqlite3'
-                    ? $this->snapshotSqlite($source, $dir.'/rustdesk/'.$name)
-                    : copy($source, $dir.'/rustdesk/'.$name);
-                $files[] = 'rustdesk/'.$name;
+                    ? $this->snapshotSqlite($source, $dir.'/'.$relative)
+                    : copy($source, $dir.'/'.$relative);
+                $files[] = $relative;
             }
         }
 
@@ -568,7 +580,7 @@ class BackupService
     }
 
     /**
-     * hbbs keeps its peer database open in WAL mode, so a plain copy can miss
+     * idesk-hbbs keeps its peer database open in WAL mode, so a plain copy can miss
      * the last writes. SQLite's own VACUUM INTO produces a consistent snapshot;
      * fall back to a copy when the extension is missing.
      */
@@ -604,14 +616,38 @@ class BackupService
             }
             $manifest = json_decode((string) $tar['manifest.json']->getContent(), true);
         } catch (Throwable) {
-            throw new RuntimeException('That file is not a CortenDesk backup.');
+            throw new RuntimeException('That file is not a supported iDesk backup.');
         }
 
-        if (! is_array($manifest) || ($manifest['app'] ?? null) !== 'cortendesk') {
-            throw new RuntimeException('That file is not a CortenDesk backup.');
+        if (! is_array($manifest) || ! is_string($manifest['app'] ?? null) || ! isset(self::SERVER_DIRS[$manifest['app']])) {
+            throw new RuntimeException('That file is not a supported iDesk backup.');
         }
-        if ((int) ($manifest['format'] ?? 0) !== self::FORMAT) {
-            throw new RuntimeException('That backup was written in a format this version cannot read. Upgrade CortenDesk first.');
+        if (($manifest['format'] ?? null) !== self::FORMAT) {
+            throw new RuntimeException('That backup was written in a format this version cannot read. Upgrade iDesk first.');
+        }
+        // Format 1 has always contained these entries. Reject partial uploads
+        // before restore can replace the live database with an empty one.
+        if (! is_array($manifest['tables'] ?? null)
+            || ! isset($manifest['tables']['settings'], $manifest['tables']['users'], $tar['files/app_key'])) {
+            throw new RuntimeException('The backup is missing required data.');
+        }
+        foreach ($manifest['tables'] as $table => $count) {
+            if (! is_string($table) || ! is_int($count) || $count < 0 || ! isset($tar["db/{$table}.ndjson.gz"])) {
+                throw new RuntimeException('The backup has an invalid or missing table.');
+            }
+        }
+        $serverDir = self::SERVER_DIRS[$manifest['app']];
+        $allowed = ['app_key', 'server_secret'];
+        foreach (self::SERVER_FILES as $name) {
+            $allowed[] = $serverDir.'/'.$name;
+        }
+        if (! is_array($manifest['files'] ?? null) || ! in_array('app_key', $manifest['files'], true)) {
+            throw new RuntimeException('The backup is missing its file list.');
+        }
+        foreach ($manifest['files'] as $file) {
+            if (! in_array($file, $allowed, true) || ! isset($tar['files/'.$file])) {
+                throw new RuntimeException('The backup has an invalid or missing file.');
+            }
         }
 
         return $manifest;
@@ -635,16 +671,8 @@ class BackupService
         try {
             $manifest = $this->readManifest($path);
 
-            mkdir($work, 0700, true);
-            $this->openTar($path)->extractTo($work, null, true);
-
-            $oldKey = trim((string) @file_get_contents($work.'/files/app_key'));
-            $rekey = $oldKey !== '' && $oldKey !== (string) config('app.key')
-                ? new Encrypter($this->keyBytes($oldKey), (string) config('app.cipher'))
-                : null;
-
             $live = $this->tables();
-            $archived = array_keys((array) ($manifest['tables'] ?? []));
+            $archived = array_keys($manifest['tables']);
             $restore = array_values(array_filter(
                 $archived,
                 fn ($t) => ! in_array($t, self::KEEP_ON_RESTORE, true) && ! in_array($t, self::SKIP_TABLES, true),
@@ -653,10 +681,32 @@ class BackupService
             $unknown = array_diff($restore, $live);
             if ($unknown !== []) {
                 throw new RuntimeException(
-                    'The backup was made with CortenDesk '.($manifest['app_version'] ?? '?')
+                    'The backup was made with version '.($manifest['app_version'] ?? '?')
                     .' and contains tables this install does not have ('.implode(', ', $unknown).'). Upgrade first, then restore.'
                 );
             }
+
+            // Use only known tables and the server paths for this archive format.
+            // The active link secret remains under the control of the installation.
+            $serverPath = 'files/'.self::SERVER_DIRS[$manifest['app']];
+            $members = [];
+            foreach ($restore as $table) {
+                $members[] = "db/{$table}.ndjson.gz";
+            }
+            foreach ($manifest['files'] as $file) {
+                if ($file !== 'server_secret') {
+                    $members[] = 'files/'.$file;
+                }
+            }
+            mkdir($work, 0700, true);
+            $this->openTar($path)->extractTo($work, $members, true);
+            $oldKey = trim((string) file_get_contents($work.'/files/app_key'));
+            if ($oldKey === '') {
+                throw new RuntimeException('The backup has no application key.');
+            }
+            $rekey = $oldKey !== (string) config('app.key')
+                ? new Encrypter($this->keyBytes($oldKey), (string) config('app.cipher'))
+                : null;
 
             $result = ['tables' => 0, 'rows' => 0, 'rekeyed' => $rekey !== null, 'files' => [], 'restart_needed' => false, 'dropped_columns' => [], 'app_version' => (string) ($manifest['app_version'] ?? '')];
 
@@ -669,7 +719,7 @@ class BackupService
             }
 
             try {
-                $connection->transaction(function () use ($live, $restore, $work, $rekey, &$result) {
+                $connection->transaction(function () use ($live, $restore, $manifest, $work, $rekey, &$result) {
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
                         DB::table($table)->delete();
                     }
@@ -677,7 +727,7 @@ class BackupService
                     foreach ($restore as $table) {
                         $file = "{$work}/db/{$table}.ndjson.gz";
                         if (! is_file($file)) {
-                            continue;
+                            throw new RuntimeException('The backup is missing a table.');
                         }
 
                         $columns = array_flip(Schema::getColumnListing($table));
@@ -711,6 +761,9 @@ class BackupService
                             DB::table($table)->insert($batch);
                             $inserted += count($batch);
                         }
+                        if ($inserted !== $manifest['tables'][$table]) {
+                            throw new RuntimeException('The restored row count does not match the backup manifest.');
+                        }
 
                         $result['tables']++;
                         $result['rows'] += $inserted;
@@ -723,7 +776,7 @@ class BackupService
                 Schema::enableForeignKeyConstraints();
             }
 
-            $result['files'] = $this->stageFiles($work.'/files');
+            $result['files'] = $this->stageFiles($work.'/'.$serverPath);
             $result['restart_needed'] = $result['files'] !== [];
 
             // Anything memoised from the old rows is stale now.
@@ -783,7 +836,8 @@ class BackupService
             // encrypting and encryptString does not, and this keeps either.
             return Crypt::encrypt($old->decrypt($value, false), false);
         } catch (Throwable) {
-            return $value;
+            // Roll back the transaction. Never log the old key or payload.
+            throw new RuntimeException('An encrypted backup value could not be restored.');
         }
     }
 
@@ -800,7 +854,7 @@ class BackupService
     }
 
     /**
-     * The embedded server's files are not overwritten while hbbs may hold
+     * The embedded server's files are not overwritten while idesk-hbbs may hold
      * them open. They are staged beside the originals as `<name>.restore`
      * and the container entrypoint swaps them in on the next start.
      *
@@ -808,21 +862,21 @@ class BackupService
      */
     private function stageFiles(string $dir): array
     {
-        $rd = (string) config('cortendesk.rustdesk_dir');
-        if ($rd === '' || ! is_dir($rd) || ! is_writable($rd)) {
+        $server = (string) config('idesk.server_dir');
+        if ($server === '' || ! is_dir($server) || ! is_writable($server)) {
             return [];
         }
 
         $staged = [];
-        foreach (self::RUSTDESK_FILES as $name) {
-            $source = $dir.'/rustdesk/'.$name;
+        foreach (self::SERVER_FILES as $name) {
+            $source = $dir.'/'.$name;
             if (! is_file($source)) {
                 continue;
             }
-            if (! @copy($source, $rd.'/'.$name.'.restore')) {
-                throw new RuntimeException("Could not stage {$name} into {$rd}.");
+            if (! @copy($source, $server.'/'.$name.'.restore')) {
+                throw new RuntimeException("Could not stage {$name} into {$server}.");
             }
-            @chmod($rd.'/'.$name.'.restore', $name === 'id_ed25519.pub' ? 0644 : 0600);
+            @chmod($server.'/'.$name.'.restore', $name === 'id_ed25519.pub' ? 0644 : 0600);
             $staged[] = $name;
         }
 
@@ -859,6 +913,7 @@ class BackupService
 
     private function lock(): Lock
     {
+        // Shared with the legacy command, including processes already running.
         $lock = Cache::lock('cortendesk:backup', 3600);
         if (! $lock->get()) {
             throw new RuntimeException('Another backup or restore is still running.');

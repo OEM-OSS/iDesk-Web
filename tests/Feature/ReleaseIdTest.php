@@ -10,7 +10,7 @@ use App\Services\ReleaseId;
 use Livewire\Livewire;
 
 /*
- * Release ID (cortendesk-server #19): the device page frees a device's ID on
+ * Release ID (upstream cortendesk-server #19): the device page frees a device's ID on
  * the bundled ID server through hbbs's loopback console (`release-id <id>`).
  */
 
@@ -38,7 +38,7 @@ function fakeIdServer(?string $reply): FakeIdServerConsole
 }
 
 beforeEach(function () {
-    config(['cortendesk.embedded_server' => true]);
+    config(['idesk.embedded_server' => true]);
     $this->device = Device::create(['rustdesk_id' => '123456789', 'uuid' => 'u-1', 'hostname' => 'pc']);
     $this->admin = User::factory()->admin()->create();
 });
@@ -82,7 +82,7 @@ it('reports an unknown ID, an unreachable server and a refusal without auditing'
 ]);
 
 it('is only offered with the bundled server', function () {
-    config(['cortendesk.embedded_server' => false]);
+    config(['idesk.embedded_server' => false]);
     $console = fakeIdServer("OK 123456789\n");
 
     Livewire::actingAs($this->admin)->test(DeviceDetail::class, ['deviceId' => $this->device->id])

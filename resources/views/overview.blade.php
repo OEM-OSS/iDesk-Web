@@ -267,7 +267,7 @@
 
     var charts = [];
 
-    // The palette lives in cortendesk.css as custom properties; ApexCharts
+    // The palette lives in idesk.css as custom properties; ApexCharts
     // cannot read those itself, so they are resolved off the root element on
     // every render — which is also how the light/dark flip stays in sync.
     // Series order matches the design system: blue, accent, teal, purple, amber.

@@ -13,7 +13,7 @@ use Illuminate\Http\Request;
  *
  * Fails CLOSED when the relay is unreachable, except for operators who can
  * repair it: ordinary users are refused, anyone with settings access is let in
- * and walked to the mail settings by RequireMailHealthy. `cortendesk:email-
+ * and walked to the mail settings by RequireMailHealthy. `idesk:email-
  * verification off` is the shell escape hatch when nobody can get in at all. A user with NO ADDRESS no longer reaches this at all: the
  * RequireEmailAddress middleware makes them set one first, so an empty email
  * cannot quietly exempt an account from a control the operator switched on.

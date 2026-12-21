@@ -24,9 +24,8 @@ jobs:
           tools: composer
       - run: composer audit --locked --no-interaction
 
-  # The web client's dependencies are all dev tooling except four runtime
-  # libraries, and the built bundle is committed, so only the lockfile is
-  # audited. Moderate and low advisories are left to Dependabot alerts.
+  # Audit the web client lockfile, including development dependencies used
+  # by the image build. Leave moderate and low advisories to Dependabot.
   npm-audit:
     runs-on: ubuntu-latest
     defaults:

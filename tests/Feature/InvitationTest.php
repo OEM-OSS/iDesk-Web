@@ -433,7 +433,7 @@ it('prunes expired invitations without touching live ones', function () {
     [$dead] = seedInvitation($admin, ['email' => 'old@example.com', 'username' => 'old']);
     $dead->forceFill(['expires_at' => now()->subDay()])->save();
 
-    test()->artisan('cortendesk:prune-invitations')->assertSuccessful();
+    test()->artisan('idesk:prune-invitations')->assertSuccessful();
 
     expect(Invitation::whereKey($live->id)->exists())->toBeTrue()
         ->and(Invitation::whereKey($dead->id)->exists())->toBeFalse();

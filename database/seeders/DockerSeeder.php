@@ -18,10 +18,19 @@ class DockerSeeder extends Seeder
             return;
         }
 
+        if (env('IDESK_INSTALL_MODE') === 'upgrade') {
+            throw new \RuntimeException('No existing users on upgrade. Check the configured database.');
+        }
+
+        $password = \App\Support\IDeskEnvironment::get('ADMIN_PASSWORD');
+        if (! is_string($password) || trim($password) === '') {
+            throw new \RuntimeException('Set IDESK_ADMIN_PASSWORD for the first start.');
+        }
+
         User::create([
-            'username' => env('CORTENDESK_ADMIN_USER', 'admin'),
+            'username' => \App\Support\IDeskEnvironment::get('ADMIN_USER', 'admin'),
             'name' => 'Administrator',
-            'password' => env('CORTENDESK_ADMIN_PASSWORD', 'changeme'),
+            'password' => $password,
             'is_admin' => true,
         ]);
     }

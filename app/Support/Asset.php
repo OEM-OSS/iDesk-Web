@@ -20,6 +20,7 @@ class Asset
      */
     public static function url(string $path): string
     {
-        return asset($path).'?v='.config('cortendesk.api_version');
+        // The first iDesk release shares its API version with the previous UI.
+        return asset($path).'?v='.config('idesk.api_version').'-idesk';
     }
 }

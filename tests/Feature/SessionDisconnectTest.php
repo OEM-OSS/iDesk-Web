@@ -127,7 +127,7 @@ it('renders the sessions as a table and as a card list, switched by the card wid
         ->toContain('rd-sessions-narrow')
         ->not->toContain('d-md-none');
 
-    expect(file_get_contents(public_path('assets/css/cortendesk.css')))
+    expect(file_get_contents(public_path('assets/css/idesk.css')))
         ->toContain('.rd-sessions {')
         ->toContain('@container (min-width: 700px)');
 });

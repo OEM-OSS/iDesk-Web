@@ -8,7 +8,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-    <title>{{ $peerId !== '' ? $peerId.' — ' : '' }}CortenDesk {{ __('common.web_client') }}</title>
+    <title>{{ $peerId !== '' ? $peerId.' — ' : '' }}iDesk {{ __('common.web_client') }}</title>
     {{-- Add to Home Screen: a full-screen app on iPhone (which has no fullscreen API) and Android.
          No start_url in the manifest: the app opens the page it was added from (device id included). --}}
     <link rel="manifest" href="/rdclient/manifest.webmanifest">
@@ -16,9 +16,9 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="CortenDesk">
-    <link rel="apple-touch-icon" href="/rdclient/logo.png">
-    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/cortendesk-sm.svg') }}">
+    <meta name="apple-mobile-web-app-title" content="iDesk">
+    <link rel="apple-touch-icon" sizes="180x180" href="/rdclient/apple-touch-icon.png">
+    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}">
     <script src="{{ \App\Support\Asset::url('assets/js/theme-init.js') }}"></script>
     <link rel="stylesheet" href="{{ \App\Support\Asset::url('assets/vendor/remixicon/remixicon.css') }}">
     <link rel="stylesheet" href="/rdclient/app.css?v={{ $rdVer }}">
@@ -49,7 +49,7 @@
             signalToken: @json($signalToken ?? ''),
             webrtc: @json($webrtc ?? null),
             addressBook: @json($addressBook ?? null),
-            version: @json(config('cortendesk.api_version')),
+            version: @json(config('idesk.api_version')),
             messages: @json($messages),
             workerUrl: '/rdclient/session.worker.js?v={{ $rdVer }}'
         };

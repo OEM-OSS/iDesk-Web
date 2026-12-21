@@ -1,4 +1,4 @@
-/* CortenDesk custom styles — static, no build step. */
+/* iDesk custom styles — static, no build step. */
 
 /* Clickable stat tiles: lift on hover */
 a.card-hover {
@@ -23,9 +23,7 @@ a.card-hover:active {
     }
 }
 
-/* Auth (login) brand block — mirrors the web client login: big icon with an
-   orange glow + two-tone wordmark. Header background is always dark, so the
-   light wordmark color is fixed, not theme-dependent. */
+/* Keep the wordmark legible on the dark authentication header. */
 .rd-auth-brand {
     display: flex;
     align-items: center;
@@ -39,7 +37,6 @@ a.card-hover:active {
     height: 60px;
     border-radius: 14px;
     object-fit: contain;
-    filter: drop-shadow(0 6px 16px rgba(201, 83, 31, 0.45));
 }
 .rd-auth-brand-wordmark {
     font-size: 40px;
@@ -47,9 +44,6 @@ a.card-hover:active {
     letter-spacing: -0.02em;
     line-height: 1;
     color: #e7ebf3;
-}
-.rd-auth-brand-wordmark span {
-    color: #e2652e;
 }
 @media (max-width: 480px) {
     .rd-auth-brand-wordmark {
@@ -80,10 +74,11 @@ body.rd-auth-bg::before {
     position: fixed;
     inset: 0;
     z-index: -1;
-    background: url('../images/login-bkg.jpg') center center / cover no-repeat;
+    background: #16496b url('../images/login-bkg.jpg') center center / cover no-repeat;
+    background-blend-mode: luminosity;
 }
 
-/* Sidebar footer: the sponsor link and the release status, pinned to the
+/* Sidebar footer: the feedback link and the release status, pinned to the
    bottom of the full sidebar under the scrolling menu. .rd-sidebar is already
    position:fixed, so this anchors to it; do NOT re-position .rd-sidebar here
    (it breaks the fixed sidebar). .rd-sidebar reserves its height in shell.css
@@ -99,7 +94,7 @@ body.rd-auth-bg::before {
 }
 
 /* A boxed button of its own above the release status. */
-.rd-sidebar-foot .rd-sidebar-sponsor {
+.rd-sidebar-foot .rd-sidebar-feedback {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -110,17 +105,17 @@ body.rd-auth-bg::before {
     color: var(--rd-shell-ink);
 }
 
-.rd-sidebar-foot .rd-sidebar-sponsor:hover,
-.rd-sidebar-foot .rd-sidebar-sponsor:focus {
+.rd-sidebar-foot .rd-sidebar-feedback:hover,
+.rd-sidebar-foot .rd-sidebar-feedback:focus {
     background: color-mix(in srgb, var(--rd-shell-ink) 8%, transparent);
 }
 
 /* The menu's fixed 40px icon slot is too wide inside the box. */
-.rd-sidebar-foot .rd-sidebar-sponsor > i {
+.rd-sidebar-foot .rd-sidebar-feedback > i {
     width: auto;
 }
 
-.rd-sidebar-foot .rd-sidebar-sponsor > .rd-sidebar-sponsor-ext {
+.rd-sidebar-foot .rd-sidebar-feedback > .rd-sidebar-feedback-ext {
     color: var(--rd-shell-ink-muted);
     font-size: 15px;
 }
@@ -140,7 +135,7 @@ body.rd-auth-bg::before {
    last entry never ends up underneath this footer (issue #21). */
 
 /* =========================================================================
-   CORTENDESK DESIGN SYSTEM — FOUNDATION
+   IDESK DESIGN SYSTEM — FOUNDATION
    =========================================================================
 
    Everything below this banner is the shared design foundation: tokens first,
@@ -223,11 +218,11 @@ body.rd-auth-bg::before {
     --rd-ink-dim: #6e7781;         /* axis labels, timestamps               */
 
     /* --- Accent --------------------------------------------------------- */
-    --rd-accent: #e2652e;          /* the brand rust orange — do not drift  */
-    --rd-accent-rgb: 226, 101, 46;
-    --rd-accent-soft: rgba(226, 101, 46, 0.14);
-    --rd-accent-ink: #e2652e;      /* accent as TEXT (darkened in light)    */
-    --rd-accent-hover: #c9541f;    /* pressed / hovered accent fill         */
+    --rd-accent: #006fb4;          /* white text on filled controls          */
+    --rd-accent-rgb: 2, 148, 233;
+    --rd-accent-soft: rgba(2, 148, 233, 0.14);
+    --rd-accent-ink: #62c4ff;      /* accent as TEXT (darkened in light)    */
+    --rd-accent-hover: #005c97;    /* pressed / hovered accent fill         */
 
     /* --- Status --------------------------------------------------------- */
     --rd-blue: #2f81f7;
@@ -268,7 +263,7 @@ body.rd-auth-bg::before {
     --rd-shell-ink: var(--rd-ink);
     --rd-shell-ink-muted: var(--rd-ink-muted);
     --rd-shell-ink-dim: var(--rd-ink-dim);
-    --rd-shell-accent: var(--rd-accent);
+    --rd-shell-accent: #62c4ff;
     --rd-shell-accent-soft: var(--rd-accent-soft);
     --rd-shell-green: var(--rd-green);
     --rd-shell-amber: var(--rd-amber);
@@ -296,9 +291,9 @@ html[data-bs-theme="light"] {
     --rd-ink-muted-rgb: 86, 97, 115;
     --rd-ink-dim: #7a8595;
 
-    --rd-accent-soft: rgba(226, 101, 46, 0.12);
-    --rd-accent-ink: #b44a18;
-    --rd-accent-hover: #c4551f;
+    --rd-accent-soft: rgba(2, 148, 233, 0.12);
+    --rd-accent-ink: #00639f;
+    --rd-accent-hover: #005c97;
 
     --rd-blue: #1a63d8;
     --rd-blue-rgb: 26, 99, 216;
@@ -324,8 +319,8 @@ html[data-bs-theme="light"] {
     --rd-shell-ink: #e6edf3;
     --rd-shell-ink-muted: #8b949e;
     --rd-shell-ink-dim: #6e7781;
-    --rd-shell-accent: #e2652e;
-    --rd-shell-accent-soft: rgba(226, 101, 46, 0.16);
+    --rd-shell-accent: #62c4ff;
+    --rd-shell-accent-soft: rgba(2, 148, 233, 0.16);
     --rd-shell-green: #3fb950;
     --rd-shell-amber: #d29922;
     --rd-shell-amber-rgb: 210, 153, 34;
@@ -3197,8 +3192,8 @@ a.rd-mini-sub:hover {
 .rd-check-grid { display: grid; grid-template-columns: 1fr; gap: 6px 20px; max-height: 220px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); }
 @media (min-width: 768px) { .rd-check-grid { grid-template-columns: 1fr 1fr; } }
 
-/* Sidebar footer: the sponsor link, heart in red. */
-.rd-sidebar-sponsor > i { color: #e5484d; }
+/* Sidebar footer: the feedback link, heart in red. */
+.rd-sidebar-feedback > i { color: #e5484d; }
 
 
 /* =========================================================================

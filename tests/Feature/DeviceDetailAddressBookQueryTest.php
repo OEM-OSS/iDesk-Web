@@ -75,7 +75,7 @@ test('device detail loads only permitted matching address books with bounded que
 
     // The Share screen card nests here with its own permission checks; this
     // counts the detail component's queries only.
-    config(['cortendesk.share_links' => false]);
+    config(['idesk.share_links' => false]);
 
     $queries = [];
     DB::listen(function ($query) use (&$queries): void {

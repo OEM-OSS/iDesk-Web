@@ -17,11 +17,13 @@ function actingSettingsAdmin(): User
     return $user;
 }
 
-it('defaults the Build Installers URL from config', function () {
+it('hides the external installer builder by default', function () {
     actingSettingsAdmin();
 
+    expect(config('idesk.rdgen_url'))->toBe('');
     Livewire::test(SettingsPage::class)
-        ->assertSet('rdgenUrl', config('cortendesk.rdgen_url'));
+        ->assertSet('rdgenUrl', '');
+    $this->get('/')->assertDontSee('Build Installers');
 });
 
 it('saves a custom Build Installers URL', function () {
@@ -232,23 +234,42 @@ it('trims whitespace from the id and relay server on save', function () {
         ->and(Setting::get('relay_server'))->toBe('hbbs.example.com:21117');
 });
 
-it('trims the public key coming from the environment', function () {
+it('trims the public key under either environment name', function (string $name) {
     // Re-evaluate the real config file with a whitespace-padded env value,
     // rather than asserting trim() against a value the test just set — that
     // would pass even if the config file dropped the trim entirely.
     // env() resolves through Laravel's own repository, populated at boot, so
     // putenv() alone does not reach it — the value has to be set there.
     $repo = \Illuminate\Support\Env::getRepository();
-    $original = $repo->get('CORTENDESK_PUBLIC_KEY');
-    $repo->set('CORTENDESK_PUBLIC_KEY', "  key-from-env  \n");
+    $original = $repo->get($name);
+    $repo->set($name, "  key-from-env  \n");
 
     try {
-        $config = require config_path('cortendesk.php');
+        $config = require config_path('idesk.php');
         expect($config['public_key'])->toBe('key-from-env');
     } finally {
         $original === null
-            ? $repo->clear('CORTENDESK_PUBLIC_KEY')
-            : $repo->set('CORTENDESK_PUBLIC_KEY', $original);
+            ? $repo->clear($name)
+            : $repo->set($name, $original);
+    }
+})->with(['IDESK_PUBLIC_KEY', 'CORTENDESK_PUBLIC_KEY']);
+
+it('refuses conflicting server identity values without disclosing them', function () {
+    $repo = \Illuminate\Support\Env::getRepository();
+    $values = [
+        'IDESK_SERVER_SECRET' => $repo->get('IDESK_SERVER_SECRET'),
+        'CORTENDESK_SERVER_SECRET' => $repo->get('CORTENDESK_SERVER_SECRET'),
+    ];
+    $repo->set('IDESK_SERVER_SECRET', 'new-test-value');
+    $repo->set('CORTENDESK_SERVER_SECRET', 'old-test-value');
+
+    try {
+        expect(fn () => require config_path('idesk.php'))
+            ->toThrow(RuntimeException::class, 'Conflicting old and new configuration for IDESK_SERVER_SECRET');
+    } finally {
+        foreach ($values as $name => $value) {
+            $value === null ? $repo->clear($name) : $repo->set($name, $value);
+        }
     }
 });
 
@@ -299,7 +320,7 @@ it('saves the client URL scheme without its separator or capitals', function () 
     actingSettingsAdmin();
 
     Livewire::test(SettingsPage::class)
-        ->assertSet('clientUrlScheme', 'rustdesk')
+        ->assertSet('clientUrlScheme', 'idesk')
         ->set('clientUrlScheme', 'Level1-Tech-Support://')
         ->call('save')
         ->assertHasNoErrors()
@@ -322,7 +343,7 @@ it('rejects a client URL scheme a browser would not open', function () {
 // and the field can't change it (#137).
 it('uses the bundled server key over a saved one and keeps the field read-only', function () {
     actingSettingsAdmin();
-    config(['cortendesk.embedded_server' => true, 'cortendesk.public_key' => 'bundled-key=']);
+    config(['idesk.embedded_server' => true, 'idesk.public_key' => 'bundled-key=']);
     Setting::put('public_key', 'stale-key=');
 
     expect(Setting::server('public_key'))->toBe('bundled-key=');
@@ -341,7 +362,7 @@ it('uses the bundled server key over a saved one and keeps the field read-only',
 
 it('keeps the saved key when the server runs elsewhere', function () {
     actingSettingsAdmin();
-    config(['cortendesk.embedded_server' => false, 'cortendesk.public_key' => 'env-key=']);
+    config(['idesk.embedded_server' => false, 'idesk.public_key' => 'env-key=']);
     Setting::put('public_key', 'saved-key=');
 
     expect(Setting::server('public_key'))->toBe('saved-key=');

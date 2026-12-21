@@ -35,7 +35,7 @@ return [
     'sign_in_page_preview' => 'Vorschau der Anmeldeseite',
     'stored_file_is_missing_from' => 'Die gespeicherte Datei fehlt im Download-Volume. Laden Sie sie erneut hoch.',
     'that_file_was_rejected_before' => 'Der Server hat die Datei nicht angenommen. Sie liegt innerhalb des Limits von :mb MB. Prüfen Sie den Reverse-Proxy vor der Konsole (Größenlimit, Timeout) und den freien Speicherplatz auf dem Server.',
-    'then_upload_it_here_cortendesk' => ' und laden Sie ihn dann hier hoch. CortenDesk liest die Plattform aus dem Dateinamen und zeigt auf der Anmeldeseite das passende Symbol.',
+    'then_upload_it_here_cortendesk' => ' und laden Sie ihn dann hier hoch. iDesk liest die Plattform aus dem Dateinamen und zeigt auf der Anmeldeseite das passende Symbol.',
     'up_to_mb_mb_platform' => 'Bis zu :mb MB. Die Plattform unten wird aus dem Dateinamen ermittelt – ändern Sie sie, falls die Vermutung falsch ist.',
     'upload' => 'Hochladen',
     'upload_build' => 'Build hochladen',

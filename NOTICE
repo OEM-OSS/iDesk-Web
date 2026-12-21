@@ -1,8 +1,12 @@
-CortenDesk licensing notes
-==========================
+iDesk Web licensing notes
+=========================
 
-CortenDesk is licensed under the GNU Affero General Public License v3.0
-(see LICENSE).
+iDesk Web is derived from CortenDesk 1.24.2 by Marc Pope and contributors
+(https://github.com/marcpope/cortendesk). The original copyright notices
+and the GNU Affero General Public License v3.0 are preserved (see LICENSE).
+The iDesk console, configuration, deployment, branding, migration support
+and browser client changes are maintained at https://github.com/OEM-OSS/iDesk-Web.
+The iDesk logo and icons use the blue ring mark supplied for this project.
 
 Third-party files shipped under public/assets/, each under its own
 license (the license text sits next to the files):
@@ -16,8 +20,9 @@ license (the license text sits next to the files):
   fonts/figtree/       Figtree font files, SIL Open Font License 1.1,
                        (c) The Figtree Project Authors
 
-Everything else under public/assets/ is part of CortenDesk and covered by
-the AGPL.
+The remaining application assets are covered by the AGPL. The web client
+bundle includes generated .LEGAL.txt files alongside its CSS and chunks.
+Distribute them with the matching bundle.
 
 The vendored RustDesk protocol definitions (webclient/protos/) originate
 from the RustDesk project and are licensed AGPL-3.0, consistent with this

@@ -232,7 +232,7 @@ class AppriseNotifications
     {
         return $this->deliver(
             'test',
-            'CortenDesk notification test',
+            config('app.name').' notification test',
             'This is a test notification from '.config('app.name').'.',
             'settings-test',
         );
@@ -358,7 +358,7 @@ class AppriseNotifications
             return self::REQUEST_TIMEOUT_SECONDS;
         }
 
-        return max(1, min(60, (int) config('cortendesk.notifications.scheduled_timeout', 15)));
+        return max(1, min(60, (int) config('idesk.notifications.scheduled_timeout', 15)));
     }
 
     /** When to send again after $attemptsMade sends, or null when done. */

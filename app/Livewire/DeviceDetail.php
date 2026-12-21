@@ -142,7 +142,7 @@ class DeviceDetail extends Component
     }
 
     /**
-     * Header "Release ID" (cortendesk-server #19): free this device's ID on
+     * Header "Release ID" (upstream cortendesk-server #19): free this device's ID on
      * the bundled ID server, so a reinstalled machine can take it again.
      */
     public function releaseId(ReleaseId $releaser): void

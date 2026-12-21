@@ -1,5 +1,6 @@
 <?php
 
+use App\Mail\LoginVerificationCode;
 use App\Models\User;
 
 /*
@@ -18,27 +19,28 @@ use App\Models\User;
 | the .env is the one thing a user install will not have copied from us.
 */
 
-it('defaults the app name to CortenDesk, not the framework default', function () {
+it('defaults the app name to iDesk', function () {
     // Explicitly ignore any APP_NAME in the environment: the point is that the
     // fallback is correct for an install that never sets one.
-    expect(config('app.name'))->toBe('CortenDesk');
+    expect(config('app.name'))->toBe('iDesk');
 });
 
 it('never renders the framework name in a page title', function () {
     $this->get('/login')
         ->assertOk()
-        ->assertSee('<title>Sign In | CortenDesk</title>', false)
+        ->assertSee('<title>Sign In | iDesk</title>', false)
         ->assertDontSee('Laravel', false);
 });
 
-it('titles an authenticated console page with CortenDesk', function () {
+it('titles an authenticated console page with iDesk', function () {
     $this->actingAs(User::factory()->create())
         ->get('/devices')
         ->assertOk()
-        ->assertSee('| CortenDesk</title>', false);
+        ->assertSee('| iDesk</title>', false);
 });
 
-it('sends mail from the product name rather than the framework name', function () {
+it('uses iDesk for the default mail sender and sign-in code', function () {
     expect(config('mail.from.name'))->not->toBe('Laravel')
-        ->and(config('mail.from.name'))->toBe('CortenDesk');
+        ->and(config('mail.from.name'))->toBe('iDesk')
+        ->and((new LoginVerificationCode('123456', 'alice'))->envelope()->subject)->toContain('iDesk');
 });

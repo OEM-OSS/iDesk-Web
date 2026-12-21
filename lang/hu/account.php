@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'A kétfaktoros hitelesítés védi a fiókját.',
     'two_factor_authentication_is_required' => 'A fiókjához kötelező a kétfaktoros hitelesítés.',
     'two_factor_badge_sso' => 'Egyszeri bejelentkezés',
-    'two_factor_handled_by_sso' => 'Ez a fiók egyszeri bejelentkezéssel lép be. A második faktort az identitásszolgáltató kezeli, ezért a CortenDesk itt soha nem kér kódot.',
+    'two_factor_handled_by_sso' => 'Ez a fiók egyszeri bejelentkezéssel lép be. A második faktort az identitásszolgáltató kezeli, ezért az iDesk itt soha nem kér kódot.',
     'two_factor_required_for_password' => 'Egyszeri bejelentkezésnél nem szükséges. Jelszavas bejelentkezésnél a kétfaktoros hitelesítés kötelező.',
     'verify_and_enable' => 'Ellenőrzés és bekapcsolás',
     'you_have_count_recovery_code' => ':count helyreállítási kódja maradt.|:count helyreállítási kódja maradt.',

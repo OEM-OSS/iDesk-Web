@@ -1,5 +1,5 @@
 /**
- * CortenDesk front-end helpers. Plain script, no build step.
+ * iDesk front-end helpers. Plain script, no build step.
  */
 (function () {
     'use strict';

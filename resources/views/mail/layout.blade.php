@@ -14,8 +14,9 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                    style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e3e6ea;">
                 <tr>
-                    <td style="background:#141c2b;border-bottom:3px solid #e2652e;padding:18px 24px;">
-                        <span style="color:#ffffff;font-size:18px;font-weight:600;letter-spacing:.2px;">{{ config('app.name') }}</span>
+                    <td style="background:#141c2b;border-bottom:3px solid #0294e9;padding:18px 24px;">
+                        <img src="{{ asset('rdclient/icon-192.png') }}" width="30" height="30" alt="" style="vertical-align:middle;margin-right:8px;">
+                        <span style="vertical-align:middle;color:#ffffff;font-size:18px;font-weight:600;letter-spacing:.2px;">{{ config('app.name') }}</span>
                     </td>
                 </tr>
                 <tr>

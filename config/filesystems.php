@@ -59,7 +59,7 @@ return [
          */
         'downloads' => [
             'driver' => 'local',
-            'root' => env('CORTENDESK_DOWNLOADS_PATH', storage_path('app/downloads')),
+            'root' => \App\Support\IDeskEnvironment::get('DOWNLOADS_PATH', storage_path('app/downloads')),
             'throw' => false,
             'report' => false,
         ],
@@ -74,7 +74,7 @@ return [
          */
         'incoming' => [
             'driver' => 'local',
-            'root' => env('CORTENDESK_UPLOAD_TMP', storage_path('app/private')),
+            'root' => \App\Support\IDeskEnvironment::get('UPLOAD_TMP', storage_path('app/private')),
             'throw' => false,
             'report' => false,
         ],

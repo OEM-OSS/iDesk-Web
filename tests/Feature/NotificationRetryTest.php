@@ -80,7 +80,7 @@ function fakeApprise(): void
 
 function runSweep(): void
 {
-    test()->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    test()->artisan('idesk:check-device-notifications')->assertSuccessful();
 }
 
 beforeEach(function () {
@@ -319,7 +319,7 @@ it('keeps the three-second timeout on request paths and uses the longer one in t
     ]);
     runSweep();
 
-    config(['cortendesk.notifications.scheduled_timeout' => 25]);
+    config(['idesk.notifications.scheduled_timeout' => 25]);
     app(AppriseNotifications::class)->forScheduler()->send('security.alarm', 'Security alarm', 'Body', 'alarm:6');
 
     expect(array_map(fn ($call) => [$call['timeout'], $call['connect']], appriseCalls()))

@@ -47,7 +47,7 @@ class WebClientPageController extends Controller
             'wsIdUrl' => $wsIdUrl,
             'wsRelayUrl' => $wsRelayUrl,
             'myId' => 'web-'.$user->id,
-            'myName' => $user->name ?: ($user->username ?? 'CortenDesk'),
+            'myName' => $user->name ?: ($user->username ?? config('app.name', 'iDesk')),
             // Lets the ID server tell this page from an unknown device when
             // only approved devices may connect (docs/server-link.md).
             'signalToken' => ServerLink::webTicket($user),
@@ -65,8 +65,8 @@ class WebClientPageController extends Controller
      */
     public static function wsUrls(Request $request): array
     {
-        $wsIdUrl = config('cortendesk.ws_id_url');
-        $wsRelayUrl = config('cortendesk.ws_relay_url');
+        $wsIdUrl = config('idesk.ws_id_url');
+        $wsRelayUrl = config('idesk.ws_relay_url');
 
         if (! $wsIdUrl || ! $wsRelayUrl) {
             $base = self::wsBase($request);

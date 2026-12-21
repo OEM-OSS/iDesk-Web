@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\BackupManager;
+use App\Models\AddressBook;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
@@ -11,6 +12,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
@@ -57,13 +59,13 @@ function swapAppKey(string $key): void
 }
 
 beforeEach(function () {
-    $this->dir = sys_get_temp_dir().'/cortendesk-backup-test-'.bin2hex(random_bytes(4));
-    mkdir($this->dir.'/rustdesk', 0700, true);
-    file_put_contents($this->dir.'/rustdesk/id_ed25519', 'SECRET-KEY');
-    file_put_contents($this->dir.'/rustdesk/id_ed25519.pub', 'PUBLIC-KEY');
+    $this->dir = sys_get_temp_dir().'/idesk-backup-test-'.bin2hex(random_bytes(4));
+    mkdir($this->dir.'/server-state', 0700, true);
+    file_put_contents($this->dir.'/server-state/id_ed25519', 'SECRET-KEY');
+    file_put_contents($this->dir.'/server-state/id_ed25519.pub', 'PUBLIC-KEY');
     config([
-        'cortendesk.backups_path' => $this->dir.'/backups',
-        'cortendesk.rustdesk_dir' => $this->dir.'/rustdesk',
+        'idesk.backups_path' => $this->dir.'/backups',
+        'idesk.server_dir' => $this->dir.'/server-state',
     ]);
 });
 
@@ -77,6 +79,7 @@ it('writes one archive holding the database, the app key and the server files', 
     $backup = app(BackupService::class)->create();
 
     expect($backup['path'])->toBeFile()
+        ->and($backup['name'])->toStartWith('idesk-backup-')
         ->and($backup['name'])->toMatch(BackupService::NAME_PATTERN)
         ->and($backup['path'].'.json')->toBeFile();
 
@@ -85,30 +88,31 @@ it('writes one archive holding the database, the app key and the server files', 
         ->and(isset($tar['db/settings.ndjson.gz']))->toBeTrue()
         ->and(isset($tar['db/users.ndjson.gz']))->toBeTrue()
         ->and(isset($tar['files/app_key']))->toBeTrue()
-        ->and(isset($tar['files/rustdesk/id_ed25519']))->toBeTrue()
+        ->and(isset($tar['files/idesk-server/id_ed25519']))->toBeTrue()
         ->and((string) $tar['files/app_key']->getContent())->toBe((string) config('app.key'))
-        ->and((string) $tar['files/rustdesk/id_ed25519']->getContent())->toBe('SECRET-KEY');
+        ->and((string) $tar['files/idesk-server/id_ed25519']->getContent())->toBe('SECRET-KEY');
 
     $manifest = $backup['manifest'];
     expect($manifest['format'])->toBe(1)
+        ->and($manifest['app'])->toBe('idesk')
         ->and($manifest['tables'])->toHaveKey('settings')
         ->and($manifest['tables'])->toHaveKey('migrations')
         ->and($manifest['tables'])->not->toHaveKey('cache')
         ->and($manifest['tables'])->not->toHaveKey('sessions')
-        ->and($manifest['files'])->toContain('rustdesk/id_ed25519.pub');
+        ->and($manifest['files'])->toContain('idesk-server/id_ed25519.pub');
 });
 
 it('writes and reads archives under a dotted path without moving the working directory', function () {
     // PR #106: PharData probes dotted components such as a domain-named
     // site root, which open_basedir hosts reject. Archives are opened by bare
     // name from their own directory; the cwd must come back afterwards.
-    config(['cortendesk.backups_path' => $this->dir.'/example.com/backups']);
+    config(['idesk.backups_path' => $this->dir.'/example.com/backups']);
     $cwd = getcwd();
 
     $service = app(BackupService::class);
     $backup = $service->create();
 
-    expect($service->readManifest($backup['path'])['app'])->toBe('cortendesk')
+    expect($service->readManifest($backup['path'])['app'])->toBe('idesk')
         ->and(getcwd())->toBe($cwd);
 });
 
@@ -134,10 +138,10 @@ it('restores every data table and stages the server files', function () {
         ->and($result['rekeyed'])->toBeFalse()
         ->and($result['files'])->toContain('id_ed25519')
         ->and($result['restart_needed'])->toBeTrue()
-        ->and($this->dir.'/rustdesk/id_ed25519.restore')->toBeFile()
-        ->and(file_get_contents($this->dir.'/rustdesk/id_ed25519.restore'))->toBe('SECRET-KEY')
+        ->and($this->dir.'/server-state/id_ed25519.restore')->toBeFile()
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519.restore'))->toBe('SECRET-KEY')
         // The live file is never touched while the server may hold it open.
-        ->and(file_get_contents($this->dir.'/rustdesk/id_ed25519'))->toBe('SECRET-KEY');
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe('SECRET-KEY');
 });
 
 it('re-keys encrypted values when the archive came from another app key', function () {
@@ -148,6 +152,9 @@ it('re-keys encrypted values when the archive came from another app key', functi
     Setting::put('smtp_password', Crypt::encryptString('hunter2'));
     $user = User::create(['username' => 'totp', 'password' => 'x']);
     $user->forceFill(['totp_secret' => 'JBSWY3DPEHPK3PXP'])->save();
+    $book = AddressBook::personalFor($user);
+    $book->update(['default_password_enc' => Crypt::encryptString('book-default')]);
+    $entry = $book->entries()->create(['rustdesk_id' => '123456789', 'password_enc' => Crypt::encryptString('entry-only')]);
     $backup = app(BackupService::class)->create();
 
     swapAppKey($original);
@@ -155,30 +162,154 @@ it('re-keys encrypted values when the archive came from another app key', functi
 
     expect($result['rekeyed'])->toBeTrue()
         ->and(Crypt::decryptString((string) Setting::get('smtp_password')))->toBe('hunter2')
+        ->and(Crypt::decryptString($book->fresh()->default_password_enc))->toBe('book-default')
+        ->and(Crypt::decryptString($entry->fresh()->password_enc))->toBe('entry-only')
         ->and(User::find($user->id)->totp_secret)->toBe('JBSWY3DPEHPK3PXP');
 });
+
+it('rolls back the database and leaves server files alone if a credential cannot be re-keyed', function () {
+    $service = app(BackupService::class);
+    $original = (string) config('app.key');
+    $user = User::create(['username' => 'owner', 'password' => 'x']);
+    $book = AddressBook::personalFor($user);
+    $book->update(['default_password_enc' => Crypt::encryptString('book-default')]);
+    // Simulate an archive made after an operator replaced the source key.
+    swapAppKey('base64:'.base64_encode(random_bytes(32)));
+    try {
+        $backup = $service->create();
+    } finally {
+        swapAppKey($original);
+    }
+
+    Setting::put('rdgen_url', 'keep-after-rollback');
+    expect(fn () => $service->restore($backup['path']))
+        ->toThrow(RuntimeException::class, 'An encrypted backup value could not be restored.')
+        ->and(Crypt::decryptString($book->fresh()->default_password_enc))->toBe('book-default')
+        ->and($this->dir.'/server-state/id_ed25519.restore')->not->toBeFile();
+    $this->assertDatabaseHas('settings', ['key' => 'rdgen_url', 'value' => 'keep-after-rollback']);
+    // The failed transaction also released the backup lock.
+    expect($service->create()['path'])->toBeFile();
+});
+
+it('imports a legacy archive and stages its server identity in the configured directory', function () {
+    $service = app(BackupService::class);
+    Setting::put('rdgen_url', 'original');
+    $backup = $service->create();
+
+    // Recreate the format 1 layout produced before the rename.
+    $pkg = $this->dir.'/legacy';
+    (new PharData($backup['path']))->extractTo($pkg);
+    rename($pkg.'/files/idesk-server', $pkg.'/files/rustdesk');
+    $manifest = $backup['manifest'];
+    $manifest['app'] = 'cortendesk';
+    $manifest['files'] = str_replace('idesk-server/', 'rustdesk/', $manifest['files']);
+    file_put_contents($pkg.'/manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    $name = 'cortendesk-backup-20260101-123456.tar';
+    $archive = $this->dir.'/'.$name;
+    (new PharData($archive))->buildFromDirectory($pkg);
+    $service->delete($backup['name']);
+
+    Setting::put('rdgen_url', 'changed');
+    file_put_contents($this->dir.'/server-state/id_ed25519', 'CURRENT-KEY');
+    expect($service->import($archive, $name))->toBe($name)
+        ->and($service->list()[0]['manifest']['app'])->toBe('cortendesk')
+        ->and(Artisan::call('idesk:restore', ['backup' => $name, '--force' => true]))->toBe(0)
+        ->and(Setting::get('rdgen_url'))->toBe('original')
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519.restore'))->toBe('SECRET-KEY')
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe('CURRENT-KEY');
+});
+
+it('keeps the old backup and restore commands and honours their existing lock', function () {
+    $service = app(BackupService::class);
+    $lock = Cache::lock('cortendesk:backup', 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Another backup or restore');
+    } finally {
+        $lock->release();
+    }
+    Setting::put('rdgen_url', 'original');
+    expect(Artisan::call('cortendesk:backup --no-copy'))->toBe(0);
+    $name = $service->list()[0]['name'];
+    Setting::put('rdgen_url', 'changed');
+    expect($name)->toStartWith('idesk-backup-')
+        ->and(Artisan::call('cortendesk:restore', ['backup' => $name, '--force' => true]))->toBe(0)
+        ->and(Setting::get('rdgen_url'))->toBe('original');
+});
+
+it('rejects mismatched server paths and incomplete table dumps without replacing live data', function (string $problem, string $error) {
+    $service = app(BackupService::class);
+    Setting::put('rdgen_url', 'original');
+    $backup = $service->create();
+    $manifest = $backup['manifest'];
+    if ($problem === 'layout') {
+        $manifest['app'] = 'cortendesk';
+    } else {
+        $manifest['tables']['settings']++;
+    }
+    $archive = new PharData($backup['path']);
+    $archive->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    unset($archive);
+
+    Setting::put('rdgen_url', 'keep-this');
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, $error)
+        ->and(Setting::get('rdgen_url'))->toBe('keep-this')
+        ->and($this->dir.'/server-state/id_ed25519.restore')->not->toBeFile();
+})->with([
+    ['layout', 'invalid or missing file'],
+    ['count', 'row count does not match'],
+]);
+
+it('rejects unknown, malformed and incomplete manifests before changing data', function (string $app, mixed $format, string $error) {
+    Setting::put('rdgen_url', 'untouched');
+    $path = $this->dir.'/incoming.tar';
+    $archive = new PharData($path);
+    $archive->addFromString('manifest.json', json_encode(compact('app', 'format'), JSON_THROW_ON_ERROR));
+    unset($archive);
+
+    expect(fn () => app(BackupService::class)->restore($path))->toThrow(RuntimeException::class, $error)
+        ->and(Setting::get('rdgen_url'))->toBe('untouched');
+})->with([
+    ['other', 1, 'not a supported iDesk backup'],
+    ['idesk', '1foo', 'a format this version cannot read'],
+    ['cortendesk', 2, 'a format this version cannot read'],
+    ['idesk', 1, 'missing required data'],
+]);
 
 it('refuses a file that is not a backup and leaves the data alone', function () {
     Setting::put('rdgen_url', 'untouched');
     file_put_contents($junk = $this->dir.'/junk.tar', 'this is not a tar');
 
     expect(fn () => app(BackupService::class)->restore($junk))
-        ->toThrow(RuntimeException::class, 'not a CortenDesk backup')
+        ->toThrow(RuntimeException::class, 'not a supported iDesk backup')
         ->and(Setting::get('rdgen_url'))->toBe('untouched');
 });
 
-it('keeps only the newest backups', function () {
+it('orders and prunes both brands by timestamp while ignoring unrelated files', function () {
     $service = app(BackupService::class);
     $dir = $service->directory();
-    foreach (['20260101-000000', '20260102-000000', '20260103-000000'] as $ts) {
-        touch("{$dir}/cortendesk-backup-{$ts}.tar");
+    $newest = 'cortendesk-backup-20260103-000000.tar';
+    $middle = 'idesk-backup-20260102-000000-upload.tar';
+    $oldest = 'idesk-backup-20260101-000000.tar';
+    $unrelated = 'other-backup-20260103-000000.tar';
+    foreach ([$oldest, $newest, $middle, $unrelated] as $name) {
+        touch($dir.'/'.$name);
     }
+
+    expect(array_column($service->list(), 'name'))->toBe([$newest, $middle, $oldest])
+        ->and(BackupService::createdAtFromName($newest)?->format('Ymd'))->toBe('20260103')
+        ->and(BackupService::createdAtFromName($middle)?->format('Ymd'))->toBe('20260102')
+        ->and(BackupService::createdAtFromName($unrelated))->toBeNull()
+        ->and(BackupService::createdAtFromName("../{$middle}"))->toBeNull()
+        ->and(BackupService::createdAtFromName($middle."\n"))->toBeNull()
+        ->and(BackupService::createdAtFromName($newest.'.bak'))->toBeNull();
 
     $deleted = $service->applyRetention(['daily' => 2, 'weekly' => 0, 'monthly' => 0]);
 
-    expect($deleted)->toBe(['cortendesk-backup-20260101-000000.tar'])
-        ->and("{$dir}/cortendesk-backup-20260101-000000.tar")->not->toBeFile()
-        ->and("{$dir}/cortendesk-backup-20260103-000000.tar")->toBeFile()
+    expect($deleted)->toBe([$oldest])
+        ->and($dir.'/'.$oldest)->not->toBeFile()
+        ->and($dir.'/'.$newest)->toBeFile()
+        ->and($dir.'/'.$unrelated)->toBeFile()
         ->and($service->list())->toHaveCount(2);
 });
 
@@ -230,16 +361,16 @@ it('runs on schedule only when enabled and due', function () {
     $service = app(BackupService::class);
 
     Setting::put('backup_enabled', '0');
-    Artisan::call('cortendesk:backup --scheduled');
+    Artisan::call('idesk:backup --scheduled');
     expect($service->list())->toBeEmpty()
         ->and(Artisan::output())->toContain('off');
 
     Setting::put('backup_enabled', '1');
-    Artisan::call('cortendesk:backup --scheduled');
+    Artisan::call('idesk:backup --scheduled');
     expect($service->list())->toHaveCount(1)
         ->and(Setting::get('backup_last_scheduled_at'))->not->toBeNull();
 
-    Artisan::call('cortendesk:backup --scheduled');
+    Artisan::call('idesk:backup --scheduled');
     expect($service->list())->toHaveCount(1)
         ->and(Artisan::output())->toContain('Not due');
 
@@ -256,7 +387,7 @@ it('applies retention after a scheduled run', function () {
     Setting::put('backup_keep_weekly', '0');
     Setting::put('backup_keep_monthly', '0');
 
-    Artisan::call('cortendesk:backup');
+    Artisan::call('idesk:backup');
 
     $names = array_column(app(BackupService::class)->list(), 'name');
     expect($names)->toHaveCount(2)
@@ -271,6 +402,9 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
                 .'<Contents><Key>cd/cortendesk-backup-20200101-000000.tar</Key></Contents>'
                 .'<Contents><Key>cd/cortendesk-backup-20200102-000000.tar</Key></Contents>'
                 .'<Contents><Key>cd/cortendesk-backup-20200103-000000.tar</Key></Contents>'
+                .'<Contents><Key>cd/idesk-backup-20200104-000000.tar</Key></Contents>'
+                .'<Contents><Key>cd/unrelated-backup-20200105-000000.tar</Key></Contents>'
+                .'<Contents><Key>cd/idesk-backup-20200106-000000.tar.bak</Key></Contents>'
                 .'<Contents><Key>cd/other/not-ours.tar</Key></Contents>'
                 .'</ListBucketResult>', 200);
         }
@@ -294,12 +428,12 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
     Setting::put('backup_keep_weekly', '0');
     Setting::put('backup_keep_monthly', '0');
 
-    $code = Artisan::call('cortendesk:backup');
+    $code = Artisan::call('idesk:backup');
 
     expect($code)->toBe(0)->and(Artisan::output())->toContain('to S3 bucket cd-backups/cd');
 
     Http::assertSent(fn (Request $r) => $r->method() === 'PUT'
-        && str_starts_with($r->url(), 'https://cd-backups.s3.eu-west-1.amazonaws.com/cd/cortendesk-backup-')
+        && str_starts_with($r->url(), 'https://cd-backups.s3.eu-west-1.amazonaws.com/cd/idesk-backup-')
         && ! str_contains($r->url(), '2020010')
         && str_starts_with($r->header('Authorization')[0] ?? '', 'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/')
         && str_contains($r->header('Authorization')[0] ?? '', 'SignedHeaders=host;x-amz-content-sha256;x-amz-date')
@@ -307,12 +441,15 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
     // Already there, not uploaded again.
     Http::assertNotSent(fn (Request $r) => $r->method() === 'PUT' && str_contains($r->url(), '20200102'));
 
-    // Pruned here and deleted on the tab: both come down. The kept one and the
-    // stranger in the sub-folder are not touched.
+    // Only archive names at the root of the configured prefix are managed.
     Http::assertSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200101-000000.tar'));
     Http::assertSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200103-000000.tar'));
+    Http::assertSent(fn (Request $r) => $r->method() === 'DELETE'
+        && str_ends_with($r->url(), '/cd/idesk-backup-20200104-000000.tar'));
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE'
+        && (str_contains($r->url(), 'unrelated-backup') || str_ends_with($r->url(), '.bak')));
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200102-000000.tar'));
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), 'not-ours'));
@@ -409,7 +546,7 @@ it('keeps the local copy and reports when the off-site copy fails', function () 
     Setting::put('backup_s3_access_key', 'AKIAEXAMPLE');
     Setting::put('backup_s3_secret_key', Crypt::encryptString('s3cr3t'));
 
-    $code = Artisan::call('cortendesk:backup');
+    $code = Artisan::call('idesk:backup');
 
     expect($code)->not->toBe(0)
         ->and(app(BackupService::class)->list())->toHaveCount(1);
@@ -611,12 +748,12 @@ it('logs a scheduled run as system and notifies that it completed', function () 
     Http::fake(['apprise.example.test/*' => Http::response(['result' => 'success'])]);
     Setting::put('backup_enabled', '1');
 
-    Artisan::call('cortendesk:backup --scheduled');
+    Artisan::call('idesk:backup --scheduled');
 
     $audit = \App\Models\ConsoleAudit::where('action', 'backup.create')->sole();
     expect($audit->username)->toBe('system')
         ->and($audit->user_id)->toBeNull()
-        ->and($audit->summary)->toStartWith('Scheduled backup: Wrote cortendesk-backup-');
+        ->and($audit->summary)->toStartWith('Scheduled backup: Wrote idesk-backup-');
 
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'backup.completed', 'status' => 'sent']);
     $this->assertDatabaseMissing('notification_deliveries', ['event' => 'backup.failed']);
@@ -635,7 +772,7 @@ it('reports a failed off-site copy as a failed backup', function () {
     Setting::put('backup_s3_secret_key', Crypt::encryptString('s3cr3t'));
     $admin = backupAdmin();
 
-    expect(Artisan::call('cortendesk:backup'))->toBe(1);
+    expect(Artisan::call('idesk:backup'))->toBe(1);
 
     $audit = \App\Models\ConsoleAudit::where('action', 'backup.create')->sole();
     expect($audit->user_id)->toBe($admin->id)

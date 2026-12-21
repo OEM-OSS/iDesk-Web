@@ -7,13 +7,15 @@ use Illuminate\Support\Facades\Cache;
 
 class DiagnosticsHeartbeat extends Command
 {
-    protected $signature = 'cortendesk:diagnostics-heartbeat';
+    protected $aliases = ['cortendesk:diagnostics-heartbeat'];
+
+    protected $signature = 'idesk:diagnostics-heartbeat';
 
     protected $description = 'Record scheduler freshness for Fleet Diagnostics';
 
     public function handle(): int
     {
-        Cache::forever('cortendesk:diagnostics:scheduler-heartbeat', now()->toIso8601String());
+        Cache::forever('idesk:diagnostics:scheduler-heartbeat', now()->toIso8601String());
 
         return self::SUCCESS;
     }

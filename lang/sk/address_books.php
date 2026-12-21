@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Upraviť adresár',
     'edit_entry' => 'Upraviť záznam',
     'entries' => 'Záznamy',
-    'entries_are_machines_user_keeps' => 'Záznamy predstavujú zariadenia, ktoré chcete mať poruke — automaticky sa synchronizujú s klientom RustDesk.',
+    'entries_are_machines_user_keeps' => 'Záznamy predstavujú zariadenia, ktoré chcete mať poruke — automaticky sa synchronizujú s klientom iDesk.',
     'everyone' => 'Všetci',
     'new_shared' => 'Nový zdieľaný',
     'new_shared_address_book' => 'Nový zdieľaný adresár',

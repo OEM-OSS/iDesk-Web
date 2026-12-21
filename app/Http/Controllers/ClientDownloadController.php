@@ -26,7 +26,7 @@ use Throwable;
  *     can never be coaxed into executing in the browser;
  *   - both routes are throttled (see the route definitions).
  *
- * With CORTENDESK_DOWNLOADS_ACCEL set (the Docker image sets it), nginx sends
+ * With IDESK_DOWNLOADS_ACCEL set (the Docker image sets it), nginx sends
  * the file itself via X-Accel-Redirect. Streamed through PHP, nginx buffers
  * each response to a temp file first, up to 1 GB per concurrent download.
  */
@@ -64,7 +64,7 @@ class ClientDownloadController extends Controller
             report($e);
         }
 
-        $accel = (string) config('cortendesk.downloads_accel');
+        $accel = (string) config('idesk.downloads_accel');
         if ($accel !== '') {
             return response('', 200, [
                 'X-Accel-Redirect' => rtrim($accel, '/').'/'.rawurlencode($download->filename),

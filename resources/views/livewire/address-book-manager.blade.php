@@ -225,7 +225,7 @@
                                                     @if ($entry->canBeControlled())
                                                         <a href="{{ \App\Support\ClientLink::to($entry->rustdesk_id) }}"
                                                            class="rd-cell-title text-truncate"
-                                                           title="{{ __('common.connect_with_rustdesk') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
+                                                           title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
                                                     @else
                                                         <span class="rd-cell-title text-truncate"
                                                               title="{{ __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>
@@ -291,7 +291,7 @@
                                                 <div class="min-width-0">
                                                     @if ($entry->canBeControlled())
                                                         <a href="{{ \App\Support\ClientLink::to($entry->rustdesk_id) }}" class="rd-mini-title text-truncate"
-                                                           title="{{ __('common.connect_with_rustdesk') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
+                                                           title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
                                                     @else
                                                         <span class="rd-mini-title text-truncate"
                                                               title="{{ __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>

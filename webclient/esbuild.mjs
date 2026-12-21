@@ -1,6 +1,4 @@
-// Build the CortenDesk web client into ../public/rdclient/ (committed output,
-// honoring the CortenDesk no-build-step rule for the app itself: built once on
-// the dev machine, the bundle is served statically by Laravel).
+// The image build bundles the iDesk web client into ../public/rdclient/.
 //
 //   npm run build            one-shot production bundle
 //   npm run build -- --watch rebuild on change (dev only)

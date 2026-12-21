@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'Tweefactorauthenticatie beschermt uw account.',
     'two_factor_authentication_is_required' => 'Tweefactorauthenticatie is verplicht voor uw account.',
     'two_factor_badge_sso' => 'Single sign-on',
-    'two_factor_handled_by_sso' => 'Dit account meldt zich aan met single sign-on. Uw identiteitsprovider regelt de tweede factor, dus CortenDesk vraagt hier nooit om een code.',
+    'two_factor_handled_by_sso' => 'Dit account meldt zich aan met single sign-on. Uw identiteitsprovider regelt de tweede factor, dus iDesk vraagt hier nooit om een code.',
     'two_factor_required_for_password' => 'Niet nodig als u zich aanmeldt met single sign-on. Tweestapsverificatie is verplicht als u zich aanmeldt met uw wachtwoord.',
     'verify_and_enable' => 'Verifiëren en inschakelen',
     'you_have_count_recovery_code' => 'U hebt nog :count herstelcode over.|U hebt nog :count herstelcodes over.',

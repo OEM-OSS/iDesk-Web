@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Route;
 use Livewire\Livewire;
 
 /*
- * The link with CortenDesk Server (issues #81, #82, #76): the policy hbbs
+ * The link with iDesk Server (issues #81, #82, #76): the policy hbbs
  * pulls, the LAN addresses it posts, the web client ticket, and where the
  * console shows the link's state. Contract: docs/server-link.md.
  */
@@ -23,12 +23,12 @@ const LINK_SECRET = 'link-test-secret';
 
 function linkOn(): void
 {
-    config(['cortendesk.server_secret' => LINK_SECRET]);
+    config(['idesk.server_secret' => LINK_SECRET]);
 }
 
 function linkHeaders(string $secret = LINK_SECRET): array
 {
-    return ['Authorization' => 'Bearer '.$secret, 'User-Agent' => 'cortendesk-server/1.1.0'];
+    return ['Authorization' => 'Bearer '.$secret, 'User-Agent' => 'idesk-server/1.1.0'];
 }
 
 function linkDevice(string $id, array $attrs = []): Device
@@ -39,7 +39,7 @@ function linkDevice(string $id, array $attrs = []): Device
 // ---- GET /api/server/policy ------------------------------------------------
 
 it('does not exist while no secret is configured', function () {
-    config(['cortendesk.server_secret' => '']);
+    config(['idesk.server_secret' => '']);
 
     $this->getJson('/api/server/policy', linkHeaders())->assertNotFound();
     $this->postJson('/api/server/local-addrs', ['addrs' => []], linkHeaders())->assertNotFound();
@@ -111,17 +111,17 @@ it('answers 304 while the policy is unchanged', function () {
         ->assertJsonPath('incoming_only', ['100000001']);
 });
 
-it('records the pull for settings and diagnostics', function () {
+it('records the server identity for settings and diagnostics', function (string $agent) {
     linkOn();
     expect(ServerLink::status()['last_pull_at'])->toBeNull();
 
-    $this->getJson('/api/server/policy', linkHeaders())->assertOk();
+    $this->getJson('/api/server/policy', ['User-Agent' => $agent] + linkHeaders())->assertOk();
 
     $status = ServerLink::status();
     expect($status['fresh'])->toBeTrue()
         ->and($status['ok'])->toBeTrue()
-        ->and($status['agent'])->toBe('cortendesk-server/1.1.0');
-});
+        ->and($status['agent'])->toBe($agent);
+})->with(['idesk-server/1.5.1', 'cortendesk-server/1.5.1']);
 
 it('is rate limited', function () {
     $route = Route::getRoutes()->match(Request::create('/api/server/local-addrs', 'POST'));
@@ -204,7 +204,7 @@ it('hands the web client a ticket signed with the secret', function () {
 });
 
 it('hands out no ticket without a secret', function () {
-    config(['cortendesk.server_secret' => '']);
+    config(['idesk.server_secret' => '']);
     $user = User::factory()->admin()->create();
 
     $this->actingAs($user)->get('/webclient')->assertOk()->assertSee('signalToken: ""', false);
@@ -250,13 +250,13 @@ it('rejects an unknown server access mode', function () {
 });
 
 it('warns in settings when the mode needs a link that is missing', function () {
-    config(['cortendesk.server_secret' => '']);
+    config(['idesk.server_secret' => '']);
     $admin = User::factory()->admin()->create();
     Setting::put('server_access_mode', 'approved');
 
     Livewire::actingAs($admin)->test(SettingsPage::class)
         ->assertSee('Approved-only mode and incoming-only devices are not enforced.')
-        ->assertSee('Needs CortenDesk Server 1.1.0 or later');
+        ->assertSee('Needs iDesk Server 1.1.0 or later');
 });
 
 // ---- diagnostics -------------------------------------------------------------
@@ -271,7 +271,7 @@ it('reports the link state in diagnostics', function () {
     });
     $admin = User::factory()->admin()->create();
 
-    config(['cortendesk.server_secret' => '']);
+    config(['idesk.server_secret' => '']);
     expect(app(FleetDiagnostics::class)->report()['server_link']['ok'])->toBeNull();
 
     // Something to enforce and nobody enforcing it.
@@ -288,7 +288,7 @@ it('reports the link state in diagnostics', function () {
     $this->actingAs($admin)->get('/diagnostics')
         ->assertOk()
         ->assertSee('ID server link')
-        ->assertSee('cortendesk-server/1.1.0');
+        ->assertSee('idesk-server/1.1.0');
 
     $this->travel(2)->minutes();
     expect(app(FleetDiagnostics::class)->report()['server_link']['ok'])->toBeFalse();

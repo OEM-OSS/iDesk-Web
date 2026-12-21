@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'megbízható böngésző napjai',
         'entryAlias' => 'álnév',
         'entryNote' => 'megjegyzés',
-        'entryRustdeskId' => 'RustDesk-azonosító',
+        'entryRustdeskId' => 'iDesk-azonosító',
         'expiresDays' => 'lejárat (nap)',
         'file' => 'fájl',
         'formConfirmationTimeout' => 'visszaigazolási időkorlát',

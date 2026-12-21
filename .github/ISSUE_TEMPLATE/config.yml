@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/marcpope/cortendesk/security/advisories/new
+    url: https://github.com/OEM-OSS/iDesk-Web/security/advisories/new
     about: Report it privately here, not as a public issue.
   - name: Documentation
-    url: https://github.com/marcpope/cortendesk/wiki
+    url: https://github.com/OEM-OSS/iDesk-Web#readme
     about: Install, upgrade, settings reference, troubleshooting.

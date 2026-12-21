@@ -235,11 +235,11 @@ class SettingsPage extends Component
         $this->idServer = Setting::server('id_server');
         $this->relayServer = Setting::server('relay_server');
         $this->publicKey = Setting::server('public_key');
-        $this->onlineWindow = (int) (Setting::get('online_window', (string) config('cortendesk.online_window')) ?: 60);
-        $this->rdgenUrl = Setting::get('rdgen_url', config('cortendesk.rdgen_url')) ?? '';
+        $this->onlineWindow = (int) (Setting::get('online_window', (string) config('idesk.online_window')) ?: 60);
+        $this->rdgenUrl = Setting::get('rdgen_url', config('idesk.rdgen_url')) ?? '';
         $this->clientUrlScheme = ClientLink::scheme();
-        $this->downloadsOnLogin = Setting::get('downloads_on_login', config('cortendesk.downloads_on_login') ? '1' : '0') === '1';
-        $this->logRetentionDays = (int) (Setting::get('log_retention_days', (string) config('cortendesk.log_retention_days')) ?: 0);
+        $this->downloadsOnLogin = Setting::get('downloads_on_login', config('idesk.downloads_on_login') ? '1' : '0') === '1';
+        $this->logRetentionDays = (int) (Setting::get('log_retention_days', (string) config('idesk.log_retention_days')) ?: 0);
         $this->requireDeviceApproval = (bool) Setting::get('require_device_approval', '0');
         $this->autoApproveSignedIn = DeviceEnrollment::autoApproveSignedIn();
         $this->newDevicesIncomingOnly = DeviceEnrollment::newDevicesIncomingOnly();
@@ -495,9 +495,9 @@ class SettingsPage extends Component
         // The field shows the environment's address until one is saved. Left
         // as it was, it stays unsaved: the bundled ID server hands a saved
         // address to clients (#181), and a copy of the environment's would go
-        // stale the day CORTENDESK_RELAY_SERVER or APP_URL changes.
+        // stale the day IDESK_RELAY_SERVER or APP_URL changes.
         $relayServer = trim($this->relayServer);
-        Setting::put('relay_server', $relayServer === trim((string) config('cortendesk.relay_server')) ? '' : $relayServer);
+        Setting::put('relay_server', $relayServer === trim((string) config('idesk.relay_server')) ? '' : $relayServer);
         if (AdvertisedRelays::available()) {
             $relayService = app(AdvertisedRelays::class);
             // hbbs swaps the list a moment after the command, so show what was sent.
@@ -623,7 +623,7 @@ class SettingsPage extends Component
         $this->authorizeConsole('setting', 'rw');
 
         Setting::put('log_retention_days', (string) $this->logRetentionDays);
-        Artisan::call('cortendesk:prune-logs');
+        Artisan::call('idesk:prune-logs');
         $this->pruneResult = trim(Artisan::output());
 
         ConsoleAudit::record('logs.prune', 'Pruned logs older than '.$this->logRetentionDays.' days', 'logs', null);

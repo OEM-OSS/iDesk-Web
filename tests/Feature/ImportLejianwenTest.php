@@ -111,7 +111,7 @@ function makeLejianwenDb(?Closure $mutate = null, array $skipTables = []): strin
 it('imports a full lejianwen database', function () {
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
 
     // Counts
     expect(User::count())->toBe(2)
@@ -184,7 +184,7 @@ it('imports Go bcrypt hashes normalized to $2y$ so Laravel logins verify', funct
             VALUES (7, 'gopher', '', '$goHash', 'Go User', 0, 1, 0)");
     });
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
 
     $stored = DB::table('users')->where('username', 'gopher')->value('password');
 
@@ -208,7 +208,7 @@ it('assigns a random password and reports users whose source hash is not bcrypt'
             VALUES (3, 'legacy', '', 'e10adc3949ba59abbe56e057f20f883e', 'Legacy', 0, 1, 0)");
     });
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])
         ->expectsOutputToContain('legacy')
         ->assertSuccessful();
 
@@ -220,7 +220,7 @@ it('assigns a random password and reports users whose source hash is not bcrypt'
 it('resolves entry tag names to tag ids within the right address book', function () {
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
 
     $alice = User::where('username', 'alice')->firstOrFail();
     $personal = AddressBook::where('owner_user_id', $alice->id)->where('is_personal', true)->firstOrFail();
@@ -246,7 +246,7 @@ it('resolves entry tag names to tag ids within the right address book', function
 it('places entries into personal vs shared books and skips encrypted passwords', function () {
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])
         ->expectsOutputToContain('1 address book entry password(s) NOT imported')
         ->assertSuccessful();
 
@@ -276,8 +276,8 @@ it('places entries into personal vs shared books and skips encrypted passwords',
 it('is idempotent: running twice creates no duplicates and keeps hashes intact', function () {
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
 
     expect(User::count())->toBe(2)
         ->and(UserGroup::count())->toBe(1)
@@ -295,7 +295,7 @@ it('is idempotent: running twice creates no duplicates and keeps hashes intact',
 it('rolls back everything under --dry-run but still reports', function () {
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db, '--dry-run' => true])
+    $this->artisan('idesk:import-lejianwen', ['path' => $db, '--dry-run' => true])
         ->expectsOutputToContain('DRY RUN')
         ->assertSuccessful();
 
@@ -313,14 +313,14 @@ it('rolls back everything under --dry-run but still reports', function () {
 
 it('writes no audit log stream lines under --dry-run, and timestamps imported history by its own time', function () {
     $file = tempnam(sys_get_temp_dir(), 'audit');
-    config(['cortendesk.audit_log' => true, 'logging.channels.cortendesk_audit.handler_with.stream' => $file]);
+    config(['idesk.audit_log' => true, 'logging.channels.idesk_audit.handler_with.stream' => $file]);
     Log::forgetChannel(AuditLogStream::CHANNEL);
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db, '--dry-run' => true])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db, '--dry-run' => true])->assertSuccessful();
     expect(file_get_contents($file))->toBe('');
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
     $lines = array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($file))));
     $conns = array_values(array_filter($lines, fn ($l) => $l['source'] === 'connection'));
 
@@ -333,8 +333,8 @@ it('skips peers with an empty rustdesk id and reports the count', function () {
         $pdo->exec("INSERT INTO peers (id, uuid, hostname, user_id) VALUES ('', 'uuid-empty', 'GHOST', 1)");
     });
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])
-        ->expectsOutputToContain('1 peer(s) skipped (empty RustDesk id)')
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])
+        ->expectsOutputToContain('1 peer(s) skipped (empty device ID)')
         ->assertSuccessful();
 
     expect(Device::count())->toBe(3);
@@ -343,7 +343,7 @@ it('skips peers with an empty rustdesk id and reports the count', function () {
 it('warns and continues when source tables are missing (older lejianwen)', function () {
     $db = makeLejianwenDb(skipTables: ['audit_files', 'login_logs', 'device_groups']);
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db])
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])
         ->expectsOutputToContain('audit_files')
         ->assertSuccessful();
 
@@ -364,7 +364,7 @@ it('wipes target tables first with --wipe', function () {
 
     $db = makeLejianwenDb();
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $db, '--wipe' => true])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db, '--wipe' => true])->assertSuccessful();
 
     expect(User::where('username', 'stale')->exists())->toBeFalse()
         ->and(Device::where('rustdesk_id', '999999999')->exists())->toBeFalse()
@@ -382,7 +382,7 @@ it('carries over unexpired client session tokens and drops expired ones', functi
             (999, 'uuid-c', '555', 'orphan-token', $live)");
     });
 
-    $this->artisan('cortendesk:import-lejianwen', ['path' => $path])->assertSuccessful();
+    $this->artisan('idesk:import-lejianwen', ['path' => $path])->assertSuccessful();
 
     // The live token survives verbatim, bound to the remapped user...
     $token = ClientToken::where('token', 'live-token-abc')->first();

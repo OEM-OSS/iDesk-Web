@@ -65,7 +65,7 @@ describe('buildLoginRequest', () => {
       peerId: '123456789',
       passwordHash,
       myId: 'web-1',
-      myName: 'CortenDesk Web',
+      myName: 'iDesk Web',
       sessionId: 0x1122334455667788n,
       version: '1.3.8',
       supportedDecoding,
@@ -78,7 +78,7 @@ describe('buildLoginRequest', () => {
     expect(lr.username).toBe('123456789');
     expect(lr.password).toEqual(passwordHash);
     expect(lr.my_id).toBe('web-1');
-    expect(lr.my_name).toBe('CortenDesk Web');
+    expect(lr.my_name).toBe('iDesk Web');
     expect(lr.session_id).toBe(0x1122334455667788n);
     expect(lr.version).toBe('1.3.8');
     expect(lr.video_ack_required).toBe(true);

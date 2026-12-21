@@ -132,7 +132,7 @@ class StrategyList extends Component
         'client' => [
             'title' => 'Client & updates',
             'icon' => 'ri-refresh-line',
-            'help' => 'How the RustDesk client maintains itself. Unlike the groups above, these are not about an incoming session.',
+            'help' => 'How the iDesk client maintains itself. These settings apply outside incoming sessions.',
         ],
         'network' => [
             'title' => 'Network',
@@ -199,11 +199,11 @@ class StrategyList extends Component
         // up as an "ID whitelist block" alarm.
         'id-whitelist' => [
             'label' => 'ID whitelist',
-            'help' => 'Comma-separated RustDesk IDs that may connect; * matches any run of characters. Empty means allow all. Needs RustDesk 1.5.0 or later on the device; older clients ignore it. A typo here can lock everyone out of the device.',
+            'help' => 'Comma-separated device IDs that may connect; * matches any run of characters. Empty means allow all. Requires iDesk or a compatible RustDesk client (1.5.0 or later) on the device; older clients ignore it. A typo here can lock everyone out of the device.',
         ],
         'id-whitelist-groups' => [
             'label' => 'ID whitelist: device groups',
-            'help' => 'The RustDesk IDs of every device in these groups are added to the ID whitelist, together with any IDs typed above. Membership changes reach devices at their next heartbeat. If the groups hold no devices, nobody can connect. The web client connects as web- followed by the user\'s number, so add that ID above to allow it.',
+            'help' => 'The IDs of every device in these groups are added to the ID whitelist, together with any IDs typed above. Membership changes reach devices at their next heartbeat. If the groups hold no devices, nobody can connect. The web client connects as web- followed by the user\'s number, so add that ID above to allow it.',
             'wide' => true,
         ],
         'allow-only-conn-window-open' => ['label' => 'Only accept while the client window is open', 'help' => 'Desktop only.'],
@@ -237,7 +237,7 @@ class StrategyList extends Component
         'ice-servers' => [
             'wide' => true,
             'label' => 'WebRTC ICE servers',
-            'help' => 'Comma-separated STUN and TURN servers for WebRTC connections, e.g. stun:stun.example.com:3478, turn://user:password@turn.example.com:3478. Listing a STUN server replaces the client\'s built-in public ones; TURN alone keeps them. Every device in the strategy receives the TURN password. Needs RustDesk 1.5.0 or later.',
+            'help' => 'Comma-separated STUN and TURN servers for WebRTC connections, e.g. stun:stun.example.com:3478, turn://user:password@turn.example.com:3478. Listing a STUN server replaces the client\'s built-in public ones; TURN alone keeps them. Every device in the strategy receives the TURN password. Requires iDesk or a compatible RustDesk client (1.5.0 or later).',
         ],
     ];
 

@@ -7,7 +7,7 @@
 
     <p style="margin:20px 0;">
         <a href="{{ $acceptUrl }}"
-           style="display:inline-block;background:#e2652e;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-weight:600;">
+           style="display:inline-block;background:#006fb4;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-weight:600;">
             {{ __('mail.accept_invitation') }}
         </a>
     </p>

@@ -8,7 +8,7 @@ import { disconnectIndependentWorker } from './advanced-worker-lifecycle';
 import { htl, tl, tn } from '../i18n';
 import { ModifierLatches, XKEY_PAGES, charToKey, type Mod, type PhysKey, type XKey } from '../input/extra-keys';
 import { SoftKeyboardInput, sinkAttributes, type SoftKeyAction } from '../input/soft-keyboard';
-import { escapeHtml, iconHtml } from './common';
+import { escapeHtml, iconHtml, peerStorageKey } from './common';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
 
 /** A device that logs in but never answers the terminal open is treated as unable to. */
@@ -156,7 +156,7 @@ export class TerminalPanel {
   private resizeObserver: ResizeObserver | undefined;
   private lastRows = 24;
   private lastCols = 80;
-  private serviceStorageKey = '';
+  private serviceStorageKey: string | null = null;
   private persistentWanted = false;
   private peerUnsupported = false;
   private openTimer: ReturnType<typeof setTimeout> | undefined;
@@ -320,12 +320,12 @@ export class TerminalPanel {
       return;
     }
     const forceRelay = this.deps.page ? this.deps.page.forceRelay() : (this.forceRelay?.checked ?? false);
-    this.serviceStorageKey = `rd:terminal-service:${config.peerId}`;
+    this.serviceStorageKey = peerStorageKey('terminal', config, config.peerId);
     const persistent = this.deps.page ? this.deps.page.persistent() : (this.persistent?.checked ?? false);
     this.persistentWanted = persistent;
     this.peerUnsupported = false;
     let serviceId = '';
-    if (persistent) {
+    if (persistent && this.serviceStorageKey) {
       try { serviceId = localStorage.getItem(this.serviceStorageKey) ?? ''; } catch { /* non-fatal */ }
     }
     const terminalConfig: SessionConfig = {
@@ -429,7 +429,7 @@ export class TerminalPanel {
         this.opened = true;
         this.setInputEnabled(true);
         this.setConnectedStatus(event.replayTerminalOutput);
-        if (event.serviceId && this.persistentWanted) {
+        if (event.serviceId && this.persistentWanted && this.serviceStorageKey) {
           try { localStorage.setItem(this.serviceStorageKey, event.serviceId); } catch { /* non-fatal */ }
         }
         if (event.persistentSessions.length) {

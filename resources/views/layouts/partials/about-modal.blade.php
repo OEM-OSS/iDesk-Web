@@ -2,8 +2,8 @@
      people who see that version line get it. --}}
 @if (auth()->user()?->consoleAllows('setting'))
     @php
-        $aboutVersion = config('cortendesk.api_version');
-        $aboutReleased = config('cortendesk.released_at');
+        $aboutVersion = config('idesk.api_version');
+        $aboutReleased = config('idesk.released_at');
         $aboutUpgrade = \App\Support\UpdateChecker::upgradeAvailable();
         $aboutChecked = \App\Support\UpdateChecker::latestVersion() !== null;
     @endphp
@@ -12,8 +12,8 @@
             <div class="modal-content rd-about">
                 <button type="button" class="btn-close rd-about-close" data-bs-dismiss="modal" aria-label="{{ __('common.close') }}"></button>
 
-                <img src="{{ \App\Support\Asset::url('assets/images/cortendesk-sm.svg') }}" alt="" width="64" height="64" class="rd-about-logo">
-                <h5 class="rd-about-title" id="rd-about-title">CortenDesk</h5>
+                <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="" width="64" height="64" class="rd-about-logo">
+                <h5 class="rd-about-title" id="rd-about-title">iDesk</h5>
                 <div class="rd-about-version">{{ __('nav.about_version', ['version' => $aboutVersion]) }}</div>
                 @if ($aboutReleased)
                     <div class="rd-about-released">{{ __('nav.about_released', ['date' => \Illuminate\Support\Carbon::parse($aboutReleased)->locale(app()->getLocale())->isoFormat('LL')]) }}</div>
@@ -43,7 +43,8 @@
                 @endif
 
                 <div class="rd-about-foot">
-                    <a href="https://github.com/marcpope/cortendesk/blob/main/LICENSE" target="_blank" rel="noopener">{{ __('nav.about_license') }}</a>
+                    <a href="https://github.com/OEM-OSS/iDesk-Web" target="_blank" rel="noopener">OEM-OSS/iDesk-Web</a>
+                    · <a href="https://github.com/OEM-OSS/iDesk-Web/blob/main/LICENSE" target="_blank" rel="noopener">{{ __('nav.about_license') }}</a>
                     <p>{!! __('nav.about_copyright', ['year' => now()->year, 'author' => '<a href="https://github.com/marcpope" target="_blank" rel="noopener">Marc Pope</a>']) !!}</p>
                 </div>
             </div>

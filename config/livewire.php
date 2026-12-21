@@ -23,19 +23,19 @@
 |   PHP    post_max_size          limit + 16 MB  (written at boot)
 |   PHP    upload_max_filesize    limit + 16 MB  (written at boot)
 |   Livewire temporary_file_upload.rules  limit + 1 MB  <- here
-|   CortenDesk cortendesk.downloads_max_kb  limit (default 512 MB)
+|   iDesk idesk.downloads_max_kb  limit (default 512 MB)
 |
 | In the Docker image docker/entrypoint.sh renders the nginx and PHP values
-| from CORTENDESK_DOWNLOADS_MAX_MB (or the older CORTENDESK_DOWNLOADS_MAX_KB),
+| from IDESK_DOWNLOADS_MAX_MB (or the older IDESK_DOWNLOADS_MAX_KB),
 | so one variable moves the whole chain. A manual install raises nginx and PHP
 | by hand first: past them the request is rejected before Laravel sees it, and
 | the operator gets a broken page instead of a validation error.
 */
 
-// Same env expression as config/cortendesk.php (downloads_max_kb).
-$downloadsMaxKb = is_numeric(env('CORTENDESK_DOWNLOADS_MAX_MB'))
-    ? (int) env('CORTENDESK_DOWNLOADS_MAX_MB') * 1024
-    : (int) env('CORTENDESK_DOWNLOADS_MAX_KB', 512 * 1024);
+// Same env expression as config/idesk.php (downloads_max_kb).
+$downloadsMaxKb = is_numeric(\App\Support\IDeskEnvironment::get('DOWNLOADS_MAX_MB'))
+    ? (int) \App\Support\IDeskEnvironment::get('DOWNLOADS_MAX_MB') * 1024
+    : (int) \App\Support\IDeskEnvironment::get('DOWNLOADS_MAX_KB', 512 * 1024);
 
 return [
 
@@ -43,9 +43,9 @@ return [
         // Its own disk rather than `local`, so the Docker image can keep an
         // upload in flight beside the finished downloads (config/filesystems.php).
         'disk' => env('LIVEWIRE_TEMPORARY_FILE_UPLOAD_DISK', 'incoming'),
-        // Deliberately 1 MB looser than cortendesk.downloads_max_kb: a file
+        // Deliberately 1 MB looser than idesk.downloads_max_kb: a file
         // just over the limit then reaches the component, and the operator
-        // gets CortenDesk's own message naming the limit instead of Livewire's
+        // gets iDesk's own message naming the limit instead of Livewire's
         // silent 422 at the upload endpoint.
         'rules' => ['required', 'file', 'max:'.(1024 + $downloadsMaxKb)],
         'directory' => null,

@@ -55,7 +55,7 @@
     @endphp
     {{-- The label stays visible at every width. Six tabs do not fit across a
          390px screen, but .rd-tabbar is a horizontal scroller (section 17 of
-         cortendesk.css) so the strip slides instead of wrapping — and six
+         idesk.css) so the strip slides instead of wrapping — and six
          unlabelled icons, two of them shields, are not a navigation. Livewire
          morphs this list rather than replacing it, so the scroll position
          survives a tab change. --}}
@@ -99,16 +99,16 @@
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.build_installers_url') }}</label>
                                     <input type="text" class="form-control @error('rdgenUrl') is-invalid @enderror"
-                                           wire:model="rdgenUrl" placeholder="https://rdgen.crayoneater.org">
+                                           wire:model="rdgenUrl" placeholder="https://build.example.com">
                                     @error('rdgenUrl') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.opened_by_sidebars') }} <strong>{{ __('common.build_installers') }}</strong> {{ __('settings.entry_point_it_at_your') }}</div>
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.client_url_scheme') }}</label>
                                     <input type="text" class="form-control @error('clientUrlScheme') is-invalid @enderror"
-                                           wire:model="clientUrlScheme" placeholder="rustdesk" style="max-width: 280px;">
+                                           wire:model="clientUrlScheme" placeholder="idesk" style="max-width: 280px;">
                                     @error('clientUrlScheme') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                                    <div class="form-text">{{ __('settings.used_by_links_that_open') }} <code>level1-tech-support</code>.</div>
+                                    <div class="form-text">{{ __('settings.used_by_links_that_open') }}</div>
                                 </div>
                                 <div class="mb-3">
                                     <div class="form-check form-switch">
@@ -606,7 +606,7 @@
                                     </div>
                                     <div class="form-text">
                                         {{ __('settings.turns_away_passwords_on_console') }}
-                                        <code>CORTENDESK_OIDC_DISABLED=true</code> {{ __('settings.in_file') }} <code>.env</code> {{ __('settings.forces_it_off_from_shell') }}
+                                        <code>IDESK_OIDC_DISABLED=true</code> {{ __('settings.in_file') }} <code>.env</code> {{ __('settings.forces_it_off_from_shell') }}
                                     </div>
                                 </div>
 
@@ -936,7 +936,7 @@
                         </div>
                         <div class="card-body">
                             <dl class="rd-deflist">
-                                <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">v{{ config('cortendesk.api_version') }}</dd></div>
+                                <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">v{{ config('idesk.api_version') }}</dd></div>
                                 <div class="rd-def"><dt>{{ __('settings.laravel') }}</dt><dd class="rd-mono">{{ app()->version() }}</dd></div>
                                 <div class="rd-def"><dt>{{ __('settings.php') }}</dt><dd class="rd-mono">{{ PHP_VERSION }}</dd></div>
                             </dl>

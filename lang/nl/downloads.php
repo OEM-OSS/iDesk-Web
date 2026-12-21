@@ -35,7 +35,7 @@ return [
     'sign_in_page_preview' => 'Voorbeeld inlogpagina',
     'stored_file_is_missing_from' => 'Het opgeslagen bestand ontbreekt in het downloadvolume. Upload het opnieuw.',
     'that_file_was_rejected_before' => 'De server heeft het bestand niet geaccepteerd. Het valt binnen de limiet van :mb MB. Controleer de reverse proxy vóór de console (groottelimiet, time-out) en de vrije schijfruimte op de server.',
-    'then_upload_it_here_cortendesk' => ' en upload hem daarna hier. CortenDesk leidt het platform af uit de bestandsnaam en toont het bijbehorende pictogram op de inlogpagina.',
+    'then_upload_it_here_cortendesk' => ' en upload hem daarna hier. iDesk leidt het platform af uit de bestandsnaam en toont het bijbehorende pictogram op de inlogpagina.',
     'up_to_mb_mb_platform' => 'Maximaal :mb MB. Het platform hieronder wordt ingevuld op basis van de bestandsnaam — wijzig het als de gok fout is.',
     'upload' => 'Uploaden',
     'upload_build' => 'Build uploaden',

@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'dagen vertrouwde browser',
         'entryAlias' => 'alias',
         'entryNote' => 'opmerking',
-        'entryRustdeskId' => 'RustDesk-ID',
+        'entryRustdeskId' => 'iDesk-ID',
         'expiresDays' => 'geldigheid (dagen)',
         'file' => 'bestand',
         'formConfirmationTimeout' => 'time-out voor bevestiging',

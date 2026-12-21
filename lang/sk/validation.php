@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'počet dní dôveryhodnosti prehliadača',
         'entryAlias' => 'názov',
         'entryNote' => 'poznámka',
-        'entryRustdeskId' => 'RustDesk ID',
+        'entryRustdeskId' => 'iDesk ID',
         'expiresDays' => 'platnosť v dňoch',
         'file' => 'súbor',
         'formConfirmationTimeout' => 'čas na potvrdenie',

@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Modifier le carnet d’adresses',
     'edit_entry' => 'Modifier l’entrée',
     'entries' => 'Entrées',
-    'entries_are_machines_user_keeps' => 'Les entrées sont les machines qu’un utilisateur garde sous la main : elles se synchronisent directement dans le client RustDesk.',
+    'entries_are_machines_user_keeps' => 'Les entrées sont les machines qu’un utilisateur garde sous la main : elles se synchronisent directement dans le client iDesk.',
     'everyone' => 'Tout le monde',
     'new_shared' => 'Nouveau partagé',
     'new_shared_address_book' => 'Nouveau carnet d’adresses partagé',

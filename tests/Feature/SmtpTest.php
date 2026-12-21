@@ -35,7 +35,7 @@ function configureSmtp(array $overrides = []): void
         'smtp_username' => 'relay-user',
         'smtp_password' => Crypt::encryptString('relay-pass'),
         'smtp_from_address' => 'console@example.com',
-        'smtp_from_name' => 'CortenDesk Console',
+        'smtp_from_name' => 'iDesk Console',
     ], $overrides);
 
     foreach ($values as $key => $value) {
@@ -58,7 +58,7 @@ it('rewrites the mailer configuration from the stored settings', function () {
         ->and(config('mail.mailers.smtp.scheme'))->toBe('smtp')
         ->and(config('mail.mailers.smtp.timeout'))->toBe(10)
         ->and(config('mail.from.address'))->toBe('console@example.com')
-        ->and(config('mail.from.name'))->toBe('CortenDesk Console');
+        ->and(config('mail.from.name'))->toBe('iDesk Console');
 });
 
 it('uses the smtps scheme for implicit TLS', function () {
@@ -340,7 +340,7 @@ it('records relay health from send outcomes', function () {
 it('reopens the console from the command line', function () {
     brokenRelay();
 
-    $this->artisan('cortendesk:email-verification off')->assertSuccessful();
+    $this->artisan('idesk:email-verification off')->assertSuccessful();
 
     expect(Setting::get('email_login_verification'))->toBe('0')
         ->and(LoginEmailVerification::isActive())->toBeFalse();

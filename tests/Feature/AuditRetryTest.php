@@ -354,7 +354,7 @@ function seedRetryCopies(): void
 it('reports retry copies without removing them by default', function () {
     seedRetryCopies();
 
-    $this->artisan('cortendesk:dedupe-audits')
+    $this->artisan('idesk:dedupe-audits')
         ->expectsOutputToContain('Would remove 10 row(s) and fix the start time of 2 session(s)')
         ->assertSuccessful();
 
@@ -366,7 +366,7 @@ it('reports retry copies without removing them by default', function () {
 it('removes retry copies with --force and keeps the real records', function () {
     seedRetryCopies();
 
-    $this->artisan('cortendesk:dedupe-audits', ['--force' => true])
+    $this->artisan('idesk:dedupe-audits', ['--force' => true])
         ->expectsOutputToContain('Removed 10 row(s)')
         ->assertSuccessful();
 
@@ -386,16 +386,16 @@ it('removes retry copies with --force and keeps the real records', function () {
         ->and($six->created_at->toDateTimeString())->toBe('2026-10-03 09:10:00');
 
     // Nothing left to do.
-    $this->artisan('cortendesk:dedupe-audits')->expectsOutputToContain('No retry copies found.');
+    $this->artisan('idesk:dedupe-audits')->expectsOutputToContain('No retry copies found.');
 });
 
 it('looks at older rows and older clients only when asked', function () {
     seedRetryCopies();
 
-    $this->artisan('cortendesk:dedupe-audits', ['--force' => true, '--all' => true])
+    $this->artisan('idesk:dedupe-audits', ['--force' => true, '--all' => true])
         ->expectsOutputToContain('Removed 12 row(s)');
 
-    $this->artisan('cortendesk:dedupe-audits', ['--force' => true, '--all' => true, '--any-version' => true])
+    $this->artisan('idesk:dedupe-audits', ['--force' => true, '--all' => true, '--any-version' => true])
         ->expectsOutputToContain('Removed 2 row(s)');
 
     expect(AuditFileTransfer::count())->toBe(4);
@@ -410,7 +410,7 @@ it('leaves identical records that do not follow the retry schedule', function ()
     }
     Carbon::setTestNow();
 
-    $this->artisan('cortendesk:dedupe-audits', ['--force' => true])
+    $this->artisan('idesk:dedupe-audits', ['--force' => true])
         ->expectsOutputToContain('No retry copies found.');
     expect(AuditFileTransfer::count())->toBe(4);
 });

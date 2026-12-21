@@ -5,8 +5,8 @@ namespace App\Support;
 /**
  * Filename -> platform/architecture guessing for uploaded client builds.
  *
- * rdgen names its output after the build it just ran
- * (`rustdesk-1.4.0-x86_64.exe`, `rustdesk-1.4.0-aarch64.apk`, …), so the
+ * iDesk installers include the version and architecture
+ * (`idesk-1.5.5-x86-x64.exe`, `idesk-1.5.5-arm64-v8a.apk`, …), so the
  * uploader can fill the form in for the operator. Every guess is only a
  * default: ClientDownloadManager offers a dropdown that wins over whatever is
  * returned here, because a renamed file must not be able to mislabel itself.
@@ -28,6 +28,7 @@ class ClientPlatform
         'pkg' => 'macos',
         'deb' => 'linux',
         'rpm' => 'linux',
+        'pkg.tar.zst' => 'linux',
         'appimage' => 'linux',
         'flatpak' => 'linux',
         'apk' => 'android',
@@ -65,6 +66,7 @@ class ClientPlatform
 
     /** Architecture tokens, longest/most specific first. */
     private const BY_ARCH = [
+        'riscv64' => 'riscv64',
         'aarch64' => 'arm64',
         'arm64' => 'arm64',
         'armv7' => 'armv7',
@@ -87,7 +89,10 @@ class ClientPlatform
     /** Lower-cased extension of a filename, '' when it has none. */
     public static function extension(string $filename): string
     {
-        return strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $name = strtolower(basename($filename));
+
+        // Arch Linux packages only. Generic .zst and .tar.zst are not installers.
+        return str_ends_with($name, '.pkg.tar.zst') ? 'pkg.tar.zst' : pathinfo($name, PATHINFO_EXTENSION);
     }
 
     public static function extensionAllowed(string $filename): bool
@@ -162,6 +167,7 @@ class ClientPlatform
         return match ($arch) {
             'arm64' => 'ARM64',
             'armv7' => 'ARMv7',
+            'riscv64' => 'RISC-V 64',
             'x86_64' => '64-bit',
             'x86' => '32-bit',
             'universal' => __('labels.misc_arch_universal'),

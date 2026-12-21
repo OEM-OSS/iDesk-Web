@@ -9,8 +9,8 @@
     <meta name="referrer" content="no-referrer">
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ __('shares.page_title') }} — CortenDesk</title>
-    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/cortendesk-sm.svg') }}">
+    <title>{{ __('shares.page_title') }} — iDesk</title>
+    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}">
     <link rel="stylesheet" href="{{ \App\Support\Asset::url('assets/vendor/remixicon/remixicon.css') }}">
     <link rel="stylesheet" href="/rdclient/app.css?v={{ $rdVer }}">
     <style>
@@ -68,7 +68,7 @@
                     myName: c.myName,
                     signalToken: c.signalToken || '',
                     webrtc: c.webrtc || null,
-                    version: @json(config('cortendesk.api_version')),
+                    version: @json(config('idesk.api_version')),
                     messages: @json($messages),
                     workerUrl: '/rdclient/session.worker.js?v={{ $rdVer }}',
                     share: {
@@ -83,7 +83,7 @@
                         csrfToken: csrf
                     }
                 };
-                document.title = (info.device_name || info.label) + ' — CortenDesk';
+                document.title = (info.device_name || info.label) + ' — iDesk';
                 return import('/rdclient/app.js?v={{ $rdVer }}');
             }).catch(function (message) { fail(typeof message === 'string' ? message : ''); });
         })();

@@ -1,9 +1,9 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "oem-oss/idesk-web",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
-    "keywords": ["laravel", "framework"],
+    "description": "iDesk Web console, client API and browser remote desktop.",
+    "keywords": ["idesk", "remote-desktop", "laravel"],
     "license": "AGPL-3.0-only",
     "require": {
         "php": "^8.3",

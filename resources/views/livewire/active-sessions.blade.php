@@ -65,7 +65,7 @@
                                     @if ($targetName)
                                         <span class="rd-cell-title text-truncate">{{ $targetName }}</span>
                                     @endif
-                                    <a href="{{ \App\Support\ClientLink::to($s->rustdesk_id) }}" title="{{ __('common.connect_with_rustdesk') }}" class="fs-13">{{ $s->rustdesk_id }}</a>
+                                    <a href="{{ \App\Support\ClientLink::to($s->rustdesk_id) }}" title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}" class="fs-13">{{ $s->rustdesk_id }}</a>
                                 </td>
                                 <td>
                                     <x-conn-type :type="$s->conn_type"/>
@@ -126,7 +126,7 @@
                                 </div>
                             @endif
                             <div class="rd-mini-foot">
-                                <a href="{{ \App\Support\ClientLink::to($s->rustdesk_id) }}" title="{{ __('common.connect_with_rustdesk') }}"
+                                <a href="{{ \App\Support\ClientLink::to($s->rustdesk_id) }}" title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}"
                                    class="fs-13 text-truncate">@if ($targetName){{ $targetName }} · @endif{{ $s->rustdesk_id }}</a>
                                 <span class="rd-mini-sub text-nowrap"><i class="rd-dot text-success"></i><span
                                         title="{{ $s->created_at }}">{{ $s->created_at->diffForHumans(short: true) }}</span></span>

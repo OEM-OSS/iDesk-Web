@@ -37,7 +37,7 @@ class FakeRelayConsole implements RelayConsole
 beforeEach(function () {
     $this->dir = sys_get_temp_dir().'/cd-relay-'.bin2hex(random_bytes(4));
     mkdir($this->dir);
-    config(['cortendesk.embedded_server' => true, 'cortendesk.rustdesk_dir' => $this->dir]);
+    config(['idesk.embedded_server' => true, 'idesk.server_dir' => $this->dir]);
     $this->relay = new FakeRelayConsole;
     app()->instance(RelayConsole::class, $this->relay);
     $this->actingAs(User::create(['username' => 'relay-admin', 'password' => 'secret-password', 'is_admin' => true]));
@@ -122,7 +122,7 @@ it('rejects a limit of zero', function () {
 });
 
 it('points to environment variables when the relay is not bundled', function () {
-    config(['cortendesk.embedded_server' => false]);
+    config(['idesk.embedded_server' => false]);
 
     Livewire::test(SettingsPage::class)
         ->assertSee('SINGLE_BANDWIDTH')

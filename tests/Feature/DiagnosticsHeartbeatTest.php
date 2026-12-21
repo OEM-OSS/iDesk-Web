@@ -9,16 +9,16 @@ use Illuminate\Support\Facades\Cache;
  * rather than as healthy.
  */
 
-it('scheduler heartbeat command updates the cache', function () {
-    Cache::forget('cortendesk:diagnostics:scheduler-heartbeat');
+it('updates the scheduler heartbeat using either command name', function (string $command) {
+    Cache::forget('idesk:diagnostics:scheduler-heartbeat');
 
-    $this->artisan('cortendesk:diagnostics-heartbeat')->assertExitCode(0);
+    $this->artisan($command)->assertExitCode(0);
 
-    $this->assertNotNull(Cache::get('cortendesk:diagnostics:scheduler-heartbeat'));
-});
+    $this->assertNotNull(Cache::get('idesk:diagnostics:scheduler-heartbeat'));
+})->with(['idesk:diagnostics-heartbeat', 'cortendesk:diagnostics-heartbeat']);
 
 it('invalid scheduler heartbeat is treated as stale', function () {
-    Cache::put('cortendesk:diagnostics:scheduler-heartbeat', 'not-a-date');
+    Cache::put('idesk:diagnostics:scheduler-heartbeat', 'not-a-date');
 
     $report = app(FleetDiagnostics::class)->report();
 

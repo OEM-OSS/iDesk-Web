@@ -22,7 +22,7 @@ use Illuminate\Support\Str;
 class TrustedDevice extends Model
 {
     /** Cookie carrying the plaintext token. Excluded from cookie encryption. */
-    public const COOKIE = 'cd_device';
+    public const COOKIE = 'idesk_device';
 
     /** Default number of days a browser stays trusted. */
     public const DEFAULT_DAYS = 30;

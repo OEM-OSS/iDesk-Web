@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * The console side of the link with CortenDesk Server (hbbs 1.1.0+), issues
+ * The console side of the link with iDesk Server (hbbs 1.1.0+), issues
  * #81, #82 and #76. hbbs pulls policy() every few seconds and enforces it;
  * it posts LAN addresses back. Wire contract: docs/server-link.md.
  */
@@ -36,11 +36,11 @@ class ServerLink
     /** A pull older than this means hbbs is not following the console. */
     public const STALE_SECONDS = 60;
 
-    private const PULL_CACHE_KEY = 'cortendesk:server-link:last-pull';
+    private const PULL_CACHE_KEY = 'idesk:server-link:last-pull';
 
     public static function secret(): string
     {
-        return (string) config('cortendesk.server_secret');
+        return (string) config('idesk.server_secret');
     }
 
     public static function configured(): bool
@@ -132,8 +132,8 @@ class ServerLink
      * A ticket for a share link's viewer. Unlike webTicket() it names the
      * share's device (`cdw2`), and hbbs admits it for that device only: the
      * viewer has no account, so a ticket good for any device would let them
-     * start sessions to every other device on the server. Needs CortenDesk
-     * Server 1.5.0; older hbbs refuses it in approved-only mode.
+     * start sessions to every other device on the server. The ID server
+     * must support bound tickets (1.5.0+) in approved-only mode.
      */
     public static function shareTicket(DeviceShare $share): string
     {

@@ -59,7 +59,7 @@ class OidcService
      */
     public function isEnabled(): bool
     {
-        if (config('cortendesk.oidc_disabled')) {
+        if (config('idesk.oidc_disabled')) {
             return false;
         }
 

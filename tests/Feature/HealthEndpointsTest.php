@@ -36,7 +36,7 @@ it('liveness answers with a boolean and nothing else', function () {
 });
 
 it('readiness returns 200 with dependency booleans when everything answers', function () {
-    config(['cortendesk.id_server' => 'id.example.test:21116', 'cortendesk.relay_server' => 'relay.example.test:21117']);
+    config(['idesk.id_server' => 'id.example.test:21116', 'idesk.relay_server' => 'relay.example.test:21117']);
     fakeProbe(true);
 
     $response = $this->getJson('/health/ready')->assertOk();
@@ -47,7 +47,7 @@ it('readiness returns 200 with dependency booleans when everything answers', fun
 });
 
 it('readiness returns 503 when a dependency is down, with booleans only', function () {
-    config(['cortendesk.id_server' => 'id.example.test:21116']);
+    config(['idesk.id_server' => 'id.example.test:21116']);
     fakeProbe(false);
 
     $response = $this->getJson('/health/ready')->assertStatus(503);
@@ -57,7 +57,7 @@ it('readiness returns 503 when a dependency is down, with booleans only', functi
 });
 
 it('readiness is not blocked by an absent relay configuration', function () {
-    config(['cortendesk.id_server' => '', 'cortendesk.relay_server' => '']);
+    config(['idesk.id_server' => '', 'idesk.relay_server' => '']);
     fakeProbe(true);
 
     $this->getJson('/health/ready')->assertOk();
@@ -101,8 +101,8 @@ it('keeps the container healthcheck on liveness, not readiness', function () {
     // Readiness probes the relay; with external servers a relay outage would
     // mark the container unhealthy and restart-loop the console.
     expect(file_get_contents(base_path('Dockerfile')))
-        ->toContain('http://127.0.0.1:${CORTENDESK_HTTP_PORT:-8080}/health/live')
-        ->not->toContain('8080}/health/ready');
+        ->toContain('http://127.0.0.1:${IDESK_HTTP_PORT:-${CORTENDESK_HTTP_PORT:-8080}}/health/live')
+        ->not->toContain('8080}}/health/ready');
 });
 
 it('probes the container health without a proxy (#186)', function () {

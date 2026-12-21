@@ -152,7 +152,7 @@ it('soft deletes into the recycle bin, restores, and destroys', function () {
 });
 
 it('shows a Web Client link carrying the device id when configured', function () {
-    config(['cortendesk.webclient_url' => 'http://example.test/webclient/']);
+    config(['idesk.webclient_url' => 'http://example.test/webclient/']);
     actingAdmin();
     $device = makeDevice(['rustdesk_id' => '987654321']);
 
@@ -162,7 +162,7 @@ it('shows a Web Client link carrying the device id when configured', function ()
 });
 
 it('hides the Web Client link when no webclient_url is configured', function () {
-    config(['cortendesk.webclient_url' => '']);
+    config(['idesk.webclient_url' => '']);
     actingAdmin();
     makeDevice();
 
@@ -170,19 +170,19 @@ it('hides the Web Client link when no webclient_url is configured', function () 
 });
 
 it('shows a Terminal action next to Connect for the native web client', function () {
-    config(['cortendesk.native_webclient' => true]);
+    config(['idesk.native_webclient' => true]);
     actingAdmin();
     makeDevice(['rustdesk_id' => '987654321']);
 
     Livewire::test(DeviceList::class)
         ->assertSee(route('webclient').'?id=987654321&amp;mode=terminal', false)
-        ->assertSee('target="cortendesk-terminal"', false)
+        ->assertSee('target="idesk-terminal"', false)
         ->assertSee('ri-terminal-box-line', false)
         ->assertSee('Open a terminal in the browser');
 });
 
 it('hides the Terminal action when the native web client is off', function () {
-    config(['cortendesk.native_webclient' => false]);
+    config(['idesk.native_webclient' => false]);
     actingAdmin();
     makeDevice(['rustdesk_id' => '987654321']);
 
@@ -192,7 +192,7 @@ it('hides the Terminal action when the native web client is off', function () {
 });
 
 it('offers no Terminal for phones, which have no terminal', function () {
-    config(['cortendesk.native_webclient' => true]);
+    config(['idesk.native_webclient' => true]);
     actingAdmin();
     makeDevice(['rustdesk_id' => '555000111', 'os' => 'Android 14']);
 

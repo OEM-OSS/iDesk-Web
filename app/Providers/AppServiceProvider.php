@@ -39,7 +39,7 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * Copy each audit row to the audit log stream once it is saved
-     * (AuditLogStream; a no-op unless CORTENDESK_AUDIT_LOG is on).
+     * (AuditLogStream; a no-op unless IDESK_AUDIT_LOG is on).
      * Sessions are written again when their state changes; closes done in
      * bulk are written by AuditConnection itself.
      */

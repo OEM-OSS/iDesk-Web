@@ -24,7 +24,9 @@ use Throwable;
 
 class ImportLejianwen extends Command
 {
-    protected $signature = 'cortendesk:import-lejianwen
+    protected $aliases = ['cortendesk:import-lejianwen'];
+
+    protected $signature = 'idesk:import-lejianwen
         {path : path to rustdeskapi.db}
         {--dry-run : Run the whole import inside a transaction, then roll back}
         {--wipe : Truncate target tables first}';
@@ -676,7 +678,7 @@ class ImportLejianwen extends Command
         $this->table(['Entity', 'Imported', 'Updated', 'Skipped'], $rows);
 
         if ($this->skippedEmptyPeerIds > 0) {
-            $this->warn("{$this->skippedEmptyPeerIds} peer(s) skipped (empty RustDesk id).");
+            $this->warn("{$this->skippedEmptyPeerIds} peer(s) skipped (empty device ID).");
         }
 
         if ($this->skippedEntryPasswords > 0) {

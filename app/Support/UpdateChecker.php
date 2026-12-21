@@ -5,33 +5,34 @@ namespace App\Support;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
-/**
- * Compares the running version (the VERSION file, via config) against the
- * VERSION file on GitHub's default branch. Cached so a page load never waits
- * on the network more than once every few hours.
- */
+/** Optional update notices from published iDesk Web releases. */
 class UpdateChecker
 {
-    private const CACHE_KEY = 'cortendesk.latest_version';
+    private const CACHE_KEY = 'idesk.latest_release_tag';
 
-    private const VERSION_URL = 'https://raw.githubusercontent.com/marcpope/cortendesk/main/VERSION';
+    private const RELEASES = 'https://github.com/OEM-OSS/iDesk-Web/releases';
 
-    /** Release page for a version: what changed, plus the pull lines. */
+    private const LATEST_URL = 'https://api.github.com/repos/OEM-OSS/iDesk-Web/releases/latest';
+
+    // A numeric version alone cannot tell us whether its tag included "v".
     public static function releaseNotesUrl(string $version): string
     {
-        return 'https://github.com/marcpope/cortendesk/releases/tag/v'.$version;
+        $tag = self::latestTag();
+
+        return $tag !== null && ltrim($tag, 'v') === ltrim($version, 'v')
+            ? self::RELEASES.'/tag/'.$tag
+            : self::RELEASES;
     }
 
-    /** False when CORTENDESK_UPDATE_CHECK turns the check off. */
     public static function enabled(): bool
     {
-        return (bool) config('cortendesk.update_check', true);
+        return (bool) config('idesk.update_check', false);
     }
 
     /** The newer version string if an upgrade is available, else null. */
     public static function upgradeAvailable(): ?string
     {
-        $current = trim((string) config('cortendesk.api_version'));
+        $current = ltrim(trim((string) config('idesk.api_version')), 'v');
         $latest = self::latestVersion();
 
         if (! $current || ! $latest) {
@@ -41,28 +42,38 @@ class UpdateChecker
         return version_compare($latest, $current, '>') ? $latest : null;
     }
 
-    /** Latest published version, cached ~6h. Empty string means "check failed". */
     public static function latestVersion(): ?string
+    {
+        $tag = self::latestTag();
+
+        return $tag === null ? null : ltrim($tag, 'v');
+    }
+
+    /**
+     * Preserve the actual tag for release links. Cache failures too so an
+     * offline console does not wait for GitHub again on every page load.
+     */
+    private static function latestTag(): ?string
     {
         if (! self::enabled()) {
             return null;
         }
 
-        // Never reach out during the test suite.
-        if (app()->environment('testing')) {
-            return Cache::get(self::CACHE_KEY) ?: null;
-        }
-
-        $value = Cache::remember(self::CACHE_KEY, now()->addHours(6), function () {
+        $tag = Cache::remember(self::CACHE_KEY, now()->addHours(6), static function (): string {
             try {
-                $resp = Http::timeout(4)->get(self::VERSION_URL);
+                $resp = Http::acceptJson()->withUserAgent('iDesk-Web')->timeout(4)->get(self::LATEST_URL);
+                if (! $resp->ok() || $resp->json('draft') || $resp->json('prerelease')) {
+                    return '';
+                }
 
-                return $resp->ok() ? trim($resp->body()) : '';
+                $tag = $resp->json('tag_name');
+
+                return is_string($tag) ? $tag : '';
             } catch (\Throwable) {
-                return ''; // cache the failure briefly; avoids hammering GitHub
+                return '';
             }
         });
 
-        return $value ?: null;
+        return is_string($tag) && preg_match('/\Av?\d+\.\d+\.\d+\z/', $tag) ? $tag : null;
     }
 }

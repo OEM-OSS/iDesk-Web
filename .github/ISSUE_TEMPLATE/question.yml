@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The [wiki](https://github.com/marcpope/cortendesk/wiki) answers most setup questions; [Troubleshooting](https://github.com/marcpope/cortendesk/wiki/Troubleshooting) covers the usual failures. If it is not there, ask here.
+        Check the [deployment guide](https://github.com/OEM-OSS/iDesk-Web#readme) first. Include the version and deployment type in your question.
 
   - type: textarea
     id: question
@@ -17,13 +17,13 @@ body:
   - type: input
     id: version
     attributes:
-      label: CortenDesk version
+      label: iDesk version
       placeholder: "1.13.0"
 
   - type: dropdown
     id: install
     attributes:
-      label: How CortenDesk is installed
+      label: How iDesk is installed
       options:
         - Docker image (docker run or Compose)
         - Manual install (nginx + php-fpm)

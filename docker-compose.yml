@@ -1,16 +1,7 @@
-# CortenDesk + MySQL. One image: console, ID server and relay.
-#
-# Set APP_URL to the address your clients and browsers reach — everything else
-# is derived from it, including what hbbs tells clients about the relay. Leave
-# it as localhost and sessions that need the relay will hang.
-#
-# For a zero-dependency trial the image also runs standalone on SQLite:
-#   docker run -p 8080:8080 -p 21115-21119:21115-21119 -p 21116:21116/udp \
-#     -e APP_URL=http://your-host:8080 -v cortendesk-data:/data \
-#     ghcr.io/marcpope/cortendesk:latest
+# MySQL example for new installations. Reuse both actual volume names and DB settings on upgrades.
 services:
-  cortendesk:
-    build: .
+  idesk:
+    image: oemoss/idesk:${IDESK_WEB_TAG:?Select a published iDesk Web tag}
     ports:
       - "8080:8080"
       # hbbs: NAT test, signalling (tcp+udp). hbbr: the relay.
@@ -21,34 +12,37 @@ services:
       # WebSocket, for the in-browser client. Only needed if something outside
       # this container talks to them directly — nginx here already bridges
       # /ws/id and /ws/relay over loopback.
-      - "21118:21118"
-      - "21119:21119"
+      # - "21118:21118"
+      # - "21119:21119"
     environment:
-      APP_URL: http://localhost:8080
+      APP_URL: ${APP_URL:?Set the public console URL}
+      IDESK_ADMIN_USER: ${IDESK_ADMIN_USER:-admin}
+      IDESK_ADMIN_PASSWORD: ${IDESK_ADMIN_PASSWORD:?Provide the initial administrator password}
+      IDESK_INSTALL_MODE: ${IDESK_INSTALL_MODE:-auto}
       DB_CONNECTION: mysql
       DB_HOST: db
-      DB_DATABASE: cortendesk
-      DB_USERNAME: cortendesk
-      DB_PASSWORD: cortendesk-change-me
+      DB_DATABASE: ${DB_DATABASE:-idesk}
+      DB_USERNAME: ${DB_USERNAME:-idesk}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a database password}
       # The ID server, relay and key default to this host and the key pair in
       # the volume. Set them only to point at servers you run yourself, with
-      # CORTENDESK_EMBEDDED_SERVER: "false".
+      # IDESK_EMBEDDED_SERVER: "false".
       #
-      # CORTENDESK_EMBEDDED_SERVER: "false"
-      # CORTENDESK_ID_SERVER: hbbs.example.com:21116
-      # CORTENDESK_RELAY_SERVER: hbbs.example.com:21117
-      # CORTENDESK_PUBLIC_KEY: ""
+      # IDESK_EMBEDDED_SERVER: "false"
+      # IDESK_ID_SERVER: hbbs.example.com:21116
+      # IDESK_RELAY_SERVER: hbbs.example.com:21117
+      # IDESK_PUBLIC_KEY: ""
       #
       # Largest installer System -> Client Downloads accepts, in MB. nginx and
       # PHP inside the container are sized from it at boot.
-      # CORTENDESK_DOWNLOADS_MAX_MB: "512"
+      # IDESK_DOWNLOADS_MAX_MB: "512"
       #
       # Web client wss endpoints as seen by BROWSERS. Derived from APP_URL when
       # empty; set them if your TLS proxy serves them somewhere else.
-      CORTENDESK_WS_ID_URL: ""
-      CORTENDESK_WS_RELAY_URL: ""
+      IDESK_WS_ID_URL: ""
+      IDESK_WS_RELAY_URL: ""
     volumes:
-      - cortendesk-data:/data
+      - idesk-data:/data
       # Upgrading from separate hbbs/hbbr containers? Mount their data
       # directory here and the key pair and peer database carry over, so every
       # device keeps its ID and needs no reconfiguring:
@@ -65,12 +59,12 @@ services:
     # to fill it — which stalls every write, not just the logging.
     command: --binlog-expire-logs-seconds=259200
     environment:
-      MYSQL_DATABASE: cortendesk
-      MYSQL_USER: cortendesk
-      MYSQL_PASSWORD: cortendesk-change-me
+      MYSQL_DATABASE: ${DB_DATABASE:-idesk}
+      MYSQL_USER: ${DB_USERNAME:-idesk}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set a database password}
       MYSQL_RANDOM_ROOT_PASSWORD: "1"
     volumes:
-      - cortendesk-db:/var/lib/mysql
+      - idesk-db:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 5s
@@ -79,5 +73,7 @@ services:
     restart: unless-stopped
 
 volumes:
-  cortendesk-data:
-  cortendesk-db:
+  idesk-data:
+    name: ${IDESK_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_idesk-data}
+  idesk-db:
+    name: ${IDESK_DB_VOLUME:-${COMPOSE_PROJECT_NAME}_idesk-db}

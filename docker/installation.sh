@@ -1,0 +1,121 @@
+#!/bin/sh
+# Sourced before any key, directory or SQLite database can be created.
+idesk_error() {
+    printf '[idesk] %s\n' "$1" >&2
+    exit 1
+}
+
+# Restrict aliases to the settings used by the container. Laravel resolves
+# its own remaining settings in IDeskEnvironment, including non-Docker installs.
+idesk_import_settings() {
+    for _suffix in HTTP_PORT LOG_LEVEL EMBEDDED_SERVER PRIVATE_KEY_FILE \
+        SERVER_SECRET CONSOLE_URL POLICY_INTERVAL ID_SERVER RELAY_SERVER PUBLIC_KEY \
+        WS_TRUSTED_PROXIES BACKUPS_PATH DOWNLOADS_PATH DOWNLOADS_MAX_MB \
+        DOWNLOADS_MAX_KB FPM_MAX_CHILDREN NGINX_WORKER_CONNECTIONS SERVER_DIR WS_HOST
+    do
+        _new="IDESK_$_suffix"
+        case "$_suffix" in
+            SERVER_DIR) _old=CORTENDESK_RUSTDESK_DIR ;;
+            WS_HOST) _old=RUSTDESK_WS_HOST ;;
+            *) _old="CORTENDESK_$_suffix" ;;
+        esac
+        _prior="$(printenv "$_old" || :)"
+        [ -n "$_prior" ] || continue
+        _current="$(printenv "$_new" || :)"
+        if [ "$_suffix" = SERVER_DIR ]; then
+            _prior=${_prior%/}
+            _current=${_current%/}
+        fi
+        if [ -z "$_current" ]; then
+            export "$_new=$_prior"
+        elif [ "$_current" != "$_prior" ]; then
+            case "$_suffix" in
+                SERVER_DIR|PRIVATE_KEY_FILE|PUBLIC_KEY|SERVER_SECRET|CONSOLE_URL)
+                    idesk_error "Conflicting $_new and $_old. Specify one value." ;;
+            esac
+        fi
+    done
+    unset _new _old _prior _current _suffix
+}
+
+idesk_select_storage() {
+    _root=$1
+    case "${IDESK_INSTALL_MODE:-auto}" in
+        auto|upgrade) ;;
+        *) idesk_error 'IDESK_INSTALL_MODE must be auto or upgrade.' ;;
+    esac
+
+    _resume=0
+    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
+        [ -e "$_root/.server_secret" ] || [ -e "$_root/.idesk-installed" ]; then
+        _resume=1
+    fi
+    if [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+        if [ -z "${DB_DATABASE:-}" ]; then
+            DB_DATABASE="$_root/idesk.sqlite"
+            if [ -e "$_root/cortendesk.sqlite" ]; then
+                [ ! -e "$DB_DATABASE" ] || idesk_error 'Two console databases found. Set DB_DATABASE to the intended database.'
+                DB_DATABASE="$_root/cortendesk.sqlite"
+            fi
+        fi
+        export DB_DATABASE
+        if [ -s "$DB_DATABASE" ]; then
+            _resume=1
+        elif [ "$_resume" = 1 ] || [ -e "$_root/cortendesk.sqlite" ] || [ -e "$_root/idesk.sqlite" ]; then
+            idesk_error 'Existing installation has no usable SQLite database. Check DB_DATABASE and the mounted volume.'
+        fi
+    fi
+    if [ "$_resume" = 1 ] && [ -z "${APP_KEY:-}" ] && [ ! -s "$_root/.app_key" ]; then
+        idesk_error 'Existing installation needs its original APP_KEY or .app_key file.'
+    fi
+    if [ -n "${APP_KEY:-}" ] && [ -s "$_root/.app_key" ] && [ "$APP_KEY" != "$(cat "$_root/.app_key")" ]; then
+        idesk_error 'APP_KEY differs from the persisted key. Verify the original deployment.'
+    fi
+    [ "$EMBEDDED" = 1 ] || return 0
+
+    RD_DIR="$_root/idesk-server"
+    if [ -d "$_root/rustdesk" ]; then
+        [ ! -e "$RD_DIR" ] || idesk_error 'Both server directories exist. Verify the intended identity offline.'
+        RD_DIR="$_root/rustdesk"
+    fi
+    # Keep Supervisor, backup/restore, relay settings and the running server
+    # on the SAME volume. Do not chown an arbitrary path supplied by an env var.
+    if [ -n "${IDESK_SERVER_DIR:-}" ] && [ "${IDESK_SERVER_DIR%/}" != "$RD_DIR" ]; then
+        idesk_error 'Server directory differs from the detected installation. Check IDESK_SERVER_DIR and the mounts.'
+    fi
+    [ ! -L "$RD_DIR" ] || idesk_error 'Mount the server directory directly instead of using a symlink.'
+    if [ "$_resume" = 1 ] && [ -z "${IDESK_SERVER_SECRET:-}" ] && [ ! -s "$_root/.server_secret" ]; then
+        idesk_error 'Supply the previous IDESK_SERVER_SECRET or restore .server_secret.'
+    fi
+    if [ -n "${IDESK_SERVER_SECRET:-}" ] && [ -s "$_root/.server_secret" ] &&
+        [ "$IDESK_SERVER_SECRET" != "$(cat "$_root/.server_secret")" ]; then
+        idesk_error 'Server link secret differs from the persisted value. Verify the original deployment.'
+    fi
+    _private="$RD_DIR/id_ed25519"
+    if [ -f "$_private.restore" ]; then _private="$_private.restore"; fi
+    if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
+        [ -s "$IDESK_PRIVATE_KEY_FILE" ] && [ -r "$IDESK_PRIVATE_KEY_FILE" ] ||
+            idesk_error 'Check IDESK_PRIVATE_KEY_FILE.'
+        if [ -s "$_private" ] && [ "$(tr -d ' \r\n' < "$_private")" != "$(tr -d ' \r\n' < "$IDESK_PRIVATE_KEY_FILE")" ]; then
+            idesk_error 'Mounted private key conflicts with the current or staged server identity.'
+        fi
+        _private=$IDESK_PRIVATE_KEY_FILE
+    fi
+    if [ -e "$_private" ]; then
+        _encoded="$(tr -d ' \r\n' < "$_private")"
+        if [ "$(printf '%s' "$_encoded" | base64 -d 2>/dev/null | wc -c)" -ne 64 ] ||
+            [ "$(printf '%s' "$_encoded" | base64 -d 2>/dev/null | base64 | tr -d '\n')" != "$_encoded" ]; then
+            idesk_error 'Invalid existing server identity. Restore its key before starting.'
+        fi
+        unset _encoded
+        if [ -n "${IDESK_PUBLIC_KEY:-}" ] && [ "$(tr -d ' \r\n' < "$_private" | base64 -d | tail -c 32 | base64 | tr -d '\n')" != "$IDESK_PUBLIC_KEY" ]; then
+            idesk_error 'Advertised public key does not match this installation.'
+        fi
+    elif [ "$_resume" = 1 ] || [ -n "${IDESK_PUBLIC_KEY:-}" ] || [ -e "$RD_DIR/id_ed25519.pub" ] ||
+        [ -e "$RD_DIR/db_v2.sqlite3" ] || [ -e "$RD_DIR/db_v2.sqlite3.restore" ] || [ -e "$RD_DIR/policy_snapshot.json" ]; then
+        idesk_error 'Missing server identity. Restore the previous key or specify IDESK_PRIVATE_KEY_FILE.'
+    fi
+    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ] && [ ! -s "$RD_DIR/db_v2.sqlite3.restore" ]; then
+        idesk_error 'Missing peer database on upgrade. Check the mounted server directory.'
+    fi
+}

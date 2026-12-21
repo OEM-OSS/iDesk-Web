@@ -56,12 +56,12 @@ it('streams a published build as a nosniff attachment', function () {
 });
 
 it('hands the file to nginx with X-Accel-Redirect when the image sets it up', function () {
-    config(['cortendesk.downloads_accel' => '/_cortendesk_downloads']);
+    config(['idesk.downloads_accel' => '/_idesk_downloads']);
     $download = makeDownload(['original_name' => 'Support – Client.exe']);
 
     $response = $this->get('/downloads/'.$download->id)->assertOk();
 
-    $response->assertHeader('X-Accel-Redirect', '/_cortendesk_downloads/stored-abc123.exe');
+    $response->assertHeader('X-Accel-Redirect', '/_idesk_downloads/stored-abc123.exe');
     $response->assertHeader('X-Content-Type-Options', 'nosniff');
     $response->assertHeader('Content-Type', 'application/octet-stream');
     expect($response->headers->get('Content-Disposition'))
@@ -73,7 +73,7 @@ it('hands the file to nginx with X-Accel-Redirect when the image sets it up', fu
 });
 
 it('still 404s an unpublished build when nginx sends the files', function () {
-    config(['cortendesk.downloads_accel' => '/_cortendesk_downloads']);
+    config(['idesk.downloads_accel' => '/_idesk_downloads']);
     $download = makeDownload(['is_published' => false]);
 
     $this->get('/downloads/'.$download->id)
@@ -99,17 +99,51 @@ it('uploads a build, stores it under a random name, and records a hash', functio
     Livewire::actingAs($admin)
         ->test(ClientDownloadManager::class)
         ->call('create')
-        ->set('file', UploadedFile::fake()->create('rustdesk-1.4.0-aarch64.apk', 512))
+        ->set('file', UploadedFile::fake()->create('idesk-1.5.5-arm64-v8a.apk', 512))
         ->call('save')
         ->assertHasNoErrors();
 
     $row = ClientDownload::sole();
     expect($row->platform)->toBe('android')
-        ->and($row->original_name)->toBe('rustdesk-1.4.0-aarch64.apk')
+        ->and($row->original_name)->toBe('idesk-1.5.5-arm64-v8a.apk')
         // Never stored under the client-chosen name.
-        ->and($row->filename)->not->toBe('rustdesk-1.4.0-aarch64.apk')
+        ->and($row->filename)->not->toBe('idesk-1.5.5-arm64-v8a.apk')
         ->and($row->sha256)->not->toBeEmpty()
         ->and(Storage::disk(ClientDownload::DISK)->exists($row->filename))->toBeTrue();
+});
+
+it('detects and serves an Arch Linux package with its full extension', function () {
+    Storage::fake(ClientDownload::DISK);
+    $name = 'idesk-1.5.5-1-x86_64.pkg.tar.zst';
+
+    Livewire::actingAs(User::factory()->admin()->create())
+        ->test(ClientDownloadManager::class)
+        ->call('create')
+        ->set('file', UploadedFile::fake()->createWithContent($name, 'arch-package'))
+        ->call('save')
+        ->assertHasNoErrors();
+
+    $row = ClientDownload::sole();
+    expect($row->platform)->toBe('linux')
+        ->and($row->arch)->toBe('x86_64')
+        ->and($row->filename)->toEndWith('.pkg.tar.zst')
+        ->and($row->original_name)->toBe($name)
+        ->and(ClientPlatform::extensionAllowed(strtoupper($name)))->toBeTrue()
+        ->and(ClientPlatform::extensionAllowed('archive.zst'))->toBeFalse()
+        ->and(ClientPlatform::extensionAllowed('archive.tar.zst'))->toBeFalse()
+        ->and(ClientPlatform::extensionAllowed($name.'.php'))->toBeFalse();
+
+    $response = $this->get('/downloads/'.$row->id)->assertOk();
+    expect($response->headers->get('Content-Disposition'))->toContain($name)
+        ->and($response->streamedContent())->toBe('arch-package');
+});
+
+it('recognizes iDesk RISC-V Linux builds and keeps macOS pkg support', function () {
+    $name = 'idesk-1.5.5-riscv64.deb';
+    expect(ClientPlatform::fromFilename($name))->toBe('linux')
+        ->and(ClientPlatform::archFromFilename($name))->toBe('riscv64')
+        ->and(ClientPlatform::labelFromFilename($name))->toBe('Linux (RISC-V 64)')
+        ->and(ClientPlatform::fromFilename('idesk-arm64.pkg'))->toBe('macos');
 });
 
 it('refuses an extension outside the allowlist', function () {
@@ -158,7 +192,7 @@ it('accepts a 90 MB AppImage under the default 512 MB limit (#84)', function () 
         ->test(ClientDownloadManager::class)
         ->call('create')
         ->assertSee('Up to 512 MB')
-        ->set('file', UploadedFile::fake()->create('rustdesk-1.4.2-x86_64.AppImage', 90000))
+        ->set('file', UploadedFile::fake()->create('idesk-1.5.5-x86_64.AppImage', 90000))
         ->call('save')
         ->assertHasNoErrors();
 
@@ -169,7 +203,7 @@ it('accepts a 90 MB AppImage under the default 512 MB limit (#84)', function () 
 
 it('names the configured limit when a build is too large (#84)', function () {
     Storage::fake(ClientDownload::DISK);
-    config(['cortendesk.downloads_max_kb' => 2048]);
+    config(['idesk.downloads_max_kb' => 2048]);
 
     Livewire::actingAs(User::factory()->admin()->create())
         ->test(ClientDownloadManager::class)
@@ -184,7 +218,7 @@ it('names the configured limit when a build is too large (#84)', function () {
 });
 
 it('hands the browser what it needs to refuse a file before uploading it (#192)', function () {
-    config(['cortendesk.downloads_max_kb' => 2048]);
+    config(['idesk.downloads_max_kb' => 2048]);
 
     Livewire::actingAs(User::factory()->admin()->create())
         ->test(ClientDownloadManager::class)
@@ -227,9 +261,9 @@ it('keeps the upload URL valid for longer as the limit grows (#192)', function (
     };
 
     expect(config('livewire.temporary_file_upload.max_upload_time'))->toBe(60)
-        ->and($minutes(['CORTENDESK_DOWNLOADS_MAX_MB' => '100']))->toBe(60)
-        ->and($minutes(['CORTENDESK_DOWNLOADS_MAX_MB' => '10240']))->toBe(1200)
-        ->and($minutes(['CORTENDESK_DOWNLOADS_MAX_MB' => '102400']))->toBe(1440);
+        ->and($minutes(['IDESK_DOWNLOADS_MAX_MB' => '100']))->toBe(60)
+        ->and($minutes(['IDESK_DOWNLOADS_MAX_MB' => '10240']))->toBe(1200)
+        ->and($minutes(['IDESK_DOWNLOADS_MAX_MB' => '102400']))->toBe(1440);
 });
 
 it('moves the upload into place and leaves no temporary copy behind (#192)', function () {
@@ -239,7 +273,7 @@ it('moves the upload into place and leaves no temporary copy behind (#192)', fun
     Livewire::actingAs(User::factory()->admin()->create())
         ->test(ClientDownloadManager::class)
         ->call('create')
-        ->set('file', UploadedFile::fake()->createWithContent('rustdesk-1.4.0-x86_64.exe', 'installer-bytes'))
+        ->set('file', UploadedFile::fake()->createWithContent('idesk-1.5.5-x86-x64.exe', 'installer-bytes'))
         ->call('save')
         ->assertHasNoErrors();
 
@@ -264,7 +298,7 @@ it('says so when the build cannot be stored, and keeps no row (#192)', function 
         Livewire::actingAs(User::factory()->admin()->create())
             ->test(ClientDownloadManager::class)
             ->call('create')
-            ->set('file', UploadedFile::fake()->createWithContent('rustdesk-1.4.0-x86_64.exe', 'installer-bytes'))
+            ->set('file', UploadedFile::fake()->createWithContent('idesk-1.5.5-x86-x64.exe', 'installer-bytes'))
             ->call('save')
             ->assertHasErrors('file')
             ->assertSee(__('messages.build_not_stored'));
@@ -305,7 +339,7 @@ it('stages uploads on a disk of their own that an install can move (#192)', func
 
     expect(config('livewire.temporary_file_upload.disk'))->toBe('incoming')
         ->and($root([]))->toBe(storage_path('app/private'))
-        ->and($root(['CORTENDESK_UPLOAD_TMP' => '/data/downloads/.incoming']))->toBe('/data/downloads/.incoming');
+        ->and($root(['IDESK_UPLOAD_TMP' => '/data/downloads/.incoming']))->toBe('/data/downloads/.incoming');
 });
 
 it('drops a staged upload when the dialog is closed without saving (#192)', function () {
@@ -315,7 +349,7 @@ it('drops a staged upload when the dialog is closed without saving (#192)', func
     $page = Livewire::actingAs(User::factory()->admin()->create())
         ->test(ClientDownloadManager::class)
         ->call('create')
-        ->set('file', UploadedFile::fake()->createWithContent('rustdesk-1.4.0-x86_64.exe', 'installer-bytes'));
+        ->set('file', UploadedFile::fake()->createWithContent('idesk-1.5.5-x86-x64.exe', 'installer-bytes'));
 
     expect($tmp->allFiles())->not->toBe([]);
 

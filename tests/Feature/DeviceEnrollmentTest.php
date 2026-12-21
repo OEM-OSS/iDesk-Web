@@ -190,7 +190,7 @@ it('registers a device that signs in without ever sending sysinfo', function () 
 });
 
 it('puts a signed-in phone on the server policy allow list', function () {
-    config(['cortendesk.server_secret' => 'enroll-secret']);
+    config(['idesk.server_secret' => 'enroll-secret']);
     Setting::put('server_access_mode', 'approved');
     $tech = enrollUser();
 
@@ -198,7 +198,7 @@ it('puts a signed-in phone on the server policy allow list', function () {
 
     $policy = test()->getJson('/api/server/policy', [
         'Authorization' => 'Bearer enroll-secret',
-        'User-Agent' => 'cortendesk-server/1.1.1',
+        'User-Agent' => 'idesk-server/1.1.1',
     ])->assertOk()->json();
 
     expect($policy['allow'])->toContain('400000021')

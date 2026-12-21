@@ -24,7 +24,9 @@ use Illuminate\Console\Command;
  */
 class CloseStaleSessions extends Command
 {
-    protected $signature = 'cortendesk:close-stale-sessions';
+    protected $aliases = ['cortendesk:close-stale-sessions'];
+
+    protected $signature = 'idesk:close-stale-sessions';
 
     protected $description = 'Close active sessions belonging to devices that have stopped heartbeating';
 

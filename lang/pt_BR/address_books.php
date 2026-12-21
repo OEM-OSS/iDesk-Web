@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Editar lista de endereços',
     'edit_entry' => 'Editar entrada',
     'entries' => 'Entradas',
-    'entries_are_machines_user_keeps' => 'Entradas são as máquinas que um usuário mantém à mão — elas são sincronizadas diretamente com o cliente RustDesk.',
+    'entries_are_machines_user_keeps' => 'Entradas são as máquinas que um usuário mantém à mão — elas são sincronizadas diretamente com o cliente iDesk.',
     'everyone' => 'Todos',
     'new_shared' => 'Nova compartilhada',
     'new_shared_address_book' => 'Nova lista de endereços compartilhada',

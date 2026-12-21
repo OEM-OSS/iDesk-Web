@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'Tage für vertrauenswürdigen Browser',
         'entryAlias' => 'Alias',
         'entryNote' => 'Notiz',
-        'entryRustdeskId' => 'RustDesk-ID',
+        'entryRustdeskId' => 'iDesk-ID',
         'expiresDays' => 'Ablauf (Tage)',
         'file' => 'Datei',
         'formConfirmationTimeout' => 'Bestätigungs-Timeout',

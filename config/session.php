@@ -129,7 +129,7 @@ return [
 
     'cookie' => env(
         'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
+        Str::slug((string) env('APP_NAME', 'iDesk')).'-session'
     ),
 
     /*
@@ -167,7 +167,7 @@ return [
     | to the server if the browser has a HTTPS connection. This will keep
     | the cookie from being sent to you when it can't be done securely.
     |
-    | CortenDesk: left unset, the flag follows each request's scheme
+    | iDesk: left unset, the flag follows each request's scheme
     | (SessionCookieFollowsScheme), so HTTPS gets Secure cookies and plain
     | HTTP on the LAN still signs in (#78).
     |

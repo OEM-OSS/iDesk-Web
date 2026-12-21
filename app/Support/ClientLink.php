@@ -5,7 +5,7 @@ namespace App\Support;
 use App\Models\Setting;
 
 /**
- * Links that open a device in the installed RustDesk client.
+ * Links that open a device in iDesk or another configured client.
  *
  * The ID goes in the path. `rustdesk://<id>` puts it in the host part, which
  * the client lowercases, so a mixed-case custom ID came out "ID not found"
@@ -16,7 +16,7 @@ class ClientLink
 {
     public const SETTING = 'client_url_scheme';
 
-    public const DEFAULT = 'rustdesk';
+    public const DEFAULT = 'idesk';
 
     public static function to(?string $id): string
     {
@@ -50,8 +50,20 @@ class ClientLink
     {
         // Device lists build a link per row; read the setting once.
         return once(fn () => self::normalize(
-            (string) Setting::get(self::SETTING, (string) config('cortendesk.client_url_scheme'))
+            (string) Setting::get(self::SETTING, (string) config('idesk.client_url_scheme'))
         ) ?: self::DEFAULT);
+    }
+
+    /** Keep the button's label consistent with the application the link opens. */
+    public static function label(): string
+    {
+        $scheme = self::scheme();
+
+        return match ($scheme) {
+            'idesk' => 'iDesk',
+            'rustdesk' => 'RustDesk',
+            default => $scheme,
+        };
     }
 
     /** "Level1-Tech-Support://" -> "level1-tech-support"; '' when it can't be a scheme. */

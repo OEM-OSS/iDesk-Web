@@ -1,4 +1,4 @@
-// CortenDesk web client — main-thread UI shell: top bar, command dock, side panel, connect overlay.
+// iDesk web client — main-thread UI shell: top bar, command dock, side panel, connect overlay.
 //
 // DOM id contract (the Blade view provides some; each is created here if missing, and
 // #rd-canvas / #rd-side / #rd-overlay are normalized INTO #rd-viewport on mount):
@@ -195,7 +195,7 @@ type Els = ConnectCardEls & {
   statPlatform: HTMLElement;
 };
 
-const HOME_SCREEN_HINT_KEY = 'cortendesk.rdhomescreenhint.v1';
+const HOME_SCREEN_HINT_KEY = 'idesk.rdhomescreenhint.v1';
 
 /**
  * Offer Add to Home Screen: an iPhone/iPod browser tab (no fullscreen API),
@@ -446,7 +446,7 @@ export class RdApp {
     } else if (
       this.fixedPeerId &&
       !loggedOutFromSearch(location.search) &&
-      (loadSavedHash(this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
+      (loadSavedHash(this.cfg, this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
     ) {
       this.onConnectClick();
     }
@@ -697,7 +697,7 @@ export class RdApp {
       <div class="rd-tb-brand">
         <img src="/rdclient/logo.png" alt="" width="30" height="30">
         <span class="rd-tb-brandtext">
-          <span class="rd-tb-name">Corten<span>Desk</span></span>
+          <span class="rd-tb-name">iDesk</span>
           <span class="rd-tb-sub">${htl('rustdesk_remote_console')}</span>
         </span>
       </div>
@@ -2323,7 +2323,9 @@ export class RdApp {
     if (!shouldOfferHomeScreen(navigator as Navigator & { standalone?: boolean }, document.fullscreenEnabled === true)) return;
     try {
       if (localStorage.getItem(HOME_SCREEN_HINT_KEY)) return;
+      const alreadyShown = localStorage.getItem('cortendesk.rdhomescreenhint.v1') === '1';
       localStorage.setItem(HOME_SCREEN_HINT_KEY, '1');
+      if (alreadyShown) return;
     } catch {
       return; // storage blocked: better never than on every session
     }
@@ -2567,7 +2569,7 @@ export class RdApp {
   // Reflect any stored credential for this device: tick the box and show a saved
   // placeholder instead of an empty field. A real value never leaves storage.
   private hydrateSavedPassword(peerId: string): void {
-    const has = !!peerId && loadSavedHash(peerId) !== null;
+    const has = !!peerId && loadSavedHash(this.cfg, peerId) !== null;
     this.el.saveCheckbox.checked = has;
     this.el.passwordInput.value = '';
     this.el.passwordInput.placeholder = has
@@ -2635,10 +2637,10 @@ export class RdApp {
     // A share viewer always goes through the accept window: the page shares
     // its origin with the console's web client, so a password saved there for
     // this device is neither used nor cleared.
-    const saved = this.share ? null : loadSavedHash(peerId);
+    const saved = this.share ? null : loadSavedHash(this.cfg, peerId);
     // If the user left the field blank and we have a stored hash, reuse it.
     // If the "save" box is off, forget any stored credential for this device.
-    if (!this.share && !this.el.saveCheckbox.checked) clearSavedHash(peerId);
+    if (!this.share && !this.el.saveCheckbox.checked) clearSavedHash(this.cfg, peerId);
     this.pendingHashHex = undefined;
     this.connectedWithSavedHash = false;
     this.connectedWithAddressBook = false;
@@ -3177,7 +3179,7 @@ export class RdApp {
           !!parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
         this.el.btnMonitors.hidden = this.displays.length < 2 && !hasDisplayControls;
         this.syncBar();
-        document.title = `${this.peerId} — CortenDesk`;
+        document.title = `${this.peerId} — iDesk`;
         break;
       }
       case 'switchDisplay': {
@@ -3305,7 +3307,7 @@ export class RdApp {
         this.hideTwoFactor();
         if (this.connectedWithSavedHash) {
           // The stored credential no longer works (password changed) — drop it.
-          clearSavedHash(this.peerId);
+          clearSavedHash(this.cfg, this.peerId);
           this.el.saveCheckbox.checked = false;
           this.el.passwordInput.placeholder = tl('enter_password');
           this.connectedWithSavedHash = false;
@@ -3332,11 +3334,11 @@ export class RdApp {
   private persistCredentialIfWanted(): void {
     if (this.share) return;
     if (!this.el.saveCheckbox.checked) {
-      clearSavedHash(this.peerId);
+      clearSavedHash(this.cfg, this.peerId);
       return;
     }
     // A freshly-typed password emits a new hash; a reused saved hash keeps the stored one.
-    if (this.pendingHashHex) saveSavedHash(this.peerId, this.pendingHashHex);
+    if (this.pendingHashHex) saveSavedHash(this.cfg, this.peerId, this.pendingHashHex);
   }
 
   /** The line under the peer name: state while in flight, identity once live. */
@@ -3590,7 +3592,7 @@ export class RdApp {
    * Apply a peer-advertised permission to the chrome.
    *
    * The peer is the only thing that ENFORCES these — a server policy (a
-   * CortenDesk strategy, or the user's own settings) is applied on the
+   * iDesk strategy, or the user's own settings) is applied on the
    * controlled machine, and it will refuse the capability whatever this client
    * does. Gating here is purely so the operator sees a disabled control instead
    * of clicking one that silently fails.

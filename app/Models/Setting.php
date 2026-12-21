@@ -35,7 +35,7 @@ class Setting extends Model
      * A server value (id_server, relay_server, public_key): the saved setting,
      * else the env-backed config. Every reader resolves it this way, the
      * Settings page included. The web client read config alone, so a key
-     * pasted on Settings never reached it and, with CORTENDESK_PUBLIC_KEY
+     * pasted on Settings never reached it and, with IDESK_PUBLIC_KEY
      * unset, every session died with LICENSE_MISMATCH (#75).
      *
      * A blank saved value counts as unset. Saving Settings stores every field,
@@ -53,13 +53,13 @@ class Setting extends Model
 
         $saved = trim((string) static::get($name));
 
-        return $saved !== '' ? $saved : trim((string) config('cortendesk.'.$name));
+        return $saved !== '' ? $saved : trim((string) config('idesk.'.$name));
     }
 
     /** The bundled server's public key, or '' when hbbs runs elsewhere. */
     public static function bundledServerKey(): string
     {
-        return config('cortendesk.embedded_server') ? trim((string) config('cortendesk.public_key')) : '';
+        return config('idesk.embedded_server') ? trim((string) config('idesk.public_key')) : '';
     }
 
     /**

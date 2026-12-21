@@ -19,7 +19,7 @@ class ServerEnvFile
      */
     public static function write(array $names, array $values): void
     {
-        $dir = (string) config('cortendesk.rustdesk_dir');
+        $dir = (string) config('idesk.server_dir');
         if ($dir === '' || ! is_dir($dir)) {
             return;
         }

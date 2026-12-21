@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => '应用',
     'bounded_probes_and_fleet_signals' => '有限度的探测和设备群信号。不会自动发送测试邮件。',
     'database' => '数据库',

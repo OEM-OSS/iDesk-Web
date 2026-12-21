@@ -78,7 +78,7 @@ describe('terminal page mode (own login)', () => {
       terminate(): void {}
     }
     vi.stubGlobal('Worker', FakeWorker);
-    vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'rd:terminal-service:123456789' ? 'svc-9' : null), setItem: vi.fn() });
+    vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'idesk.terminal.v1.web-1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.123456789' ? 'svc-9' : null), setItem: vi.fn() });
     const { panel, hooks } = pagePanel(baseConfig);
     panel.worker = undefined;
     hooks.persistent.mockReturnValue(true);
@@ -140,7 +140,7 @@ describe('terminal page mode (own login)', () => {
     expect(hooks.onLive).not.toHaveBeenCalled();
     expect(worker.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'terminalOpen' }));
     expect(hooks.onEnded).toHaveBeenCalledWith(
-      'This device has no remote terminal. It needs RustDesk 1.4.1 or later on Windows, macOS or Linux.', false,
+      'This device has no remote terminal. It needs iDesk 1.4.1 or later on Windows, macOS or Linux.', false,
     );
   });
 

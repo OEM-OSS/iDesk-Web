@@ -12,7 +12,7 @@ it('loads the clipboard helper on console pages', function () {
     $this->actingAs(User::factory()->admin()->create())
         ->get('/settings')
         ->assertOk()
-        ->assertSee('assets/js/cortendesk.js', false);
+        ->assertSee('assets/js/idesk.js', false);
 });
 
 it('has no copy button calling navigator.clipboard directly', function () {

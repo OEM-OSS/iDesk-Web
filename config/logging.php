@@ -77,7 +77,7 @@ return [
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),
-            'username' => env('LOG_SLACK_USERNAME', env('APP_NAME', 'Laravel')),
+            'username' => env('LOG_SLACK_USERNAME', env('APP_NAME', 'iDesk')),
             'emoji' => env('LOG_SLACK_EMOJI', ':boom:'),
             'level' => env('LOG_LEVEL', 'critical'),
             'replace_placeholders' => true,
@@ -107,13 +107,13 @@ return [
         ],
 
         // The audit stream (App\Support\AuditLogStream): one JSON object per
-        // line, nothing around it. Only written to when CORTENDESK_AUDIT_LOG=true.
-        'cortendesk_audit' => [
+        // line, nothing around it. Only written to when IDESK_AUDIT_LOG=true.
+        'idesk_audit' => [
             'driver' => 'monolog',
             'level' => 'info',
             'handler' => StreamHandler::class,
             'handler_with' => [
-                'stream' => env('CORTENDESK_AUDIT_LOG_STREAM', 'php://stderr'),
+                'stream' => \App\Support\IDeskEnvironment::get('AUDIT_LOG_STREAM', 'php://stderr'),
             ],
             'formatter' => LineFormatter::class,
             'formatter_with' => [

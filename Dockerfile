@@ -1,18 +1,23 @@
-# CortenDesk — self-hosted RustDesk console, ID server and relay in one image.
-#
-#   docker build -t cortendesk .
-#   docker run -p 8080:8080 -p 21115-21119:21115-21119 -p 21116:21116/udp \
-#     -v cortendesk-data:/data cortendesk
-#
-# Zero-config run uses SQLite in the /data volume, generates the server key on
-# first boot and creates admin/changeme. See docker-compose.yml for a MySQL
-# setup, and README.md for the reverse-proxy (TLS + wss) notes.
-
-# ---- stage 0: the ID and relay servers ---------------------------------------
-# Prebuilt static binaries lifted from our own source-built oemoss/idesk-server
-# image (built from github.com/OEM-OSS/iDesk-Server).
-ARG SERVER_VERSION=1.5.1
+# iDesk Web. Pin the server tag here for both Release and manual builds.
+# Override SERVER_VERSION to test a different server, including legacy 1.5.1.
+ARG SERVER_VERSION=test-7e7bdbf1339c
 FROM docker.io/oemoss/idesk-server:${SERVER_VERSION} AS server
+
+# The same browser bundle ships on both architectures. Keep it in a clean
+# stage so old JS, source maps and lazy chunks never make it into a new image.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS webclient
+WORKDIR /work/webclient
+COPY webclient/package.json webclient/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY webclient/ ./
+COPY public/rdclient/*.png public/rdclient/manifest.webmanifest /work/public/rdclient/
+RUN npm run build && cd ../public/rdclient \
+    && test -s app.js && test -s app.css && test -s session.worker.js \
+    && test -s app.css.LEGAL.txt && test -s chunks/xterm-*.js.LEGAL.txt \
+    && test -s chunks/addon-fit-*.js.LEGAL.txt \
+    && test -s apple-touch-icon.png && test -s maskable-512.png \
+    && test -s icon-192.png && test -s icon-512.png \
+    && test -s logo.png && test -s manifest.webmanifest && ls chunks/*.js >/dev/null
 
 # ---- stage 1: composer dependencies -----------------------------------------
 FROM composer:2 AS deps
@@ -60,14 +65,20 @@ RUN v="$(nginx -v 2>&1 | sed 's|.*nginx/||')" \
 
 WORKDIR /app
 COPY --from=deps /app /app
-COPY --from=server /usr/bin/hbbs /usr/bin/hbbr /usr/bin/cortendesk-utils /usr/bin/
-COPY docker/php.ini /usr/local/etc/php/conf.d/cortendesk.ini
+COPY --from=webclient /work/public/rdclient/ /app/public/rdclient/
+# Both generations expose the legacy paths. Give them one stable name in
+# the runtime image regardless of which server version was selected.
+COPY --from=server /usr/bin/hbbs /usr/bin/idesk-hbbs
+COPY --from=server /usr/bin/hbbr /usr/bin/idesk-hbbr
+COPY --from=server /usr/bin/cortendesk-utils /usr/bin/idesk-utils
+COPY docker/php.ini /usr/local/etc/php/conf.d/idesk.ini
 COPY docker/nginx.conf.template /etc/nginx/nginx.conf.template
 COPY docker/supervisord.conf /etc/supervisord.conf
-COPY docker/rustdesk-server.conf /etc/cortendesk/rustdesk-server.conf
+COPY docker/idesk-server.conf /etc/idesk/idesk-server.conf
 COPY docker/entrypoint.sh /entrypoint.sh
 
-RUN chmod +x /entrypoint.sh /usr/bin/hbbs /usr/bin/hbbr /usr/bin/cortendesk-utils \
+RUN chmod +x /entrypoint.sh /usr/bin/idesk-hbbs /usr/bin/idesk-hbbr /usr/bin/idesk-utils \
+    && /bin/sh -n /entrypoint.sh && /bin/sh -n /app/docker/installation.sh \
     && mkdir -p /data /run/nginx /etc/supervisor.d \
     && chown -R www-data:www-data /data /app/storage /app/bootstrap/cache
 
@@ -77,20 +88,17 @@ ENV APP_ENV=production \
     APP_URL=http://localhost:8080 \
     LOG_CHANNEL=stderr \
     DB_CONNECTION=sqlite \
-    DB_DATABASE=/data/cortendesk.sqlite \
     SESSION_DRIVER=file \
     CACHE_STORE=file \
     QUEUE_CONNECTION=sync \
-    CORTENDESK_NATIVE_WEBCLIENT=true \
-    CORTENDESK_EMBEDDED_SERVER=true \
-    CORTENDESK_DOCKER=1
+    IDESK_DOCKER=1
 
 # Carried through so the console can report which server it is running, and so
 # `docker inspect` answers the question without a shell.
-ARG SERVER_VERSION=1.5.1
-ENV CORTENDESK_SERVER_VERSION=${SERVER_VERSION}
+ARG SERVER_VERSION
+ENV IDESK_SERVER_VERSION=${SERVER_VERSION}
 
-# 8080 console/API (CORTENDESK_HTTP_PORT moves it; EXPOSE is only a hint).
+# 8080 console/API (IDESK_HTTP_PORT moves it; EXPOSE is only a hint).
 # 21115 NAT test, 21116 tcp+udp signalling, 21118 ws (hbbs);
 # 21117 relay, 21119 ws (hbbr). The ws pair only needs to be reachable from
 # this container — nginx bridges /ws/id and /ws/relay to them over loopback.
@@ -106,6 +114,6 @@ VOLUME /data
 # a proxy. BusyBox wget sends it to http_proxy even when no_proxy lists
 # 127.0.0.1 (issue #186).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
-    CMD curl -fsS --noproxy '*' -o /dev/null "http://127.0.0.1:${CORTENDESK_HTTP_PORT:-8080}/health/live" || exit 1
+    CMD curl -fsS --noproxy '*' -o /dev/null "http://127.0.0.1:${IDESK_HTTP_PORT:-${CORTENDESK_HTTP_PORT:-8080}}/health/live" || exit 1
 
 ENTRYPOINT ["/entrypoint.sh"]

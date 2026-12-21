@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'Die Zwei-Faktor-Authentifizierung schützt Ihr Konto.',
     'two_factor_authentication_is_required' => 'Die Zwei-Faktor-Authentifizierung ist für Ihr Konto erforderlich.',
     'two_factor_badge_sso' => 'Single Sign-On',
-    'two_factor_handled_by_sso' => 'Dieses Konto meldet sich per Single Sign-On an. Ihr Identitätsanbieter übernimmt den zweiten Faktor, daher fragt CortenDesk hier nie nach einem Code.',
+    'two_factor_handled_by_sso' => 'Dieses Konto meldet sich per Single Sign-On an. Ihr Identitätsanbieter übernimmt den zweiten Faktor, daher fragt iDesk hier nie nach einem Code.',
     'two_factor_required_for_password' => 'Bei der Anmeldung per Single Sign-On nicht nötig. Bei der Anmeldung mit Ihrem Passwort ist die Zwei-Faktor-Authentifizierung erforderlich.',
     'verify_and_enable' => 'Bestätigen & aktivieren',
     'you_have_count_recovery_code' => 'Ihnen bleibt :count Wiederherstellungscode.|Ihnen bleiben :count Wiederherstellungscodes.',

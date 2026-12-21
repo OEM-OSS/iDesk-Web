@@ -15,22 +15,25 @@ use App\Support\Asset;
 */
 
 it('stamps the release version onto an asset url', function () {
-    expect(Asset::url('assets/css/cortendesk.css'))
-        ->toContain('assets/css/cortendesk.css?v='.config('cortendesk.api_version'));
+    expect(Asset::url('assets/css/idesk.css'))
+        ->toContain('assets/css/idesk.css?v='.config('idesk.api_version').'-idesk');
 });
 
 it('serves the console stylesheet with a version query', function () {
     $this->actingAs(User::factory()->create())
         ->get('/devices')
         ->assertOk()
-        ->assertSee('assets/css/cortendesk.css?v='.config('cortendesk.api_version'), false);
+        ->assertSee('assets/css/idesk.css?v='.config('idesk.api_version'), false);
 });
 
 it('versions the sign-in page assets too', function () {
     // The guest layout is a separate file and was the easier one to forget.
     $this->get('/login')
         ->assertOk()
-        ->assertSee('assets/css/cortendesk.css?v='.config('cortendesk.api_version'), false);
+        ->assertSee('assets/images/idesk-sm.svg', false)
+        ->assertSee('rd-auth-brand-wordmark">iDesk</span>', false)
+        ->assertDontSee('Corten<span>', false)
+        ->assertSee('assets/css/idesk.css?v='.config('idesk.api_version'), false);
 });
 
 it('leaves no first-party stylesheet unversioned in either layout', function () {

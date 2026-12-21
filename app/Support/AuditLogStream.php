@@ -19,10 +19,10 @@ use Illuminate\Support\Str;
 
 /**
  * Every audit record, also written as one JSON line to the log channel
- * `cortendesk_audit` (stderr by default), so a log shipper gets the audit
+ * `idesk_audit` (stderr by default), so a log shipper gets the audit
  * trail without polling the database or the API. See docs/audit-log-stream.md.
  *
- * Off unless CORTENDESK_AUDIT_LOG=true. The database stays the record of
+ * Off unless IDESK_AUDIT_LOG=true. The database stays the record of
  * truth. A line is written once its row is committed, so a rolled-back row
  * writes nothing, and a failure to write never fails the request.
  *
@@ -32,9 +32,9 @@ use Illuminate\Support\Str;
  */
 class AuditLogStream
 {
-    public const CHANNEL = 'cortendesk_audit';
+    public const CHANNEL = 'idesk_audit';
 
-    public const MARKER = 'cortendesk_audit';
+    public const MARKER = 'idesk_audit';
 
     /** Longest string kept, in characters. */
     private const MAX_TEXT = 1000;
@@ -51,7 +51,7 @@ class AuditLogStream
 
     public static function enabled(): bool
     {
-        return (bool) config('cortendesk.audit_log');
+        return (bool) config('idesk.audit_log');
     }
 
     /** A console action: who did what (ConsoleAudit::record). */
@@ -217,13 +217,16 @@ class AuditLogStream
     /**
      * Scheduled jobs run as `cmd > /dev/null 2>&1`, so in a job php://stderr
      * goes nowhere. The image's scheduler hands every job its own stderr as
-     * an extra descriptor, named by CORTENDESK_AUDIT_LOG_FD
+     * an extra descriptor, named by IDESK_AUDIT_LOG_FD
      * (docker/supervisord.conf). In the console, write there instead.
      */
     private static function useSchedulerDescriptor(): void
     {
         $key = 'logging.channels.'.self::CHANNEL.'.handler_with.stream';
-        $fd = getenv('CORTENDESK_AUDIT_LOG_FD');
+        $fd = getenv('IDESK_AUDIT_LOG_FD');
+        if ($fd === false || $fd === '') {
+            $fd = getenv('CORTENDESK_AUDIT_LOG_FD');
+        }
 
         if (PHP_SAPI !== 'cli' || config($key) !== 'php://stderr' || ! is_string($fd) || ! ctype_digit($fd)) {
             return;
