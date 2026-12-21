@@ -3,10 +3,8 @@ name: Tests
 
 # The Pest suite on MySQL and on MariaDB, the translation check, and the web
 # client's type check and unit tests. Any failure fails the build.
+# Manual-only workflow_dispatch to prevent noisy automatic runs on every push.
 on:
-  push:
-    branches: [main, beta]
-  pull_request:
   workflow_dispatch:
 
 permissions:

@@ -9,13 +9,10 @@
 # setup, and README.md for the reverse-proxy (TLS + wss) notes.
 
 # ---- stage 0: the ID and relay servers ---------------------------------------
-# Prebuilt static binaries, lifted out of a published image — nothing is
-# compiled here. Source: github.com/marcpope/cortendesk-server (AGPL-3.0, a
-# fork of rustdesk-server). Pinned to an exact version on purpose: the server
-# has its own release cadence, and a console release should never quietly
-# change which server it ships.
+# Prebuilt static binaries lifted from our own source-built oemoss/idesk-server
+# image (built from github.com/OEM-OSS/iDesk-Server).
 ARG SERVER_VERSION=1.5.1
-FROM ghcr.io/marcpope/cortendesk-server:${SERVER_VERSION} AS server
+FROM docker.io/oemoss/idesk-server:${SERVER_VERSION} AS server
 
 # ---- stage 1: composer dependencies -----------------------------------------
 FROM composer:2 AS deps
@@ -70,7 +67,7 @@ COPY docker/supervisord.conf /etc/supervisord.conf
 COPY docker/rustdesk-server.conf /etc/cortendesk/rustdesk-server.conf
 COPY docker/entrypoint.sh /entrypoint.sh
 
-RUN chmod +x /entrypoint.sh /usr/bin/hbbs /usr/bin/hbbr \
+RUN chmod +x /entrypoint.sh /usr/bin/hbbs /usr/bin/hbbr /usr/bin/cortendesk-utils \
     && mkdir -p /data /run/nginx /etc/supervisor.d \
     && chown -R www-data:www-data /data /app/storage /app/bootstrap/cache
 

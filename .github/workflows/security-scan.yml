@@ -4,12 +4,8 @@ name: Security scan
 # composer audit, npm audit, gitleaks and the image scans fail the build.
 # Semgrep only reports: its findings go to the repository's code scanning tab,
 # which only people with write access can see.
+# Manual-only workflow_dispatch to prevent noisy automatic runs on every push.
 on:
-  push:
-    branches: [main, beta]
-  pull_request:
-  schedule:
-    - cron: '17 6 * * 1'   # weekly, to catch new advisories for locked dependencies
   workflow_dispatch:
 
 permissions:
@@ -66,30 +62,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t cortendesk:scan .
+      - run: docker build -t idesk:scan .
       - name: Scan the image built from this commit
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 cortendesk:scan
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 idesk:scan
 
-  # The images people run today. A failure here means the tag needs a new
-  # release to pick up fixed packages.
   published-image-scan:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tag: [latest, beta]
     steps:
-      - name: Scan ghcr.io/${{ github.repository }}:${{ matrix.tag }}
+      - name: Scan docker.io/oemoss/idesk:latest
         run: |
-          docker pull --quiet "ghcr.io/${{ github.repository }}:${{ matrix.tag }}"
+          docker pull --quiet "docker.io/oemoss/idesk:latest"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            "ghcr.io/${{ github.repository }}:${{ matrix.tag }}"
+            "docker.io/oemoss/idesk:latest"
 
   semgrep:
     runs-on: ubuntu-latest

@@ -1,19 +1,30 @@
-# Build and publish the CortenDesk Docker image to GHCR and Docker Hub
-# whenever a GitHub release is published. Pre-releases get their version tag
-# only; stable releases also move :latest and :<major>.<minor>.
-#
-# Actions are pinned to commit SHAs (the tag is in the trailing comment) so a
-# moved tag cannot change what runs with publish rights. Bump by hand.
+# Build and publish the all-in-one iDesk Docker image (oemoss/idesk) to Docker Hub.
+# Actions are pinned to commit SHAs (the tag is in the trailing comment).
 name: Docker image
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Image version tag (leave empty to use VERSION file, e.g. 1.24.2)"
+        required: false
+        default: ""
+        type: string
+      server_version:
+        description: "oemoss/idesk-server tag to bundle (default 1.5.1)"
+        required: false
+        default: "1.5.1"
+        type: string
+      push_latest:
+        description: "Also push :latest, :<major>.<minor>, and :<major> tags"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   build-push:
@@ -25,34 +36,81 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify Docker Hub credentials
+        env:
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_PASS: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USER" ] || [ -z "$DOCKERHUB_PASS" ]; then
+            echo "::error::DOCKERHUB_USERNAME or DOCKERHUB_TOKEN secret is empty. Configure them in GitHub Actions Secrets."
+            exit 1
+          fi
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/cortendesk
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+      - name: Work out the tags
+        id: tags
+        run: |
+          set -eu
+          HUB_IMAGE="docker.io/oemoss/idesk"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            version="${{ github.event.release.tag_name }}"
+            version="${version#v}"
+            push_rolling="false"
+            if [ "${{ github.event.release.prerelease }}" = "false" ]; then
+              push_rolling="true"
+            fi
+            server_ver="1.5.1"
+          else
+            input_ver="${{ inputs.version }}"
+            input_ver="${input_ver#v}"
+            if [ -n "$input_ver" ]; then
+              version="$input_ver"
+            else
+              version="$(tr -d '[:space:]' < VERSION)"
+            fi
+            push_rolling="${{ inputs.push_latest }}"
+            server_ver="${{ inputs.server_version }}"
+            if [ -z "$server_ver" ]; then
+              server_ver="1.5.1"
+            fi
+          fi
+
+          if [ -z "$version" ]; then
+            echo "Failed to determine image version" >&2
+            exit 1
+          fi
+
+          tags="${HUB_IMAGE}:${version},${HUB_IMAGE}:sha-${GITHUB_SHA::7}"
+          if [ "$push_rolling" = "true" ]; then
+            case "$version" in
+              *.*.*)
+                major="${version%%.*}"
+                minor="${version%.*}"
+                tags="${tags},${HUB_IMAGE}:${major},${HUB_IMAGE}:${minor}"
+                ;;
+            esac
+            tags="${tags},${HUB_IMAGE}:latest"
+          fi
+          echo "Computed tags: $tags (SERVER_VERSION=$server_ver)"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "server_version=$server_ver" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=iDesk
+            org.opencontainers.image.description=All-in-one self-hosted iDesk management console, API, web remote client, ID server, and relay.
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.source=https://github.com/OEM-OSS/iDesk-Web
           cache-from: type=gha
           cache-to: type=gha,mode=max
