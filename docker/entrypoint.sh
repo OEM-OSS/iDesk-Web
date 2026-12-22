@@ -11,6 +11,14 @@ export IDESK_AS_ROOT=1
 . /app/docker/installation.sh
 idesk_import_settings
 
+# Validate the forwarding boundary before touching the data volume. This
+# list is separate from the bridge-to-server hop (IDESK_WS_TRUSTED_PROXIES).
+php -r '
+    require "vendor/autoload.php";
+    $raw = getenv("TRUSTED_PROXIES");
+    echo App\Support\TrustedProxies::nginx($raw === false ? null : $raw);
+' > /etc/nginx/idesk-proxies.conf
+
 _is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
 # --- file descriptors --------------------------------------------------------

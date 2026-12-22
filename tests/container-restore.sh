@@ -25,9 +25,52 @@ wait_ready() {
     return 1
 }
 
+check_headers() {
+    local path=$1 frame=$2 referrer=$3 ancestors=$4 headers expected
+    headers=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 \
+        -D - -o /dev/null "http://127.0.0.1:8080/$path" | tr -d '\r')
+    grep -Eq '^HTTP/[^ ]+ 200 ' <<<"$headers"
+    for expected in "X-Frame-Options: $frame" "X-Content-Type-Options: nosniff" \
+        "Referrer-Policy: $referrer" \
+        "Content-Security-Policy: frame-ancestors '$ancestors'; object-src 'none'; base-uri 'self'"; do
+        if [[ $(grep -Ficx "$expected" <<<"$headers") != 1 ]]; then
+            echo "Unexpected header for /$path. Expected one $expected" >&2
+            return 1
+        fi
+    done
+}
+
 wait_ready
+check_headers login SAMEORIGIN same-origin self
+check_headers rdclient/app.js SAMEORIGIN same-origin self
+check_headers s DENY no-referrer none
+docker exec "$container" sh -ec 'test -z "$(find /app/public/rdclient -name "*.map" -print -quit)"'
+echo "Console, share page, static headers and production assets verified."
 before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 [[ -n "$before" ]]
+
+# Construct a pre-session-version SQLite fixture in the anonymous volume
+# while the daemons are stopped. Only the two named migrations may roll back.
+docker stop "$container" >/dev/null
+docker run --rm -i --network none --volumes-from "$container" -u www-data \
+    -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
+export APP_KEY="$(cat /data/.app_key)"
+php artisan migrate:rollback --force --step=2 \
+    --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
+    --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php
+php <<'PHP'
+<?php
+$db = new PDO('sqlite:/data/idesk.sqlite');
+if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='browser_session_version'")->fetchColumn()
+    || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='pending_server_restores'")->fetchColumn()
+    || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
+    throw new RuntimeException('Unexpected pre-upgrade fixture.');
+}
+PHP
+SH
+docker start "$container" >/dev/null
+wait_ready
+[[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
 docker exec -i -u www-data "$container" php <<'PHP'
 <?php
 require 'vendor/autoload.php';
@@ -35,6 +78,11 @@ $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 $service = app(App\Services\Backups\BackupService::class);
 $users = Illuminate\Support\Facades\DB::table('users');
+if ($users->value('name') !== 'Before upgrade' || ! $users->value('browser_session_version')
+    || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
+    throw new RuntimeException('Upgrade did not preserve the account and initialize both migrations.');
+}
+echo "SQLite fixture upgraded with the original account and public identity.\n";
 $users->update(['name' => 'Before backup']);
 $backup = $service->create();
 $users->update(['name' => 'After backup']);

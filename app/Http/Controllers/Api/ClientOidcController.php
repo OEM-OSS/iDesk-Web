@@ -12,6 +12,7 @@ use App\Services\OidcException;
 use App\Services\OidcService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -94,35 +95,49 @@ class ClientOidcController extends Controller
             return $this->pending();
         }
 
-        if ($pending->failure) {
-            $message = $pending->failure;
-            $pending->delete();
-
-            return response()->json(['error' => $message]);
-        }
-
-        if (! $pending->isAuthorized()) {
+        if (! $pending->failure && ! $pending->isAuthorized()) {
             return $this->pending();
         }
 
-        $user = $pending->user;
+        return DB::transaction(fn () => $this->claimResult($pending));
+    }
 
-        if (! $user) {
-            $pending->delete();
+    private function claimResult(OidcAuthRequest $pending): JsonResponse
+    {
+        // A model delete can report success for an already deleted row. Only
+        // the poll that actually removed this result may return its contents.
+        $claimed = OidcAuthRequest::query()
+            ->whereKey($pending->id)
+            ->where('expires_at', '>', now())
+            ->where('access_token', $pending->access_token)
+            ->where('failure', $pending->failure)
+            ->delete();
+        if ($claimed !== 1) {
+            return $this->pending();
+        }
+
+        if ($pending->failure) {
+            return response()->json(['error' => $pending->failure]);
+        }
+
+        // Disable, reset and force-logout may all happen between the browser
+        // callback and this poll. Never hand out a stale credential.
+        $user = $pending->user()->lockForUpdate()->first();
+        $token = ClientToken::query()
+            ->where('user_id', $pending->user_id)
+            ->where('token', $pending->access_token)
+            ->lockForUpdate()->first();
+        if (! $user || ! $user->is_active || $user->isSsoPending() || ! $token?->isValid()) {
+            $token?->delete();
 
             return response()->json(['error' => 'That account is no longer available.']);
         }
-
-        $token = $pending->access_token;
-
-        // One-shot: the code cannot be redeemed twice.
-        $pending->delete();
 
         // AuthBody. `type` must be access_token for the client to persist it,
         // and user.info must be present or Rust deserialization fails and the
         // client silently hangs until its timeout.
         return response()->json([
-            'access_token' => $token,
+            'access_token' => $token->token,
             'type' => 'access_token',
             'tfa_type' => '',
             'secret' => '',
@@ -142,11 +157,8 @@ class ClientOidcController extends Controller
             ->where('state', (string) $request->query('state', ''))
             ->first();
 
-        if (! $pending || $pending->isExpired()) {
-            return response()->view('auth.oidc-client-result', [
-                'ok' => false,
-                'message' => __('messages.oidc_request_expired'),
-            ], 400);
+        if (! $pending || $pending->isExpired() || $pending->isAuthorized() || $pending->failure) {
+            return $this->expired();
         }
 
         if ($request->query('error')) {
@@ -176,28 +188,32 @@ class ClientOidcController extends Controller
 
         $user = $outcome['user'];
 
-        $token = ClientToken::issue($user, [
-            'id' => $pending->device_id,
-            'uuid' => $pending->device_uuid,
-            'os' => $pending->device_os,
-            'name' => $pending->device_name,
-            'type' => $pending->client_type,
-        ]);
+        // Do not hold database locks during the IdP exchange. Claim the
+        // still-pending row before issuing a token or enrolling a device.
+        $completed = DB::transaction(function () use ($pending, $user) {
+            if ($this->finishPending($pending, ['user_id' => $user->id, 'authorized_at' => now()]) !== 1) {
+                return false;
+            }
 
-        // Same as a password sign-in: register or approve the device (#95, #110).
-        DeviceEnrollment::signedIn($user, [
-            'id' => $pending->device_id,
-            'uuid' => $pending->device_uuid,
-            'os' => $pending->device_os,
-        ]);
+            $device = [
+                'id' => $pending->device_id,
+                'uuid' => $pending->device_uuid,
+                'os' => $pending->device_os,
+            ];
+            $token = ClientToken::issue($user, $device + [
+                'name' => $pending->device_name,
+                'type' => $pending->client_type,
+            ]);
 
-        $pending->forceFill([
-            'user_id' => $user->id,
-            'access_token' => $token->token,
-            'authorized_at' => now(),
-        ])->save();
+            DeviceEnrollment::signedIn($user, $device);
+            $pending->forceFill(['user_id' => $user->id, 'access_token' => $token->token])->saveOrFail();
+            $this->logAttempt($pending, $user->username, true);
 
-        $this->logAttempt($pending, $user->username, true);
+            return true;
+        });
+        if (! $completed) {
+            return $this->expired();
+        }
 
         return response()->view('auth.oidc-client-result', [
             'ok' => true,
@@ -208,12 +224,30 @@ class ClientOidcController extends Controller
     /** Record the failure for the poller, then show it in the browser. */
     private function fail(OidcAuthRequest $pending, string $message)
     {
-        $pending->forceFill(['failure' => $message])->save();
+        if ($this->finishPending($pending, ['failure' => $message]) !== 1) {
+            return $this->expired();
+        }
 
         return response()->view('auth.oidc-client-result', [
             'ok' => false,
             'message' => $message,
         ], 403);
+    }
+
+    private function finishPending(OidcAuthRequest $pending, array $attributes): int
+    {
+        return OidcAuthRequest::query()->whereKey($pending->id)
+            ->whereNull('authorized_at')->whereNull('failure')
+            ->where('expires_at', '>', now())
+            ->update($attributes);
+    }
+
+    private function expired()
+    {
+        return response()->view('auth.oidc-client-result', [
+            'ok' => false,
+            'message' => __('messages.oidc_request_expired'),
+        ], 400);
     }
 
     private function logAttempt(OidcAuthRequest $pending, ?string $username, bool $ok): void

@@ -7,6 +7,11 @@ name: Security scan
 # Manual-only workflow_dispatch to prevent noisy automatic runs on every push.
 on:
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Published Web tag (empty uses this commit's test tag outside main, latest on main)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -72,13 +77,24 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Scan docker.io/oemoss/idesk:latest
+      - name: Scan the selected published Web image
+        env:
+          TAG: ${{ inputs.image_tag }}
         run: |
-          docker pull --quiet "docker.io/oemoss/idesk:latest"
+          if [ -z "$TAG" ]; then
+            if [ "$GITHUB_REF" = refs/heads/main ]; then
+              TAG=latest
+            else
+              TAG="test-${GITHUB_SHA::12}"
+            fi
+          fi
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Invalid image tag" >&2; exit 1; }
+          image="docker.io/oemoss/idesk:$TAG"
+          docker pull "$image"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            "docker.io/oemoss/idesk:latest"
+            "$image"
 
   semgrep:
     runs-on: ubuntu-latest

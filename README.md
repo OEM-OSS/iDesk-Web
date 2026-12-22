@@ -173,11 +173,17 @@ Set `SESSION_SECURE_COOKIE=true` only to refuse HTTP sign-in outright. No
 mixed-content issues — assets are generated with the correct scheme from the
 forwarded headers.
 
-Forwarded headers are trusted only from private/loopback addresses (Docker
-networks, a same-host proxy) so that clients reaching the app directly cannot
-forge their IP in the audit logs. If your proxy connects from a public
-address, list it explicitly: `TRUSTED_PROXIES=203.0.113.7` (comma-separated,
-CIDRs allowed).
+Only loopback peers are trusted by default. **Before upgrading**, set
+`TRUSTED_PROXIES` to the proxy addresses as seen inside the container.
+For example, use `TRUSTED_PROXIES=172.18.0.1/32` only if that is your actual
+proxy or dedicated Docker gateway. Comma-separated IPv4 and IPv6 addresses
+or CIDRs are accepted. Restrict access to the backend port to your proxy.
+The proxy must set the scheme and client address from trusted information.
+Avoid trusting a shared private network or using `*` on an exposed port.
+
+The console and the bundled WebSocket bridge use this same list.
+`IDESK_WS_TRUSTED_PROXIES` separately controls the hop from the bridge to
+the embedded daemons. Leave that at its loopback default for the bundled setup.
 
 Getting this wrong is worth more than a wrong column in a log: every request
 then appears to come from the proxy, so devices all record the same

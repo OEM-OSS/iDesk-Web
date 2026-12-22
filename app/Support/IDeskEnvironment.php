@@ -15,10 +15,14 @@ final class IDeskEnvironment
             $old = is_string($old) ? rtrim($old, '/') : $old;
         }
         if ($new !== null && $new !== '' && $old !== null && $old !== '' && $new !== $old
-            && in_array($name, ['PUBLIC_KEY', 'SERVER_SECRET', 'SERVER_DIR'], true)) {
+            && in_array($name, ['PUBLIC_KEY', 'SERVER_SECRET', 'SERVER_DIR', 'INSTALL_MODE'], true)) {
             throw new \RuntimeException('Conflicting old and new configuration for IDESK_'.$name);
         }
 
-        return $new !== null && $new !== '' ? $new : ($old ?? $default);
+        if ($new !== null && $new !== '') {
+            return $new;
+        }
+
+        return $old !== null && $old !== '' ? $old : $default;
     }
 }

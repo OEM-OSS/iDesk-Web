@@ -102,8 +102,12 @@ jobs:
             fi
           done
 
-          if [[ "$server_ver" == test-* && "$push_rolling" == true && "$VALIDATE_ONLY" != true ]]; then
-            echo "Select a released Server tag before publishing rolling Web tags." >&2
+          if [[ "$version" == latest ]]; then
+            echo "The latest tag is controlled by the rolling tag option." >&2
+            exit 1
+          fi
+          if [[ "$server_ver" == test-* && "$VALIDATE_ONLY" != true && ( "$GITHUB_EVENT_NAME" == release || "$GITHUB_REF" == refs/heads/main ) ]]; then
+            echo "Select a released Server tag before publishing from main or a Release." >&2
             exit 1
           fi
 

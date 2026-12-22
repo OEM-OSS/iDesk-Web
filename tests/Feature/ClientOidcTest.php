@@ -246,6 +246,61 @@ it('redeems a code only once', function () {
         ->assertJsonPath('error', 'No authed oidc is found');
 });
 
+it('returns no credential if another poll consumes the result after this poll reads it', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole()->token;
+
+    // Deterministic interleaving on all three databases. The competing poll
+    // wins the DELETE while this controller still holds the authorized model.
+    OidcAuthRequest::retrieved(function (OidcAuthRequest $row) use ($pending) {
+        if ($row->id === $pending->id) {
+            OidcAuthRequest::query()->whereKey($row->id)->delete();
+        }
+    });
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => 'No authed oidc is found']);
+    expect(ClientToken::sole()->token)->toBe($token);
+});
+
+it('rejects a delayed poll after the account or its client token became unavailable', function (string $change) {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole();
+
+    match ($change) {
+        'disabled' => $user->update(['is_active' => false]),
+        'revoked' => $token->delete(),
+        'expired' => $token->update(['expires_at' => now()->subMinute()]),
+    };
+
+    $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
+    $this->getJson($url)->assertOk()->assertExactJson(['error' => 'That account is no longer available.']);
+    $this->getJson($url)->assertExactJson(['error' => 'No authed oidc is found']);
+    expect(ClientToken::count())->toBe(0);
+})->with(['disabled', 'revoked', 'expired']);
+
+it('does not let a repeated browser callback replace a completed result', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole()->token;
+
+    $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'denied']))
+        ->assertStatus(400);
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertJsonPath('access_token', $token);
+    expect(ClientToken::count())->toBe(1);
+});
+
 it('logs the client SSO sign-in', function () {
     configureOidc();
     fakeProvider();

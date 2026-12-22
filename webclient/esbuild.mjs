@@ -30,7 +30,7 @@ const shared = {
   // safari16: iPhone/iPad Safari (and every iOS browser, all WebKit).
   target: ['chrome110', 'edge110', 'safari16'],
   platform: 'browser',
-  sourcemap: true,
+  sourcemap: dev,
   minify: !dev,
   legalComments: 'linked',
   logLevel: 'info',

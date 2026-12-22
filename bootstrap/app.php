@@ -8,6 +8,7 @@ use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\RequireEmailAddress;
 use App\Http\Middleware\RequireMailHealthy;
 use App\Http\Middleware\RequireTwoFactor;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SessionCookieFollowsScheme;
 use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\ThrottleHealthProbe;
@@ -36,6 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(SecurityHeaders::class);
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'api-token-can' => ApiTokenCan::class,

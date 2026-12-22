@@ -16,6 +16,8 @@ services:
       # - "21119:21119"
     environment:
       APP_URL: ${APP_URL:?Set the public console URL}
+      # Add the exact reverse proxy address as seen inside the container.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES-127.0.0.1,::1}"
       IDESK_ADMIN_USER: ${IDESK_ADMIN_USER:-admin}
       IDESK_ADMIN_PASSWORD: ${IDESK_ADMIN_PASSWORD:?Provide the initial administrator password}
       IDESK_INSTALL_MODE: ${IDESK_INSTALL_MODE:-auto}

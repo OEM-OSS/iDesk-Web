@@ -128,6 +128,7 @@ jobs:
       - run: |
           npm run build
           cd ../public/rdclient
+          test -z "$(find . -name '*.map' -print -quit)" || { echo "Production source map found" >&2; exit 1; }
           test -s app.js && test -s app.css && test -s session.worker.js || exit 1
           test -s app.css.LEGAL.txt && test -s chunks/xterm-*.js.LEGAL.txt && test -s chunks/addon-fit-*.js.LEGAL.txt || exit 1
           for asset in logo.png manifest.webmanifest apple-touch-icon.png maskable-512.png icon-192.png icon-512.png; do

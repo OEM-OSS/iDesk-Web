@@ -70,8 +70,10 @@ class ClientPlatform
         'aarch64' => 'arm64',
         'arm64' => 'arm64',
         'armv7' => 'armv7',
+        'armhf' => 'armv7',
         'armeabi' => 'armv7',
         'x86_64' => 'x86_64',
+        'x86-64' => 'x86_64',
         'amd64' => 'x86_64',
         'x64' => 'x86_64',
         'i686' => 'x86',
@@ -121,7 +123,8 @@ class ClientPlatform
             }
         }
 
-        return 'unknown';
+        // A plain win token is useful for archives. Never match Darwin.
+        return preg_match('/(?<![a-z0-9])win(?![a-z0-9])/', $name) ? 'windows' : 'unknown';
     }
 
     /** Best guess at the architecture, or null when the name says nothing. */
@@ -146,6 +149,10 @@ class ClientPlatform
     {
         $platform = self::label(self::fromFilename($filename));
         $arch = self::archLabel(self::archFromFilename($filename));
+
+        if (preg_match('/(?<![a-z0-9])(sciter|flutter)(?![a-z0-9])/i', basename($filename), $matches)) {
+            $platform .= ' '.ucfirst(strtolower($matches[1]));
+        }
 
         return $arch === '' ? $platform : $platform.' ('.$arch.')';
     }

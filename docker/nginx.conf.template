@@ -26,12 +26,19 @@ http {
         ''      close;
     }
 
-    # When a TLS-terminating proxy forwards X-Forwarded-Proto: https, tell PHP
-    # the request is secure (belt-and-suspenders alongside Laravel's trusted
-    # proxies, so scheme detection is correct however the container is fronted).
-    map $http_x_forwarded_proto $fcgi_https {
-        default '';
-        https   'on';
+    # Fill in headers on static files and nginx errors. Forward PHP's
+    # per-route values exactly once, including the stricter share page.
+    map $upstream_http_x_frame_options $frame_options {
+        default $upstream_http_x_frame_options;
+        ''      SAMEORIGIN;
+    }
+    map $upstream_http_referrer_policy $referrer_policy {
+        default $upstream_http_referrer_policy;
+        ''      same-origin;
+    }
+    map $upstream_http_content_security_policy $content_policy {
+        default $upstream_http_content_security_policy;
+        ''      "frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
     }
 
     server {
@@ -39,6 +46,14 @@ http {
         server_name _;
         root /app/public;
         index index.php;
+        fastcgi_hide_header X-Frame-Options;
+        fastcgi_hide_header X-Content-Type-Options;
+        fastcgi_hide_header Referrer-Policy;
+        fastcgi_hide_header Content-Security-Policy;
+        add_header X-Frame-Options $frame_options always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy $referrer_policy always;
+        add_header Content-Security-Policy $content_policy always;
 
         # WebSocket bridge for the native web client -> hbbs/hbbr.
         # IDESK_WS_HOST is derived from IDESK_ID_SERVER (or set it
@@ -54,19 +69,7 @@ http {
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
-            # hbbs/hbbr take the client address from these headers on ws, so
-            # never pass a client-supplied one through (upstream
-            # rustdesk-server #634). A forwarded address counts only from a
-            # private or loopback proxy; hbbs/hbbr trust this nginx only
-            # (--trusted-proxies in idesk-server.conf).
-            set_real_ip_from 10.0.0.0/8;
-            set_real_ip_from 172.16.0.0/12;
-            set_real_ip_from 192.168.0.0/16;
-            set_real_ip_from 127.0.0.0/8;
-            set_real_ip_from fc00::/7;
-            set_real_ip_from ::1;
-            real_ip_header X-Forwarded-For;
-            real_ip_recursive on;
+            include /etc/nginx/idesk-proxies.conf;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_read_timeout 3600s;
@@ -77,19 +80,7 @@ http {
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
-            # hbbs/hbbr take the client address from these headers on ws, so
-            # never pass a client-supplied one through (upstream
-            # rustdesk-server #634). A forwarded address counts only from a
-            # private or loopback proxy; hbbs/hbbr trust this nginx only
-            # (--trusted-proxies in idesk-server.conf).
-            set_real_ip_from 10.0.0.0/8;
-            set_real_ip_from 172.16.0.0/12;
-            set_real_ip_from 192.168.0.0/16;
-            set_real_ip_from 127.0.0.0/8;
-            set_real_ip_from fc00::/7;
-            set_real_ip_from ::1;
-            real_ip_header X-Forwarded-For;
-            real_ip_recursive on;
+            include /etc/nginx/idesk-proxies.conf;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_read_timeout 3600s;
@@ -107,7 +98,6 @@ http {
             include fastcgi_params;
             fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
             fastcgi_param SCRIPT_NAME /index.php;
-            fastcgi_param HTTPS $fcgi_https if_not_empty;
             # PHP answers only after it has copied the whole file once more;
             # 10 GB on a slow disk takes longer than five minutes.
             fastcgi_read_timeout 3600s;
@@ -120,7 +110,6 @@ http {
             alias ${IDESK_DOWNLOADS_PATH}/;
             types { }
             default_type application/octet-stream;
-            add_header X-Content-Type-Options nosniff always;
         }
 
         location / {
@@ -131,7 +120,8 @@ http {
             fastcgi_pass 127.0.0.1:9000;
             fastcgi_index index.php;
             fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
-            fastcgi_param HTTPS $fcgi_https if_not_empty;
+            # Laravel checks the original peer before trusting forwarded
+            # scheme and address headers. Keep REMOTE_ADDR unchanged here.
             # Save hashes the installer before it answers: minutes for a
             # multi-gigabyte file on a slow host. PHP's own time limit still
             # ends every other request long before this.

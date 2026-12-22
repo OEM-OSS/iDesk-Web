@@ -422,6 +422,31 @@ it('round-trips the legacy triple-encoded address book (spec §25.1)', function 
     $this->postJson('/api/ab/get', [], $headers)->assertOk()->assertJsonStructure(['data']);
 });
 
+it('rolls back a failed full replacement of peers and tags and accepts an explicit clear', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $tag = $book->tags()->create(['name' => 'work', 'color' => 12]);
+    $peer = $book->entries()->create(['rustdesk_id' => '111', 'tag_ids' => [$tag->id], 'hash' => 'original']);
+
+    foreach ([
+        '{}',
+        '{"peers":{}}',
+        '{"tags":["new"],"peers":[{"id":"222"},{}]}',
+        // Duplicate ID fails the unique index after the old rows were deleted.
+        '{"tags":["new"],"peers":[{"id":"222"},{"id":"222"}]}',
+    ] as $payload) {
+        $this->postJson('/api/ab', ['data' => $payload], $headers)->assertOk()->assertJsonStructure(['error']);
+        expect($book->tags()->sole()->id)->toBe($tag->id)
+            ->and($book->entries()->sole()->id)->toBe($peer->id)
+            ->and($peer->fresh()->hash)->toBe('original')
+            ->and($peer->fresh()->tag_ids)->toBe([$tag->id]);
+    }
+
+    $this->postJson('/api/ab', ['data' => '{"tags":[],"peers":[]}'], $headers)->assertOk()->assertContent('{}');
+    expect($book->entries()->count())->toBe(0)->and($book->tags()->count())->toBe(0);
+});
+
 it('enforces share permissions: read-only members cannot mutate', function () {
     $owner = apiUser();
     $member = apiUser();
@@ -672,4 +697,42 @@ it('sends a shared book default password for entries without their own (#162)', 
     expect($data['111']['password'])->toBe('shop-default')
         ->and($data['222']['password'])->toBe('own')
         ->and($book->toArray())->not->toHaveKey('default_password_enc');
+});
+
+it('preserves an omitted shared password and restores inheritance when explicitly cleared', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::create([
+        'name' => 'Support', 'owner_user_id' => $user->id, 'is_personal' => false,
+        'default_password_enc' => Crypt::encryptString('default'),
+    ]);
+    $peer = $book->entries()->create(['rustdesk_id' => '111']);
+    $url = "/api/ab/peer/update/{$book->guid}";
+
+    foreach (['', null] as $empty) {
+        $this->putJson($url, ['id' => '111', 'password' => 'override'], $headers)->assertOk()->assertContent('');
+        $this->putJson($url, ['id' => '111', 'alias' => 'renamed'], $headers)->assertOk();
+        expect(Crypt::decryptString($peer->fresh()->password_enc))->toBe('override');
+
+        $this->putJson($url, ['id' => '111', 'password' => $empty], $headers)->assertOk()->assertContent('');
+        expect($peer->fresh()->password_enc)->toBeNull();
+        $this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)->assertJsonPath('data.0.password', 'default');
+    }
+});
+
+it('inherits only a successfully decrypted legacy empty override without rewriting the record', function () {
+    $owner = apiUser();
+    $reader = apiUser();
+    $book = AddressBook::create([
+        'name' => 'Fleet', 'owner_user_id' => $owner->id, 'is_personal' => false,
+        'default_password_enc' => Crypt::encryptString('fleet-default'),
+    ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $reader->id, 'permission' => AddressBookRule::PERM_READ]);
+    $blank = Crypt::encryptString('');
+    $peer = $book->entries()->create(['rustdesk_id' => '111', 'password_enc' => $blank]);
+    $book->entries()->create(['rustdesk_id' => '222', 'password_enc' => 'damaged']);
+
+    $this->postJson("/api/ab/peers?ab={$book->guid}", [], bearerFor($reader))
+        ->assertOk()->assertJsonPath('data.0.password', 'fleet-default')->assertJsonMissingPath('data.1.password');
+    expect($peer->fresh()->password_enc)->toBe($blank);
 });

@@ -24,6 +24,14 @@ reject() {
     reject idesk_import_settings
 )
 (
+    export CORTENDESK_INSTALL_MODE=upgrade
+    idesk_import_settings
+    [ "$IDESK_INSTALL_MODE" = upgrade ] || exit 1
+    export IDESK_INSTALL_MODE=auto
+    case_name=conflicting-install-mode
+    reject idesk_import_settings
+)
+(
     idesk_select_storage "$root"
     [ "$DB_DATABASE" = "$root/idesk.sqlite" ] && [ "$RD_DIR" = "$root/idesk-server" ] || exit 1
     [ ! -e "$DB_DATABASE" ] && [ ! -e "$RD_DIR" ] || exit 1

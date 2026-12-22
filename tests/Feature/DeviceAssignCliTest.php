@@ -98,6 +98,18 @@ it('returns 404 for an unknown user_name and mutates nothing', function () {
     expect($device->fresh()->user_id)->toBeNull();
 });
 
+it('does not assign to a disabled user or apply the accompanying device changes', function () {
+    $token = assignToken();
+    User::factory()->create(['username' => 'disabled', 'is_active' => false]);
+    $device = existingDevice(['note' => 'original']);
+    $this->postJson('/api/devices/cli', [
+        'id' => $device->rustdesk_id, 'uuid' => 'replacement', 'user_name' => 'disabled', 'note' => 'changed',
+    ], assignHeaders($token))->assertNotFound();
+
+    $fresh = $device->fresh();
+    expect($fresh->user_id)->toBeNull()->and($fresh->uuid)->toBe($device->uuid)->and($fresh->note)->toBe('original');
+});
+
 it('assigns a device to a device group by device_group_name', function () {
     $token = assignToken();
     $device = existingDevice();
@@ -215,6 +227,21 @@ it('combines user, group and note in one call', function () {
 
 // ------------------------------------------------------------- upsert ---
 
+it('returns a conflict for a recycled device and leaves it in the recycle bin', function () {
+    $token = assignToken(['device' => 'rw', 'address_book' => 'rw']);
+    $device = existingDevice(['note' => 'original']);
+    $device->delete();
+    $book = AddressBook::create(['name' => 'Office', 'owner_user_id' => User::factory()->create()->id]);
+
+    $this->postJson('/api/devices/cli', [
+        'id' => $device->rustdesk_id, 'uuid' => 'replacement', 'note' => 'changed', 'address_book_name' => 'Office',
+    ], assignHeaders($token))->assertStatus(409)->assertSee('recycle bin');
+
+    $row = Device::withTrashed()->where('rustdesk_id', $device->rustdesk_id)->sole();
+    expect($row->trashed())->toBeTrue()->and($row->uuid)->toBe($device->uuid)
+        ->and($row->note)->toBe('original')->and($book->entries()->count())->toBe(0);
+});
+
 it('registers a new device when id+uuid are unknown (upsert)', function () {
     $token = assignToken();
     $user = User::factory()->create(['username' => 'carol']);
@@ -245,6 +272,20 @@ it('matches an existing device by rustdesk_id and refreshes its uuid', function 
 });
 
 // ------------------------------------------------------- address book ---
+
+it('excludes personal books even when a shared book has the same name', function () {
+    $headers = assignHeaders(assignToken(['device' => 'rw', 'address_book' => 'rw']));
+    $owner = User::factory()->create();
+    $personal = AddressBook::personalFor($owner);
+    $body = ['id' => '777', 'uuid' => 'uuid', 'address_book_name' => $personal->name];
+
+    $this->postJson('/api/devices/cli', $body, $headers)->assertNotFound();
+    $this->assertDatabaseMissing('devices', ['rustdesk_id' => '777']);
+
+    $shared = AddressBook::create(['name' => $personal->name, 'owner_user_id' => $owner->id, 'is_personal' => false]);
+    $this->postJson('/api/devices/cli', $body, $headers)->assertOk()->assertContent('');
+    expect($shared->entries()->sole()->rustdesk_id)->toBe('777')->and($personal->entries()->count())->toBe(0);
+});
 
 it('adds the device to an address book (device + address_book rw)', function () {
     $token = assignToken(['device' => 'rw', 'address_book' => 'rw']);

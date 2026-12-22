@@ -15,6 +15,7 @@ return [
     // Release date of that version (YYYY-MM-DD), written alongside VERSION at
     // release time. Shown in the About dialog; null hides the line.
     'released_at' => trim((string) @file_get_contents(base_path('RELEASED'))) ?: null,
+    'install_mode' => \App\Support\IDeskEnvironment::get('INSTALL_MODE', 'auto'),
 
     /*
     |--------------------------------------------------------------------------
@@ -72,7 +73,7 @@ return [
     | wss://<host>/ws/id and wss://<host>/ws/relay. The flag gates the
     | "Connect" links in the device list.
     */
-    'native_webclient' => \App\Support\IDeskEnvironment::get('NATIVE_WEBCLIENT', true),
+    'native_webclient' => filter_var(\App\Support\IDeskEnvironment::get('NATIVE_WEBCLIENT', true), FILTER_VALIDATE_BOOL),
     'ws_id_url' => \App\Support\IDeskEnvironment::get('WS_ID_URL', ''),
     'ws_relay_url' => \App\Support\IDeskEnvironment::get('WS_RELAY_URL', ''),
 
@@ -84,7 +85,7 @@ return [
     'webrtc_hairpin_cidrs' => (string) \App\Support\IDeskEnvironment::get('WEBRTC_HAIRPIN_CIDRS', ''),
 
     // Share links.
-    'share_links' => (bool) \App\Support\IDeskEnvironment::get('SHARE_LINKS', true),
+    'share_links' => filter_var(\App\Support\IDeskEnvironment::get('SHARE_LINKS', true), FILTER_VALIDATE_BOOL),
 
     /*
     | Let the native web client sign in with a password kept in an address
@@ -93,7 +94,7 @@ return [
     | hash for the device it is connecting to; each use is audit-logged.
     | Set false to always ask for the password.
     */
-    'webclient_address_book_passwords' => \App\Support\IDeskEnvironment::get('WEBCLIENT_AB_PASSWORDS', true),
+    'webclient_address_book_passwords' => filter_var(\App\Support\IDeskEnvironment::get('WEBCLIENT_AB_PASSWORDS', true), FILTER_VALIDATE_BOOL),
 
     /*
     |--------------------------------------------------------------------------
@@ -104,7 +105,7 @@ return [
     | channel `idesk_audit` (stderr, or IDESK_AUDIT_LOG_STREAM), for
     | a log shipper.
     */
-    'audit_log' => (bool) \App\Support\IDeskEnvironment::get('AUDIT_LOG', false),
+    'audit_log' => filter_var(\App\Support\IDeskEnvironment::get('AUDIT_LOG', false), FILTER_VALIDATE_BOOL),
 
     /*
     |--------------------------------------------------------------------------

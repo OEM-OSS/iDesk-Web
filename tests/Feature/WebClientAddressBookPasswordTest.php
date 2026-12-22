@@ -244,6 +244,34 @@ it('keeps a book\'s default password from a user who cannot read the book', func
     askPassword(abUser())->assertNotFound();
 });
 
+it('uses a legacy empty override as a default only for authorized readers', function () {
+    $book = defaultPasswordBook($this->owner, 'Book-Default-1');
+    $book->entries()->update(['password_enc' => Crypt::encryptString('')]);
+    $reader = abUser();
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $reader->id, 'permission' => AddressBookRule::PERM_READ]);
+
+    askPassword(abUser())->assertNotFound()->assertJsonMissingPath('hash');
+    askPassword($reader)->assertOk()->assertExactJson(['hash' => hash('sha256', 'Book-Default-1'.AB_SALT)]);
+    expect(ConsoleAudit::where('action', 'address-book.password-use')->sole()->user_id)->toBe($reader->id);
+});
+
+it('never inherits the default when the override cannot be decrypted', function () {
+    $book = defaultPasswordBook($this->owner, 'Book-Default-1');
+    $otherKey = new Encrypter(random_bytes(32), 'AES-256-CBC');
+    $book->entries()->update(['password_enc' => $otherKey->encryptString('')]);
+
+    askPassword($this->owner)->assertNotFound()->assertJsonMissingPath('hash');
+    expect(ConsoleAudit::where('action', 'address-book.password-use')->count())->toBe(0);
+});
+
+it('ranks a legacy empty override below a later explicit password', function () {
+    $book = defaultPasswordBook($this->owner, 'Book-Default-1');
+    $book->entries()->update(['password_enc' => Crypt::encryptString('')]);
+    escrowBook($this->owner);
+
+    askPassword($this->owner)->assertOk()->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.AB_SALT)]);
+});
+
 it('prefers an entry\'s own password over an older book\'s default', function () {
     defaultPasswordBook($this->owner, 'Book-Default-1');
     escrowBook($this->owner);

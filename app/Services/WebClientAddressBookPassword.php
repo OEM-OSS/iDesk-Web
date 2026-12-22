@@ -6,8 +6,6 @@ use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\User;
-use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Facades\Crypt;
 
 /**
  * Lets the web client sign in with a password kept in an address book, the
@@ -78,10 +76,6 @@ class WebClientAddressBookPassword
                 continue;
             }
 
-            if (self::sharedPassword($entry) === null) {
-                continue;
-            }
-
             $groupIds ??= $user->is_admin
                 ? []
                 : array_map('intval', $user->groups()->pluck('user_groups.id')->all());
@@ -90,7 +84,11 @@ class WebClientAddressBookPassword
                 continue;
             }
 
-            if ($entry->password_enc !== null) {
+            $credential = $entry->sharedPassword($book);
+            if ($credential === null) {
+                continue;
+            }
+            if (! $credential['inherited']) {
                 return $entry;
             }
 
@@ -107,7 +105,11 @@ class WebClientAddressBookPassword
      */
     public static function h1Hex(AddressBookEntry $entry, string $salt): ?string
     {
-        if ($entry->addressBook?->is_personal) {
+        $book = $entry->addressBook;
+        if (! $book) {
+            return null;
+        }
+        if ($book->is_personal) {
             // The desktop client stores h1 itself, base64-encoded: the salt is
             // the device's own and was already applied when it was saved.
             $bytes = self::personalHashBytes($entry);
@@ -115,30 +117,9 @@ class WebClientAddressBookPassword
             return $bytes === null ? null : bin2hex($bytes);
         }
 
-        $password = self::sharedPassword($entry);
+        $password = $entry->sharedPassword($book)['password'] ?? null;
 
         return $password === null ? null : hash('sha256', $password.$salt);
-    }
-
-    /**
-     * The escrowed plaintext: the entry's own, or the book's default password
-     * when the entry has none (as /api/ab/peers answers a desktop client).
-     * Null when there is none, or it is blank or undecryptable (rotated APP_KEY).
-     */
-    private static function sharedPassword(AddressBookEntry $entry): ?string
-    {
-        $stored = $entry->password_enc ?? $entry->addressBook?->default_password_enc;
-        if ($stored === null) {
-            return null;
-        }
-
-        try {
-            $password = Crypt::decryptString((string) $stored);
-        } catch (DecryptException) {
-            return null;
-        }
-
-        return $password === '' ? null : $password;
     }
 
     private static function personalHashBytes(AddressBookEntry $entry): ?string

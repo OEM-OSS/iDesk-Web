@@ -9,11 +9,14 @@ use App\Models\AddressBookRule;
 use App\Models\Device;
 use App\Models\Tag;
 use App\Models\User;
+use App\Support\DeviceId;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 class AddressBookController extends Controller
 {
@@ -166,7 +169,9 @@ class AddressBookController extends Controller
             $updates['hash'] = (string) $request->input('hash');
         }
         if ($request->has('password') && ! $book->is_personal) {
-            $updates['password_enc'] = Crypt::encryptString((string) $request->input('password'));
+            // As in the admin API, clearing the override restores the book default.
+            $password = (string) $request->input('password');
+            $updates['password_enc'] = $password === '' ? null : Crypt::encryptString($password);
         }
 
         $entry->update($updates);
@@ -308,21 +313,47 @@ class AddressBookController extends Controller
     /** POST /api/ab — full replace of the personal book (§10). */
     public function legacyPush(Request $request): JsonResponse
     {
-        $book = AddressBook::personalFor($request->user());
-
-        $decoded = json_decode((string) $request->input('data', ''), true);
-        if (! is_array($decoded)) {
+        // Both Sciter and Flutter send an explicit list, including when the
+        // user clears the book. A missing or malformed list must not erase it.
+        $data = $request->input('data');
+        $decoded = is_string($data) ? json_decode($data) : null;
+        if (! is_array($decoded->peers ?? null) || ! is_array($decoded->tags ?? [])) {
             return response()->json(['error' => 'Malformed address book payload']);
         }
 
-        $tagColors = json_decode((string) ($decoded['tag_colors'] ?? ''), true) ?: [];
+        try {
+            DB::transaction(function () use ($request, $decoded) {
+                // Serialize replacements for the owner even on the first push,
+                // when no personal address book exists to lock yet.
+                $user = User::query()->lockForUpdate()->findOrFail($request->user()->id);
+                $this->replacePersonalBook(AddressBook::personalFor($user), $decoded);
+            });
+        } catch (\InvalidArgumentException|QueryException) {
+            // Validation or a failed insert rolls back both tags and entries.
+            // SQL errors could contain private peer data.
+            return response()->json(['error' => 'Could not replace the address book']);
+        }
+
+        return response()->json((object) []);
+    }
+
+    private function replacePersonalBook(AddressBook $book, \stdClass $decoded): void
+    {
+        $colors = $decoded->tag_colors ?? '';
+        $tagColors = is_string($colors) ? json_decode($colors === '' ? '{}' : $colors, true) : null;
+        if (! is_array($tagColors)) {
+            throw new \InvalidArgumentException('Invalid tag colors');
+        }
 
         // Rebuild tags.
         $book->tags()->delete();
         $tagIdByName = [];
-        foreach ((array) ($decoded['tags'] ?? []) as $name) {
+        foreach ($decoded->tags ?? [] as $name) {
+            if (! is_string($name) || ! is_numeric($tagColors[$name] ?? 0)) {
+                throw new \InvalidArgumentException('Invalid tag');
+            }
             $tag = $book->tags()->create([
-                'name' => (string) $name,
+                'name' => $name,
                 'color' => (int) ($tagColors[$name] ?? 0),
             ]);
             $tagIdByName[$name] = $tag->id;
@@ -330,26 +361,36 @@ class AddressBookController extends Controller
 
         // Rebuild entries.
         $book->entries()->delete();
-        foreach ((array) ($decoded['peers'] ?? []) as $peer) {
-            if (! is_array($peer) || ($peer['id'] ?? '') === '') {
-                continue;
+        foreach ($decoded->peers as $peer) {
+            $id = DeviceId::fromInput($peer->id ?? null);
+            if (trim($id) === '' || ! is_array($peer->tags ?? [])) {
+                throw new \InvalidArgumentException('Invalid peer');
+            }
+            foreach (['username', 'hostname', 'platform', 'alias', 'note', 'hash'] as $field) {
+                if (isset($peer->$field) && ! is_scalar($peer->$field)) {
+                    throw new \InvalidArgumentException('Invalid peer field');
+                }
+            }
+            $tagIds = [];
+            foreach ($peer->tags ?? [] as $name) {
+                if (! is_string($name)) {
+                    throw new \InvalidArgumentException('Invalid peer tag');
+                }
+                if (isset($tagIdByName[$name])) {
+                    $tagIds[] = $tagIdByName[$name];
+                }
             }
             $book->entries()->create([
-                'rustdesk_id' => (string) $peer['id'],
-                'username' => (string) ($peer['username'] ?? ''),
-                'hostname' => (string) ($peer['hostname'] ?? ''),
-                'platform' => (string) ($peer['platform'] ?? ''),
-                'alias' => (string) ($peer['alias'] ?? ''),
-                'note' => AddressBookEntry::cleanNote($peer['note'] ?? ''),
-                'hash' => (string) ($peer['hash'] ?? ''),
-                'tag_ids' => array_values(array_filter(array_map(
-                    fn ($n) => $tagIdByName[$n] ?? null,
-                    (array) ($peer['tags'] ?? [])
-                ))),
+                'rustdesk_id' => $id,
+                'username' => (string) ($peer->username ?? ''),
+                'hostname' => (string) ($peer->hostname ?? ''),
+                'platform' => (string) ($peer->platform ?? ''),
+                'alias' => (string) ($peer->alias ?? ''),
+                'note' => AddressBookEntry::cleanNote($peer->note ?? ''),
+                'hash' => (string) ($peer->hash ?? ''),
+                'tag_ids' => $tagIds,
             ]);
         }
-
-        return response()->json((object) []);
     }
 
     /*
@@ -444,11 +485,8 @@ class AddressBookController extends Controller
 
         if ($book->is_personal) {
             $peer['hash'] = (string) $e->hash;
-        } elseif ($e->password_enc !== null) {
-            $peer['password'] = Crypt::decryptString($e->password_enc);
-        } elseif ($book->default_password_enc !== null) {
-            // The book's default covers every entry without its own (#162).
-            $peer['password'] = Crypt::decryptString($book->default_password_enc);
+        } elseif (($credential = $e->sharedPassword($book)) !== null) {
+            $peer['password'] = $credential['password'];
         }
 
         return $peer;

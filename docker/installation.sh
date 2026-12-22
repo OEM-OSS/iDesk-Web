@@ -8,7 +8,7 @@ idesk_error() {
 # Restrict aliases to the settings used by the container. Laravel resolves
 # its own remaining settings in IDeskEnvironment, including non-Docker installs.
 idesk_import_settings() {
-    for _suffix in HTTP_PORT LOG_LEVEL EMBEDDED_SERVER PRIVATE_KEY_FILE \
+    for _suffix in HTTP_PORT LOG_LEVEL INSTALL_MODE EMBEDDED_SERVER PRIVATE_KEY_FILE \
         SERVER_SECRET CONSOLE_URL POLICY_INTERVAL ID_SERVER RELAY_SERVER PUBLIC_KEY \
         WS_TRUSTED_PROXIES BACKUPS_PATH DOWNLOADS_PATH DOWNLOADS_MAX_MB \
         DOWNLOADS_MAX_KB FPM_MAX_CHILDREN NGINX_WORKER_CONNECTIONS SERVER_DIR WS_HOST
@@ -30,7 +30,7 @@ idesk_import_settings() {
             export "$_new=$_prior"
         elif [ "$_current" != "$_prior" ]; then
             case "$_suffix" in
-                SERVER_DIR|PRIVATE_KEY_FILE|PUBLIC_KEY|SERVER_SECRET|CONSOLE_URL)
+                SERVER_DIR|PRIVATE_KEY_FILE|PUBLIC_KEY|SERVER_SECRET|CONSOLE_URL|INSTALL_MODE)
                     idesk_error "Conflicting $_new and $_old. Specify one value." ;;
             esac
         fi

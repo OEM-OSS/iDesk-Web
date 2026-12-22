@@ -146,6 +146,17 @@ it('recognizes iDesk RISC-V Linux builds and keeps macOS pkg support', function 
         ->and(ClientPlatform::fromFilename('idesk-arm64.pkg'))->toBe('macos');
 });
 
+it('distinguishes installer architecture aliases and named desktop variants', function () {
+    expect(ClientPlatform::labelFromFilename('idesk-win-x86-64.zip'))->toBe('Windows (64-bit)')
+        ->and(ClientPlatform::labelFromFilename('idesk-x86-sciter.exe'))->toBe('Windows Sciter (32-bit)')
+        ->and(ClientPlatform::labelFromFilename('idesk-flutter-x64.exe'))->toBe('Windows Flutter (64-bit)')
+        ->and(ClientPlatform::labelFromFilename('idesk-1.5.5-x86-x64.exe'))->toBe('Windows (64-bit)')
+        ->and(ClientPlatform::fromFilename('idesk-darwin.zip'))->toBe('macos')
+        ->and(ClientPlatform::fromFilename('twin.zip'))->toBe('unknown')
+        ->and(ClientPlatform::archFromFilename('idesk-armv7l.rpm'))->toBe('armv7')
+        ->and(ClientPlatform::archFromFilename('idesk-armhf.deb'))->toBe('armv7');
+});
+
 it('refuses an extension outside the allowlist', function () {
     Storage::fake(ClientDownload::DISK);
     expect(ClientPlatform::extensionAllowed('evil.php'))->toBeFalse();

@@ -18,10 +18,14 @@ class DockerSeeder extends Seeder
             return;
         }
 
-        if (env('IDESK_INSTALL_MODE') === 'upgrade') {
+        if (config('idesk.install_mode') === 'upgrade') {
             throw new \RuntimeException('No existing users on upgrade. Check the configured database.');
         }
+        if (config('idesk.install_mode') !== 'auto') {
+            throw new \RuntimeException('IDESK_INSTALL_MODE must be auto or upgrade.');
+        }
 
+        // Read first-boot credentials only here. Never cache the initial password.
         $password = \App\Support\IDeskEnvironment::get('ADMIN_PASSWORD');
         if (! is_string($password) || trim($password) === '') {
             throw new \RuntimeException('Set IDESK_ADMIN_PASSWORD for the first start.');
