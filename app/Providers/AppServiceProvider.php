@@ -19,6 +19,7 @@ use App\Services\HbbrConsole;
 use App\Services\HbbsConsole;
 use App\Services\SocketTcpProbe;
 use App\Support\AuditLogStream;
+use App\Support\DeviceId;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -80,7 +81,7 @@ class AppServiceProvider extends ServiceProvider
         // 120 leaves room. The per-address ceiling is for a whole fleet
         // behind one NAT: about 1,500 idle devices or 300 in sessions.
         RateLimiter::for('device-sync', fn (Request $request) => [
-            Limit::perMinute(120)->by('device|'.$request->ip().'|'.(string) $request->input('id')),
+            Limit::perMinute(120)->by('device|'.$request->ip().'|'.DeviceId::fromInput($request->input('id'))),
             Limit::perMinute(6000)->by('address|'.$request->ip()),
         ]);
 

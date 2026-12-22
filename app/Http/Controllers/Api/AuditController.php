@@ -10,6 +10,7 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Services\AppriseNotifications;
 use App\Services\ConnectionPath;
+use App\Support\DeviceId;
 use App\Support\DeviceUuid;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -45,7 +46,7 @@ class AuditController extends Controller
     public function connection(Request $request): Response|JsonResponse
     {
         $action = $request->input('action');
-        $id = $this->clip((string) $request->input('id', ''));
+        $id = DeviceId::fromInput($request->input('id'));
         $connId = (int) $request->input('conn_id', 0);
         $sessionId = $this->clip($this->sessionId($request));
 
@@ -123,7 +124,7 @@ class AuditController extends Controller
     /** POST /api/audit/file — spec §21. `info` is a JSON-encoded string. */
     public function file(Request $request): Response|JsonResponse
     {
-        $id = $this->clip((string) $request->input('id', ''));
+        $id = DeviceId::fromInput($request->input('id'));
         if ($id === '') {
             return $this->stored();
         }
@@ -149,7 +150,7 @@ class AuditController extends Controller
     /** POST /api/audit/alarm — spec §21. */
     public function alarm(Request $request): Response|JsonResponse
     {
-        $id = $this->clip((string) $request->input('id', ''));
+        $id = DeviceId::fromInput($request->input('id'));
         if ($id === '') {
             return $this->stored();
         }

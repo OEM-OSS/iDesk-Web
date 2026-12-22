@@ -142,6 +142,9 @@ it('bounds inventory by column size without truncating IDs or breaking unicode',
     $id = str_repeat('x', 255);
     $this->postJson('/api/sysinfo', ['id' => $id.'x', 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
     $this->postJson('/api/sysinfo', ['id' => ['invalid'], 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
+    foreach (['heartbeat', 'audit/conn', 'audit/file', 'audit/alarm'] as $endpoint) {
+        $this->postJson('/api/'.$endpoint, ['id' => ['invalid'], 'uuid' => 'uuid'])->assertSuccessful();
+    }
     expect(Device::count())->toBe(0);
 
     $this->postJson('/api/sysinfo', [

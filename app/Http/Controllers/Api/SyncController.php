@@ -9,23 +9,13 @@ use App\Models\Device;
 use App\Models\Strategy;
 use App\Services\AppriseNotifications;
 use App\Services\DeviceEnrollment;
+use App\Support\DeviceId;
 use App\Support\DeviceUuid;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 class SyncController extends Controller
 {
-    private function deviceId(Request $request): string
-    {
-        $id = $request->input('id');
-        if (! is_string($id) && ! is_int($id)) {
-            return '';
-        }
-
-        // Never truncate an identifier into another device's namespace.
-        return mb_strlen((string) $id) <= 255 ? (string) $id : '';
-    }
-
     /**
      * POST /api/heartbeat — spec §8. Tokenless, fire-and-forget.
      *
@@ -34,7 +24,7 @@ class SyncController extends Controller
      */
     public function heartbeat(Request $request)
     {
-        $id = $this->deviceId($request);
+        $id = DeviceId::fromInput($request->input('id'));
         $uuid = DeviceUuid::fromInput($request->input('uuid'));
 
         if ($id === '' || $uuid === null) {
@@ -111,7 +101,7 @@ class SyncController extends Controller
      */
     public function sysinfo(Request $request): Response
     {
-        $id = $this->deviceId($request);
+        $id = DeviceId::fromInput($request->input('id'));
         $uuid = DeviceUuid::fromInput($request->input('uuid'));
 
         if ($id === '') {
