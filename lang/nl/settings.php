@@ -33,6 +33,8 @@ return [
     'client_id' => 'Client-ID',
     'client_secret' => 'Clientgeheim',
     'client_setup' => 'Clientconfiguratie',
+    'check_installer_service' => 'Dit adres verwijst naar de vorige standaarddienst voor het maken van installatieprogramma’s. Wis het adres om het menu-item te verbergen of voer de URL van je eigen dienst in.',
+    'check_original_client' => 'Apparaatkoppelingen openen RustDesk. Behoud deze instelling als je dat wilt of voer ‘idesk’ in om iDesk te openen.',
     'client_url_scheme' => 'URL-schema van de client',
     'config_geo_tags_are_for' => 'kan beheren. Geo-tags zijn alleen voor uw eigen documentatie. Laat leeg om de enkele',
     'configuration_key' => 'Configuratiesleutel',

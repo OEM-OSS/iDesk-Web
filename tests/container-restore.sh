@@ -41,6 +41,23 @@ check_headers() {
 }
 
 wait_ready
+if [[ -n ${GITHUB_SHA:-} ]]; then
+    test "$(docker exec "$container" printenv IDESK_BUILD_SHA)" = "$GITHUB_SHA"
+    if [[ ${GITHUB_REF:-} == refs/heads/test ]]; then
+        test "$(docker exec "$container" printenv IDESK_BUILD_CHANNEL)" = test
+        test "$(docker exec "$container" printenv IDESK_BUILD_VERSION)" = "test-${GITHUB_SHA:0:12}"
+    fi
+fi
+for page in login s; do
+    html=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 "http://127.0.0.1:8080/$page")
+    if grep -Eiq 'github\.com/|OEM-OSS' <<<"$html"; then
+        echo "Repository reference found in /$page" >&2
+        exit 1
+    fi
+done
+docker exec "$container" curl -fsS --noproxy '*' --max-time 8 http://127.0.0.1:8080/idesk-license.txt \
+    | grep -F 'GNU AFFERO GENERAL PUBLIC LICENSE' >/dev/null
+echo "Web build identity, local licence and public pages verified"
 check_headers login SAMEORIGIN same-origin self
 check_headers rdclient/app.js SAMEORIGIN same-origin self
 check_headers s DENY no-referrer none

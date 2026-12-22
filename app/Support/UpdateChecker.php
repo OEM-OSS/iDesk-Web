@@ -26,13 +26,13 @@ class UpdateChecker
 
     public static function enabled(): bool
     {
-        return (bool) config('idesk.update_check', false);
+        return (bool) config('idesk.update_check', false) && BuildInfo::comparable();
     }
 
     /** The newer version string if an upgrade is available, else null. */
     public static function upgradeAvailable(): ?string
     {
-        $current = ltrim(trim((string) config('idesk.api_version')), 'v');
+        $current = (string) config('idesk.build_version');
         $latest = self::latestVersion();
 
         if (! $current || ! $latest) {

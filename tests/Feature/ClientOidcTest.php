@@ -179,7 +179,9 @@ it('completes the flow and returns a usable AuthBody', function () {
 
     $pending = OidcAuthRequest::start(['id' => '123456789', 'uuid' => 'bWFjaGluZQ==', 'type' => 'client']);
 
-    completeClientFlow($pending)->assertOk()->assertSee('You can close this tab');
+    completeClientFlow($pending)->assertOk()
+        ->assertSee('You can close this tab and return to the client where you started signing in.')
+        ->assertDontSee('return to iDesk');
 
     $response = $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=123456789&uuid=bWFjaGluZQ==')
         ->assertOk();
@@ -295,7 +297,9 @@ it('does not let a repeated browser callback replace a completed result', functi
     $token = ClientToken::sole()->token;
 
     $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'denied']))
-        ->assertStatus(400);
+        ->assertStatus(400)
+        ->assertSee('This sign-in request has expired.')
+        ->assertSee('Return to the client where you started signing in');
     $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
         ->assertOk()->assertJsonPath('access_token', $token);
     expect(ClientToken::count())->toBe(1);

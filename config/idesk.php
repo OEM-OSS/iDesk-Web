@@ -1,20 +1,19 @@
 <?php
 
+$version = trim((string) @file_get_contents(base_path('VERSION'))) ?: '0.0.0';
+$channel = env('IDESK_BUILD_CHANNEL') ?: 'source';
+$tag = (string) env('IDESK_BUILD_VERSION', '');
+$revision = (string) env('IDESK_BUILD_SHA', '');
+$published = substr((string) env('IDESK_RELEASED_AT', ''), 0, 10);
+$date = $channel === 'release' ? DateTimeImmutable::createFromFormat('!Y-m-d', $published) : null;
+
 return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Reported API version
-    |--------------------------------------------------------------------------
-    | Returned by GET /api/version. Clients may use this for capability hints.
-    */
-    // Single source of truth is the VERSION file at the repo root (also used
-    // by release tags and the Docker image); env can still override.
-    'api_version' => \App\Support\IDeskEnvironment::get('API_VERSION', trim((string) @file_get_contents(base_path('VERSION'))) ?: '0.0.0'),
-
-    // Release date of that version (YYYY-MM-DD), written alongside VERSION at
-    // release time. Shown in the About dialog; null hides the line.
-    'released_at' => trim((string) @file_get_contents(base_path('RELEASED'))) ?: null,
+    // Keep GET /api/version independent of the deployed Web image and its release channel.
+    'api_version' => \App\Support\IDeskEnvironment::get('API_VERSION', $version),
+    'build_version' => preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/D', $tag) ? $tag : $version,
+    'build_channel' => $channel,
+    'build_sha' => preg_match('/^[0-9a-f]{40}$/D', $revision) ? $revision : null,
+    'released_at' => $date && $date->format('Y-m-d') === $published ? $published : null,
     'install_mode' => \App\Support\IDeskEnvironment::get('INSTALL_MODE', 'auto'),
 
     /*

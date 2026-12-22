@@ -33,6 +33,8 @@ return [
     'client_id' => 'İstemci ID’si',
     'client_secret' => 'İstemci gizli anahtarı',
     'client_setup' => 'İstemci kurulumu',
+    'check_installer_service' => 'Bu adres, önceki varsayılan kurulum paketi oluşturma hizmetine yönlendiriyor. Menü öğesini gizlemek için alanı temizleyin veya kendi hizmetinizin adresini girin.',
+    'check_original_client' => 'Cihaz bağlantıları RustDesk’i açar. İstediğiniz buysa ayarı koruyun veya iDesk’i açmak için “idesk” yazın.',
     'client_url_scheme' => 'İstemci URL şeması',
     'config_geo_tags_are_for' => 'ayarını yönetmek için bu listeyi saklar. Coğrafi etiketler kendi kayıtlarınız içindir. Boş bırakırsanız yedek olarak üstteki',
     'configuration_key' => 'Yapılandırma anahtarı',

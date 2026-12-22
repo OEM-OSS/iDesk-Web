@@ -33,6 +33,8 @@ return [
     'client_id' => '客户端 ID',
     'client_secret' => '客户端密钥',
     'client_setup' => '客户端设置',
+    'check_installer_service' => '此地址指向旧版默认的第三方安装包构建服务。清空地址可隐藏菜单项，也可改填自己的服务地址。',
+    'check_original_client' => '设备链接会唤起 RustDesk。如需使用原版，请保留此设置。要唤起 iDesk，请填写“idesk”。',
     'client_url_scheme' => '客户端 URL scheme',
     'config_geo_tags_are_for' => '配置。地理标签仅供你自己记录。留空则使用上方单个',
     'configuration_key' => '配置键',

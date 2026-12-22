@@ -91,7 +91,7 @@ import {
 import { FilePanel } from './file-panel';
 import { TerminalPanel } from './terminal-panel';
 import { TerminalApp, terminalModeFromSearch } from './terminal-app';
-import { consumeTwoFactorCode, renderConnectCard, showTwoFactor, type ConnectCardEls } from './connect-card';
+import { consumeTwoFactorCode, logoUrl, renderConnectCard, showTwoFactor, type ConnectCardEls } from './connect-card';
 import { CameraPanel } from './camera-panel';
 import { MseVideoPlayer } from '../media/mse-video';
 import { mseH264Available } from '../media/video';
@@ -695,7 +695,7 @@ export class RdApp {
         .join('') || '?';
     this.el.toolbar.innerHTML = `
       <div class="rd-tb-brand">
-        <img src="/rdclient/logo.png" alt="" width="30" height="30">
+        <img src="${logoUrl}" alt="" width="30" height="30">
         <span class="rd-tb-brandtext">
           <span class="rd-tb-name">iDesk</span>
           <span class="rd-tb-sub">${htl('rustdesk_remote_console')}</span>

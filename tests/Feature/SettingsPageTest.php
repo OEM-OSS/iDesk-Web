@@ -26,6 +26,33 @@ it('hides the external installer builder by default', function () {
     $this->get('/')->assertDontSee('Build Installers');
 });
 
+it('explains saved legacy defaults without replacing either setting on upgrade', function () {
+    actingSettingsAdmin();
+    $url = 'https://rdgen.crayoneater.org';
+    Setting::put('rdgen_url', $url);
+    Setting::put('client_url_scheme', 'rustdesk');
+
+    Livewire::test(SettingsPage::class)
+        ->assertSee(__('settings.check_installer_service'))
+        ->assertSee(__('settings.check_original_client'))
+        ->call('save')->assertHasNoErrors();
+
+    expect(Setting::get('rdgen_url'))->toBe($url)
+        ->and(Setting::get('client_url_scheme'))->toBe('rustdesk');
+});
+
+it('leaves custom installers and client schemes alone', function () {
+    actingSettingsAdmin();
+    Setting::put('rdgen_url', 'https://build.example.org');
+    Setting::put('client_url_scheme', 'custom-client');
+
+    Livewire::test(SettingsPage::class)
+        ->assertDontSee(__('settings.check_installer_service'))
+        ->assertDontSee(__('settings.check_original_client'))
+        ->assertSet('rdgenUrl', 'https://build.example.org')
+        ->assertSet('clientUrlScheme', 'custom-client');
+});
+
 it('saves a custom Build Installers URL', function () {
     actingSettingsAdmin();
 

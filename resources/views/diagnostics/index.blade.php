@@ -14,7 +14,7 @@
 
     @php
         $checks = [
-            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'], 'detail' => __('diagnostics.app_version', ['version' => $report['application']['version']])],
+            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'], 'detail' => \App\Support\BuildInfo::comparable() ? __('diagnostics.app_version', ['version' => $report['application']['version']]) : 'iDesk '.$report['application']['version']],
             ['label' => __('diagnostics.database'), 'ok' => $report['database']['ok'], 'detail' => $report['database']['ok'] ? __('diagnostics.query_completed') : __('diagnostics.query_failed')],
             ['label' => __('diagnostics.id_server'), 'ok' => $report['services']['id_server']['ok'], 'detail' => $report['services']['id_server']['configured'] ? __('diagnostics.host_on_port', ['host' => \App\Support\Label::text($report['services']['id_server']['host_label']), 'port' => $report['services']['id_server']['port']]) : __('diagnostics.not_configured')],
             ['label' => __('diagnostics.relay_server'), 'ok' => $report['services']['relay_server']['ok'], 'detail' => $report['services']['relay_server']['configured'] ? __('diagnostics.host_on_port', ['host' => \App\Support\Label::text($report['services']['relay_server']['host_label']), 'port' => $report['services']['relay_server']['port']]) : __('diagnostics.not_configured')],

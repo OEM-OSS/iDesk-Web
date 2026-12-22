@@ -2,7 +2,7 @@
      people who see that version line get it. --}}
 @if (auth()->user()?->consoleAllows('setting'))
     @php
-        $aboutVersion = config('idesk.api_version');
+        $aboutVersion = config('idesk.build_version');
         $aboutReleased = config('idesk.released_at');
         $aboutUpgrade = \App\Support\UpdateChecker::upgradeAvailable();
         $aboutChecked = \App\Support\UpdateChecker::latestVersion() !== null;
@@ -15,6 +15,7 @@
                 <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="" width="64" height="64" class="rd-about-logo">
                 <h5 class="rd-about-title" id="rd-about-title">iDesk</h5>
                 <div class="rd-about-version">{{ __('nav.about_version', ['version' => $aboutVersion]) }}</div>
+                <div class="rd-about-released rd-mono">API {{ config('idesk.api_version') }} · {{ config('idesk.build_channel') }}</div>
                 @if ($aboutReleased)
                     <div class="rd-about-released">{{ __('nav.about_released', ['date' => \Illuminate\Support\Carbon::parse($aboutReleased)->locale(app()->getLocale())->isoFormat('LL')]) }}</div>
                 @endif
@@ -24,28 +25,19 @@
                         <i class="ri-download-cloud-2-line"></i>
                         <span>{{ __('nav.about_new_version', ['version' => $aboutUpgrade]) }}</span>
                     </div>
-                    <a href="{{ \App\Support\UpdateChecker::releaseNotesUrl($aboutUpgrade) }}" target="_blank" rel="noopener" class="btn btn-primary btn-sm rd-about-notes">
-                        {{ __('nav.about_release_notes_for', ['version' => $aboutUpgrade]) }} <i class="ri-arrow-right-up-line"></i>
-                    </a>
-                @else
-                    @if (\App\Support\UpdateChecker::enabled())
-                        <div class="rd-about-status {{ $aboutChecked ? 'rd-about-status-ok' : 'rd-about-status-unknown' }}">
-                            @if ($aboutChecked)
-                                <i class="ri-check-line"></i><span>{{ __('nav.up_to_date') }}</span>
-                            @else
-                                <i class="rd-dot rd-dot-lg"></i><span>{{ __('nav.release_check_unavailable') }}</span>
-                            @endif
-                        </div>
-                    @endif
-                    <a href="{{ \App\Support\UpdateChecker::releaseNotesUrl($aboutVersion) }}" target="_blank" rel="noopener" class="btn btn-light btn-sm rd-about-notes">
-                        {{ __('nav.about_release_notes_for', ['version' => $aboutVersion]) }} <i class="ri-arrow-right-up-line"></i>
-                    </a>
+                @elseif (\App\Support\UpdateChecker::enabled())
+                    <div class="rd-about-status {{ $aboutChecked ? 'rd-about-status-ok' : 'rd-about-status-unknown' }}">
+                        @if ($aboutChecked)
+                            <i class="ri-check-line"></i><span>{{ __('nav.up_to_date') }}</span>
+                        @else
+                            <i class="rd-dot rd-dot-lg"></i><span>{{ __('nav.release_check_unavailable') }}</span>
+                        @endif
+                    </div>
                 @endif
 
                 <div class="rd-about-foot">
-                    <a href="https://github.com/OEM-OSS/iDesk-Web" target="_blank" rel="noopener">OEM-OSS/iDesk-Web</a>
-                    · <a href="https://github.com/OEM-OSS/iDesk-Web/blob/main/LICENSE" target="_blank" rel="noopener">{{ __('nav.about_license') }}</a>
-                    <p>{!! __('nav.about_copyright', ['year' => now()->year, 'author' => '<a href="https://github.com/marcpope" target="_blank" rel="noopener">Marc Pope</a>']) !!}</p>
+                    <x-distribution-links />
+                    <p>{{ __('nav.about_copyright', ['year' => now()->year, 'author' => 'Marc Pope']) }}</p>
                 </div>
             </div>
         </div>

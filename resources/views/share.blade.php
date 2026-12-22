@@ -1,5 +1,5 @@
 @php
-    $rdVer = @filemtime(public_path('rdclient/app.js')) ?: time();
+    $rdVer = \App\Support\Asset::version('rdclient/app.js');
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" data-bs-theme="dark" data-rd-theme-pref="dark">
@@ -25,7 +25,7 @@
 <body>
     <div id="cd-share-error" role="alert">
         <div>
-            <img src="/rdclient/logo.png" alt="" width="48" height="48">
+            <img src="/rdclient/logo.png?v={{ $rdVer }}" alt="" width="48" height="48">
             <p id="cd-share-error-text">{{ __('shares.link_invalid') }}</p>
         </div>
     </div>
@@ -68,7 +68,7 @@
                     myName: c.myName,
                     signalToken: c.signalToken || '',
                     webrtc: c.webrtc || null,
-                    version: @json(config('idesk.api_version')),
+                    version: @json(config('idesk.build_version')),
                     messages: @json($messages),
                     workerUrl: '/rdclient/session.worker.js?v={{ $rdVer }}',
                     share: {

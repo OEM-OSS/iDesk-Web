@@ -58,7 +58,12 @@ class FleetDiagnostics
 
         return [
             'generated_at' => now()->toIso8601String(),
-            'application' => ['ok' => true, 'version' => (string) config('idesk.api_version')],
+            'application' => [
+                'ok' => true,
+                'version' => (string) config('idesk.build_version'),
+                'channel' => config('idesk.build_channel'),
+                'api_version' => config('idesk.api_version'),
+            ],
             'database' => ['ok' => $database],
             'services' => [
                 'id_server' => $this->serverProbe('id_server', 21116),

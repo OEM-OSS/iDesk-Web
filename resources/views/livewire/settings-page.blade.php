@@ -102,6 +102,9 @@
                                            wire:model="rdgenUrl" placeholder="https://build.example.com">
                                     @error('rdgenUrl') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.opened_by_sidebars') }} <strong>{{ __('common.build_installers') }}</strong> {{ __('settings.entry_point_it_at_your') }}</div>
+                                    @if ($legacyInstaller)
+                                        <div class="alert alert-warning mt-2 mb-0" role="status">{{ __('settings.check_installer_service') }}</div>
+                                    @endif
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.client_url_scheme') }}</label>
@@ -109,6 +112,9 @@
                                            wire:model="clientUrlScheme" placeholder="idesk" style="max-width: 280px;">
                                     @error('clientUrlScheme') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.used_by_links_that_open') }}</div>
+                                    @if ($originalClient)
+                                        <div class="alert alert-warning mt-2 mb-0" role="status">{{ __('settings.check_original_client') }}</div>
+                                    @endif
                                 </div>
                                 <div class="mb-3">
                                     <div class="form-check form-switch">
@@ -936,7 +942,7 @@
                         </div>
                         <div class="card-body">
                             <dl class="rd-deflist">
-                                <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">v{{ config('idesk.api_version') }}</dd></div>
+                                <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">{{ \App\Support\BuildInfo::label() }}</dd></div>
                                 <div class="rd-def"><dt>{{ __('settings.laravel') }}</dt><dd class="rd-mono">{{ app()->version() }}</dd></div>
                                 <div class="rd-def"><dt>{{ __('settings.php') }}</dt><dd class="rd-mono">{{ PHP_VERSION }}</dd></div>
                             </dl>

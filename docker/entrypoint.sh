@@ -134,6 +134,20 @@ if [ "$EMBEDDED" = 1 ]; then
 
     mkdir -p "$RD_DIR"
 
+    # Check an adopted server .env before changing the identity or restoring data.
+    _persist_secret=0
+    if [ -z "${IDESK_SERVER_SECRET:-}" ]; then
+        if [ -s /data/.server_secret ]; then
+            IDESK_SERVER_SECRET="$(cat /data/.server_secret)"
+        else
+            IDESK_SERVER_SECRET="$(php -r 'echo bin2hex(random_bytes(32));')"
+            _persist_secret=1
+        fi
+    fi
+    export IDESK_SERVER_SECRET
+    export IDESK_CONSOLE_URL="${IDESK_CONSOLE_URL:-http://127.0.0.1:$IDESK_HTTP_PORT}"
+    idesk_check_server_config "$RD_DIR"
+
     # A mounted key must agree with the current or restored identity.
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
         if [ ! -r "$IDESK_PRIVATE_KEY_FILE" ]; then
@@ -206,17 +220,11 @@ if [ "$EMBEDDED" = 1 ]; then
     # the device policy with this secret and the console signs web client
     # tickets with it. Generated once into /data, like APP_KEY. hbbs reaches
     # the console over loopback through nginx.
-    if [ -z "${IDESK_SERVER_SECRET:-}" ]; then
-        if [ ! -s /data/.server_secret ]; then
-            _new_secret="$(php -r 'echo bin2hex(random_bytes(32));')"
-            idesk_write_private /data/.server_secret "$_new_secret"
-            unset _new_secret
-            echo "[idesk] generated the server link secret (persisted in the /data volume)"
-        fi
-        IDESK_SERVER_SECRET="$(cat /data/.server_secret)"
+    if [ "$_persist_secret" = 1 ]; then
+        idesk_write_private /data/.server_secret "$IDESK_SERVER_SECRET"
+        echo "[idesk] generated the server link secret (persisted in the /data volume)"
     fi
-    export IDESK_SERVER_SECRET
-    export IDESK_CONSOLE_URL="${IDESK_CONSOLE_URL:-http://127.0.0.1:$IDESK_HTTP_PORT}"
+    unset _persist_secret
 
     # What the console tells clients, and what hbbs tells them about the relay.
     # An explicit setting always wins; these only fill in the blanks.
@@ -233,9 +241,6 @@ if [ "$EMBEDDED" = 1 ]; then
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then IDESK_MOUNTED_PUBLIC_KEY="$_derived"; fi
     export IDESK_PUBLIC_KEY_DERIVED IDESK_MOUNTED_PUBLIC_KEY
     export IDESK_PUBLIC_KEY="$_derived"
-    # Older server images read only the legacy names.
-    export CORTENDESK_CONSOLE_URL="$IDESK_CONSOLE_URL" CORTENDESK_SERVER_SECRET="$IDESK_SERVER_SECRET"
-    if [ -n "${IDESK_POLICY_INTERVAL:-}" ]; then export CORTENDESK_POLICY_INTERVAL="$IDESK_POLICY_INTERVAL"; fi
     export IDESK_RELAY_ADVERTISED="$IDESK_RELAY_SERVER"
     # The ws bridge is a loopback hop now, not a network one.
     export IDESK_WS_HOST="${IDESK_WS_HOST:-127.0.0.1}"

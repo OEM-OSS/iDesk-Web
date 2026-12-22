@@ -473,7 +473,7 @@ class BackupService
             $manifest = [
                 'format' => self::FORMAT,
                 'app' => self::APP,
-                'app_version' => (string) config('idesk.api_version'),
+                'app_version' => (string) config('idesk.build_version'),
                 'created_at' => now()->toIso8601String(),
                 'trigger' => $trigger,
                 'app_url' => (string) config('app.url'),

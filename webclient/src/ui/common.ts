@@ -54,7 +54,8 @@ export const OVERLAY_VERSION = 'dev';
 
 export function overlayVersion(cfg?: { version?: string } | null): string {
   const v = cfg?.version?.trim();
-  return v ? `v${v}` : OVERLAY_VERSION;
+  if (!v) return OVERLAY_VERSION;
+  return /^\d/.test(v) ? `v${v}` : v;
 }
 
 export const STATE_LABEL: Record<SessionState, string> = {

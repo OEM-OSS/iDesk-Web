@@ -5,7 +5,7 @@
             {{-- Only shown while the sidebar is off-canvas (phones). --}}
             <div class="rd-topbar-logo">
                 <a href="{{ route('overview') }}">
-                    <img src="{{ asset('assets/images/idesk-sm.svg') }}" alt="iDesk" height="28">
+                    <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" height="28">
                 </a>
             </div>
 

@@ -30,7 +30,10 @@
                     @yield('content')
 
                     <div class="text-center mt-3">
-                        <p class="rd-auth-note"><a href="https://github.com/OEM-OSS/iDesk-Web">{{ __('nav.auth_footer', ['year' => now()->year]) }}</a></p>
+                        <p class="rd-auth-note">
+                            {{ __('nav.auth_footer', ['year' => now()->year]) }}
+                            · <x-distribution-links />
+                        </p>
                     </div>
                 </div>
             </div>

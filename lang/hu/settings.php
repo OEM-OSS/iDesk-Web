@@ -33,6 +33,8 @@ return [
     'client_id' => 'Kliensazonosító',
     'client_secret' => 'Klienstitok',
     'client_setup' => 'Kliensbeállítás',
+    'check_installer_service' => 'Ez a cím a korábbi alapértelmezett telepítőkészítő szolgáltatásra mutat. A menüpont elrejtéséhez törölje a címet, vagy írja be saját szolgáltatásának URL-címét.',
+    'check_original_client' => 'Az eszközhivatkozások a RustDesk alkalmazást nyitják meg. Ha ezt szeretné, hagyja meg a beállítást, az iDesk megnyitásához pedig írja be az „idesk” értéket.',
     'client_url_scheme' => 'Kliens URL-séma',
     'config_geo_tags_are_for' => 'konfigurációját. A földrajzi címkék csak az Ön saját dokumentációját szolgálják. Hagyja üresen, ha a fenti',
     'configuration_key' => 'Konfigurációs kulcs',

@@ -33,6 +33,8 @@ return [
     'client_id' => 'Client ID',
     'client_secret' => 'Client Secret',
     'client_setup' => 'Client Setup',
+    'check_installer_service' => 'This address points to the previous default installer service. Clear it to hide the menu entry, or enter your own service URL.',
+    'check_original_client' => 'Device links open RustDesk. Keep this setting if intended, or enter “idesk” to open iDesk.',
     'client_url_scheme' => 'Client URL scheme',
     'config_geo_tags_are_for' => 'config. Geo tags are for your own documentation. Leave empty to use the single',
     'configuration_key' => 'Configuration key',

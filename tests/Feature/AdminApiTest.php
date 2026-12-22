@@ -56,6 +56,25 @@ it('rejects an unknown bearer token', function () {
         ->assertUnauthorized();
 });
 
+it('accepts the original bearer of a legacy token without replacing its prefix', function () {
+    $legacy = 'cdk_'.\Illuminate\Support\Str::random(40);
+    $token = ApiToken::create([
+        'name' => 'legacy',
+        'user_id' => User::factory()->admin()->create()->id,
+        'token_hash' => hash('sha256', $legacy),
+        'token_prefix' => substr($legacy, 0, 12),
+        'permissions' => ['user' => 'r'],
+        'is_active' => true,
+    ]);
+
+    $this->getJson('/api/v1/users', apiHeaders($legacy))->assertOk();
+    expect($token->refresh()->token_prefix)->toBe(substr($legacy, 0, 12))
+        ->and(ApiToken::findValid('idk_'.substr($legacy, 4)))->toBeNull();
+
+    $token->update(['is_active' => false]);
+    expect(ApiToken::findValid($legacy))->toBeNull();
+});
+
 it('rejects a revoked (inactive) token', function () {
     $creator = User::factory()->admin()->create();
     [$token, $plain] = ApiToken::issue($creator, 'revoked', ['user' => 'r']);

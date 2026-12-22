@@ -33,6 +33,8 @@ return [
     'client_id' => 'Identyfikator klienta',
     'client_secret' => 'Sekret klienta',
     'client_setup' => 'Konfiguracja klienta',
+    'check_installer_service' => 'Ten adres wskazuje poprzednią domyślną usługę tworzenia instalatorów. Wyczyść pole, aby ukryć pozycję menu, lub wpisz adres własnej usługi.',
+    'check_original_client' => 'Łącza do urządzeń otwierają RustDesk. Jeśli taki jest zamiar, zachowaj to ustawienie. Aby otwierać iDesk, wpisz „idesk”.',
     'client_url_scheme' => 'Schemat URL klienta',
     'config_geo_tags_are_for' => 'serwera. Tagi geo służą tylko Twojej dokumentacji. Pozostaw puste, aby jako zapasowego użyć pojedynczego pola',
     'configuration_key' => 'Klucz konfiguracji',

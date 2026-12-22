@@ -79,6 +79,46 @@ head -c 64 /dev/zero | base64 | tr -d '\n' > "$root/rustdesk/id_ed25519"
     reject idesk_select_storage "$root"
 )
 printf peers > "$root/rustdesk/db_v2.sqlite3"
+(
+    # Mock only the CLI boundary. The Server integration tests exercise its INI parser.
+    mkdir "$root/bin"
+    cat > "$root/bin/idesk-utils" <<'SH'
+#!/bin/sh
+set -eu
+[ "$#" = 1 ] || exit 1
+case "$1" in
+    --help)
+        if [ "${OLD_SERVER:-}" != 1 ]; then echo '    check-config    Validate settings'; fi
+        exit 1 ;;
+    check-config)
+        [ "$PWD" = "$EXPECTED_DIR" ] && [ "$IDESK_MANAGED_SERVER" = 1 ] &&
+            [ "$IDESK_SERVER_SECRET" = fixture ] && [ "$IDESK_CONSOLE_URL" = http://localhost ] &&
+            [ "$CORTENDESK_SERVER_SECRET" = "$IDESK_SERVER_SECRET" ] && [ "$CORTENDESK_CONSOLE_URL" = "$IDESK_CONSOLE_URL" ] &&
+            [ "$IDESK_POLICY_INTERVAL" = 15 ] && [ "$CORTENDESK_POLICY_INTERVAL" = 15 ] &&
+            [ "$(cat .env)" = compatible ] ;;
+    *) exit 1 ;;
+esac
+SH
+    chmod +x "$root/bin/idesk-utils"
+    export PATH="$root/bin:$PATH" IDESK_SERVER_SECRET=fixture IDESK_CONSOLE_URL=http://localhost
+    # During upgrades, the new interval takes precedence over a stale alias.
+    export IDESK_POLICY_INTERVAL=15 CORTENDESK_POLICY_INTERVAL=30
+    idesk_import_settings
+    export EXPECTED_DIR="$root/rustdesk"
+    printf compatible > "$EXPECTED_DIR/.env"
+    idesk_check_server_config "$EXPECTED_DIR"
+    [ "$IDESK_MANAGED_SERVER" = 1 ]
+    [ "$CORTENDESK_POLICY_INTERVAL" = 15 ]
+    printf conflict > "$EXPECTED_DIR/.env"
+    case_name=managed-server-conflict
+    reject idesk_check_server_config "$EXPECTED_DIR"
+    export OLD_SERVER=1
+    idesk_check_server_config "$EXPECTED_DIR" 2>"$root/warning"
+    grep -q 'older Server' "$root/warning"
+    if grep -q 'fixture' "$root/warning"; then exit 1; fi
+    [ "$(cat "$EXPECTED_DIR/.env")" = conflict ]
+    rm "$EXPECTED_DIR/.env"
+)
 for item in id_ed25519 id_ed25519.pub db_v2.sqlite3; do
     printf partial > "$root/rustdesk/$item.restore"
     case_name=unverified-legacy-restore

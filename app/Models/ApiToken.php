@@ -55,7 +55,7 @@ class ApiToken extends Model
      */
     public static function issue(User $creator, string $name, array $permissions, ?\DateTimeInterface $expiresAt = null, array $addBookIds = []): array
     {
-        $plain = 'cdk_'.Str::random(40);
+        $plain = 'idk_'.Str::random(40);
 
         $token = static::create([
             'name' => $name,

@@ -37,6 +37,9 @@ jobs:
 
   build-push:
     needs: test
+    env:
+      BUILDX_GIT_LABELS: "false"
+      BUILDX_GIT_INFO: "false"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,11 +75,14 @@ jobs:
         run: |
           set -eu
           HUB_IMAGE="docker.io/oemoss/idesk"
+          channel=main
           if [ "${{ github.event_name }}" = "release" ]; then
+            channel=prerelease
             version="$RELEASE_TAG"
             version="${version#v}"
             push_rolling="false"
             if [ "${{ github.event.release.prerelease }}" = "false" ]; then
+              channel=release
               push_rolling="true"
             fi
           else
@@ -92,6 +98,7 @@ jobs:
 
           server_ver="${REQUESTED_SERVER:-$(sed -n 's/^ARG SERVER_VERSION=//p' Dockerfile)}"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            channel=test
             version="test-${GITHUB_SHA::12}"
             push_rolling=false
           fi
@@ -124,6 +131,7 @@ jobs:
           fi
           echo "Computed tags: $tags (SERVER_VERSION=$server_ver)"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "server_version=$server_ver" >> "$GITHUB_OUTPUT"
 
@@ -131,9 +139,15 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
+          provenance: false
           platforms: linux/amd64
           load: true
-          build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+          build-args: |
+            SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+            IDESK_BUILD_SHA=${{ github.sha }}
+            IDESK_BUILD_CHANNEL=${{ steps.tags.outputs.channel }}
+            IDESK_BUILD_VERSION=${{ steps.tags.outputs.version }}
+            IDESK_RELEASED_AT=${{ github.event.release.published_at }}
           tags: idesk-local:restore-test
 
       - name: Verify first boot, backup, restore and restart before publishing
@@ -143,14 +157,19 @@ jobs:
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
+          provenance: false
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'release' || !inputs.validate_only }}
-          build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+          build-args: |
+            SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+            IDESK_BUILD_SHA=${{ github.sha }}
+            IDESK_BUILD_CHANNEL=${{ steps.tags.outputs.channel }}
+            IDESK_BUILD_VERSION=${{ steps.tags.outputs.version }}
+            IDESK_RELEASED_AT=${{ github.event.release.published_at }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.title=iDesk
             org.opencontainers.image.description=All-in-one self-hosted iDesk management console, API, web remote client, ID server, and relay.
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
-            org.opencontainers.image.source=https://github.com/OEM-OSS/iDesk-Web
           cache-from: type=gha
           cache-to: type=gha,mode=max

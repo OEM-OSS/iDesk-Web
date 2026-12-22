@@ -1,6 +1,6 @@
 # iDesk Web. Pin the server tag here for both Release and manual builds.
 # Override SERVER_VERSION to test a different server, including legacy 1.5.1.
-ARG SERVER_VERSION=test-feaddaef8267
+ARG SERVER_VERSION=test-45f79ff05b84
 FROM docker.io/oemoss/idesk-server:${SERVER_VERSION} AS server
 
 # The same browser bundle ships on both architectures. Keep it in a clean
@@ -65,6 +65,7 @@ RUN v="$(nginx -v 2>&1 | sed 's|.*nginx/||')" \
 
 WORKDIR /app
 COPY --from=deps /app /app
+COPY LICENSE /app/public/idesk-license.txt
 COPY --from=webclient /work/public/rdclient/ /app/public/rdclient/
 # Both generations expose the legacy paths. Give them one stable name in
 # the runtime image regardless of which server version was selected.
@@ -97,6 +98,16 @@ ENV APP_ENV=production \
 # `docker inspect` answers the question without a shell.
 ARG SERVER_VERSION
 ENV IDESK_SERVER_VERSION=${SERVER_VERSION}
+
+# Web build identity is independent of the client-facing API version.
+ARG IDESK_BUILD_SHA
+ARG IDESK_BUILD_CHANNEL=source
+ARG IDESK_BUILD_VERSION
+ARG IDESK_RELEASED_AT
+ENV IDESK_BUILD_SHA=${IDESK_BUILD_SHA} \
+    IDESK_BUILD_CHANNEL=${IDESK_BUILD_CHANNEL} \
+    IDESK_BUILD_VERSION=${IDESK_BUILD_VERSION} \
+    IDESK_RELEASED_AT=${IDESK_RELEASED_AT}
 
 # 8080 console/API (IDESK_HTTP_PORT moves it; EXPOSE is only a hint).
 # 21115 NAT test, 21116 tcp+udp signalling, 21118 ws (hbbs);

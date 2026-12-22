@@ -38,6 +38,23 @@ idesk_import_settings() {
     unset _new _old _prior _current _suffix
 }
 
+# Let the server's INI parser validate the exact directory used by Supervisor.
+# Keep the marker in the environment so both daemons repeat the check at start.
+idesk_check_server_config() {
+    export IDESK_MANAGED_SERVER=1
+    # Older images use the legacy names. Preflight and both daemons must see
+    # the same aliases, including the preferred interval from idesk_import_settings.
+    export CORTENDESK_CONSOLE_URL="$IDESK_CONSOLE_URL" CORTENDESK_SERVER_SECRET="$IDESK_SERVER_SECRET"
+    if [ -n "${IDESK_POLICY_INTERVAL:-}" ]; then export CORTENDESK_POLICY_INTERVAL="$IDESK_POLICY_INTERVAL"; fi
+    command -v idesk-utils >/dev/null 2>&1 || idesk_error 'Missing idesk-utils for the embedded server.'
+    if (idesk-utils --help || :) | grep -Eq '^[[:space:]]*check-config[[:space:]]'; then
+        (cd "$1" && idesk-utils check-config) ||
+            idesk_error 'Embedded server configuration refused. Check the server directory and deployment settings.'
+    elif [ -e "$1/.env" ]; then
+        echo '[idesk] WARNING: older Server cannot check the embedded .env. Verify DB_URL and the console link settings offline.' >&2
+    fi
+}
+
 # Keep partial key material out of the live path even if the process dies.
 idesk_write_private() (
     umask 077

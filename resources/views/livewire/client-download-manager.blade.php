@@ -1,5 +1,5 @@
 <div>
-    @php($builder = \App\Models\Setting::get('rdgen_url', config('idesk.rdgen_url')) ? __('common.build_installers') : 'GitHub Actions')
+    @php($builder = \App\Models\Setting::get('rdgen_url', config('idesk.rdgen_url')) ? __('common.build_installers') : 'iDesk Quick Build')
     <div class="card">
 
         {{-- Toolbar --}}

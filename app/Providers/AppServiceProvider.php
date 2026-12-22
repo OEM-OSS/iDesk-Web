@@ -109,7 +109,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // Guard for the admin automation REST API (routes/api.php "admin-api"
-        // group): Authorization: Bearer <cdk_...> from api_tokens. Per-route
+        // group): Authorization: Bearer <idk_...> (or a legacy cdk_ token) from api_tokens. Per-route
         // permission is enforced separately by the api-token-can middleware.
         Auth::viaRequest('api-token', function (Request $request) {
             $bearer = $request->bearerToken();

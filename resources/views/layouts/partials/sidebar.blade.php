@@ -2,10 +2,10 @@
 
     <a href="{{ route('overview') }}" class="rd-sidebar-logo">
         <span class="rd-logo-lg">
-            <img src="{{ asset('assets/images/idesk-logo-light.svg') }}" alt="iDesk" height="24"/>
+            <img src="{{ \App\Support\Asset::url('assets/images/idesk-logo-light.svg') }}" alt="iDesk" height="24"/>
         </span>
         <span class="rd-logo-sm">
-            <img src="{{ asset('assets/images/idesk-sm.svg') }}" alt="iDesk" height="52" class="mx-auto d-block"/>
+            <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" height="52" class="mx-auto d-block"/>
         </span>
     </a>
 
@@ -180,13 +180,14 @@
 
     </div>
 
-    {{-- Project feedback is public. Only settings users see the release status. --}}
     <div class="rd-sidebar-foot">
-        <a href="https://github.com/OEM-OSS/iDesk-Web/issues" target="_blank" rel="noopener noreferrer" class="rd-nav-link rd-sidebar-feedback">
-            <i class="ri-feedback-line"></i>
-            <span>{{ __('nav.feedback') }}</span>
-            <i class="ri-arrow-right-up-line rd-sidebar-feedback-ext"></i>
-        </a>
+        @if (is_file(public_path('idesk-license.txt')))
+            <a href="{{ url('/idesk-license.txt') }}" target="_blank" rel="noopener" class="rd-nav-link rd-sidebar-feedback"
+               aria-label="{{ __('nav.about_license') }}">
+                <i class="ri-file-text-line"></i>
+                <span>{{ __('nav.about_license') }}</span>
+            </a>
+        @endif
 
         @if ($canSettings)
             @php
@@ -198,13 +199,13 @@
             @endphp
             <div class="rd-sidebar-version">
                 <button type="button" class="rd-sidebar-version-num" data-bs-toggle="modal" data-bs-target="#rd-about"
-                        title="{{ __('nav.about_cortendesk') }}">v{{ config('idesk.api_version') }}</button>
+                        title="{{ __('nav.about_cortendesk') }}">{{ \App\Support\BuildInfo::label() }}</button>
                 {{-- With the update check off there is nothing to report. With an
                      upgrade out, the badge says it. --}}
                 @if (\App\Support\UpdateChecker::enabled() && ! $rdUpgrade)
                     <button type="button" class="rd-sidebar-status {{ $rdChecked ? 'rd-sidebar-status-ok' : 'rd-sidebar-status-unknown' }}"
                             data-bs-toggle="modal" data-bs-target="#rd-about"
-                            title="{{ __('nav.cortendesk_compares_running_version_agai') }}">
+                            title="{{ __('nav.release_check') }}">
                         @if ($rdChecked)
                             <i class="ri-check-line"></i>{{ __('nav.up_to_date') }}
                         @else
@@ -212,11 +213,8 @@
                         @endif
                     </button>
                 @endif
-                {{-- The one place an upgrade shows, with the link to act on it. --}}
                 @if ($rdUpgrade)
-                    <a href="{{ \App\Support\UpdateChecker::releaseNotesUrl($rdUpgrade) }}" target="_blank" rel="noopener"
-                       class="rd-shell-badge"
-                       title="{{ __('nav.version_version_is_available_opens', ['version' => $rdUpgrade]) }}"><i class="ri-download-cloud-2-line"></i>{{ __('nav.update_to_v_version', ['version' => $rdUpgrade]) }}</a>
+                    <span class="rd-shell-badge">{{ __('nav.latest_release', ['version' => $rdUpgrade]) }}</span>
                 @endif
             </div>
         @endif

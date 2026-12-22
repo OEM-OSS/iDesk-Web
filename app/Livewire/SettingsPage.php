@@ -800,6 +800,10 @@ class SettingsPage extends Component
         return view('livewire.settings-page', [
             'apiUrl' => rtrim(config('app.url'), '/'),
             'serverLink' => ServerLink::status(),
+            // Older consoles stored these defaults when any settings tab was saved.
+            // Show the operator what is active without silently rewriting either value.
+            'legacyInstaller' => strtolower((string) parse_url(trim($this->rdgenUrl), PHP_URL_HOST)) === 'rdgen.crayoneater.org',
+            'originalClient' => ClientLink::normalize($this->clientUrlScheme) === 'rustdesk',
             'relayLimitsAvailable' => RelayLimits::available(),
             'bundledKey' => Setting::bundledServerKey() !== '',
             'userGroups' => UserGroup::query()->orderBy('name')->get(['id', 'name']),

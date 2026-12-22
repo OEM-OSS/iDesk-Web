@@ -91,6 +91,7 @@ afterEach(function () {
 it('writes one archive holding the database, the app key and the server files', function () {
     Setting::put('rdgen_url', 'https://rdgen.example');
 
+    config(['idesk.build_version' => 'test-123456789abc', 'idesk.api_version' => '1.24.2']);
     $backup = app(BackupService::class)->create();
 
     expect($backup['path'])->toBeFile()
@@ -110,6 +111,7 @@ it('writes one archive holding the database, the app key and the server files', 
     $manifest = $backup['manifest'];
     expect($manifest['format'])->toBe(1)
         ->and($manifest['app'])->toBe('idesk')
+        ->and($manifest['app_version'])->toBe('test-123456789abc')
         ->and($manifest['tables'])->toHaveKey('settings')
         ->and($manifest['tables'])->toHaveKey('migrations')
         ->and($manifest['tables'])->not->toHaveKey('cache')

@@ -15,6 +15,8 @@ for ID registration and relay. You can also run the server separately.
   sessions support remote control, file transfers and a terminal where the
   remote device allows them. Video uses WebCodecs where available. WebRTC
   can use a direct path, with relay fallback. Use HTTPS and WSS.
+- Automate fleet inventory with a scoped token. See the
+  [admin API guide](docs/admin-api.md) for permissions and a read-only example.
 
 ## Deploy a published image
 
@@ -100,6 +102,25 @@ publishing an archive. Check storage, file permissions and database health.
    carry over from the old web client. Saved device credentials and terminal
    identities use separate storage. To roll back, stop the new containers and
    restore the original snapshots, environment and old image together.
+
+**Before the first restart**, check the embedded server's working directory
+(`/data/idesk-server` or the existing `/data/rustdesk`). The Web container
+sets `IDESK_MANAGED_SERVER=1` for the embedded server only. Check its `.env`
+offline. If set, `DB_URL` must refer to `db_v2.sqlite3` in that directory.
+Nonempty `IDESK_CONSOLE_URL` and `IDESK_SERVER_SECRET` values and their aliases,
+`CORTENDESK_CONSOLE_URL` and `CORTENDESK_SERVER_SECRET`, must match the deployment.
+A trailing slash on the URL is allowed. The new `idesk-utils check-config` command and both
+services reject conflicts. Older Server tools lack this check. The container
+warns in that case, so verify the settings before upgrading.
+Keep secrets out of logs and support requests.
+
+**After signing in**, review Settings → Server. Older versions could save
+the installer builder and client protocol when an unrelated option changed.
+If the builder points to `rdgen.crayoneater.org`, clear the URL to hide
+the menu entry or enter your own service. Keep `rustdesk` for the original
+client or enter `idesk` to open iDesk. The console displays reminders
+without changing custom settings. Also review the saved SMTP sender name
+and footer before sending a test message.
 
 If your old environment explicitly sets `APP_NAME` or `MAIL_FROM_NAME`, update
 them to `iDesk`. Audit log collectors should accept the `idesk_audit` JSON
@@ -238,6 +259,15 @@ Publish the Server image first. The Web Dockerfile pins its tag. The manual
 Server run creates no tag for Web to pull. Manual publication from `test`
 uses `test-<12-character SHA>` and `sha-<7-character SHA>`. Select a released
 Server version before publishing rolling Web tags.
+
+The About dialog shows the Web build tag, channel and API version.
+Each GitHub build sets `IDESK_BUILD_VERSION`, `IDESK_BUILD_CHANNEL` and
+`IDESK_BUILD_SHA`. Only a stable release shows the publication date from
+`IDESK_RELEASED_AT`. Candidates and prereleases skip stable update comparisons.
+Manual deployments can supply the same metadata with a full 40-character
+commit SHA to derive the cache key, or rely on file modification times.
+`GET /api/version` still reports the compatibility version from `VERSION`
+or the `IDESK_API_VERSION` override.
 
 ## Attribution
 
