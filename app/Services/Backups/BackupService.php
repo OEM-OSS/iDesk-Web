@@ -568,8 +568,11 @@ class BackupService
         if ($server !== '' && is_dir($server)) {
             foreach (self::SERVER_FILES as $name) {
                 $source = $server.'/'.$name;
-                if (! is_file($source) || ! is_readable($source)) {
+                if (! is_file($source)) {
                     continue;
+                }
+                if (! is_readable($source)) {
+                    throw new RuntimeException("Cannot read server file {$name} for backup.");
                 }
                 $relative = self::SERVER_DIRS[self::APP].'/'.$name;
                 $name === 'db_v2.sqlite3'
@@ -582,25 +585,17 @@ class BackupService
         return $files;
     }
 
-    /**
-     * If the peer database is open in WAL mode, a plain copy can miss
-     * the last writes. SQLite's own VACUUM INTO produces a consistent snapshot;
-     * fall back to a copy when the extension is missing.
-     */
+    // Never fall back to a live file copy. Committed rows may still be in the WAL.
     private function snapshotSqlite(string $source, string $dest): void
     {
         try {
             $pdo = new PDO('sqlite:'.$source, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
             $pdo->exec('VACUUM INTO '.$pdo->quote($dest));
             unset($pdo);
-            if (is_file($dest)) {
-                return;
-            }
+            ServerRestore::validatePeers($dest);
         } catch (Throwable) {
-            // fall through
+            throw new RuntimeException('Could not create a consistent server peer database snapshot.');
         }
-        @unlink($dest);
-        copy($source, $dest);
     }
 
     // ---- restore ----------------------------------------------------------

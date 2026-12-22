@@ -132,7 +132,7 @@ final class ServerRestore
         return $public;
     }
 
-    private static function validatePeers(string $path): void
+    public static function validatePeers(string $path): void
     {
         try {
             $db = new PDO('sqlite:'.$path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);

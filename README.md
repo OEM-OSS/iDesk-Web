@@ -70,6 +70,10 @@ on every storage driver. Restoring a backup also requires a new sign-in.
 Only a first installation marked as in progress may retry an empty SQLite
 database. A completed installation with missing data still fails closed.
 
+Backing up a local server peer database requires PDO SQLite. If its snapshot
+cannot be created or fails the restore checks, the backup fails without
+publishing an archive. Check storage, file permissions and database health.
+
 1. Record the old image digest, database credentials and actual volume names.
    Stop all writers. Retain an offline snapshot of the entire `/data` volume,
    the external database and any separately mounted keys, installers, server

@@ -118,6 +118,27 @@ it('writes one archive holding the database, the app key and the server files', 
         ->and($manifest['files'])->toContain('idesk-server/id_ed25519.pub');
 });
 
+it('includes committed peer rows still in the WAL in the standalone snapshot', function () {
+    $live = new PDO('sqlite:'.$this->dir.'/server-state/db_v2.sqlite3');
+    expect($live->query('PRAGMA journal_mode=WAL')->fetchColumn())->toBe('wal');
+    $live->exec('PRAGMA wal_autocheckpoint=0');
+    $live->exec("INSERT INTO peer (guid, id, uuid, pk, info) VALUES (randomblob(16), 'wal-peer', randomblob(16), randomblob(32), '{}')");
+
+    $backup = app(BackupService::class)->create();
+    $tar = new PharData($backup['path']);
+    file_put_contents($this->dir.'/snapshot.sqlite', $tar['files/idesk-server/db_v2.sqlite3']->getContent());
+    $snapshot = new PDO('sqlite:'.$this->dir.'/snapshot.sqlite');
+    expect($snapshot->query('SELECT id FROM peer')->fetchColumn())->toBe('wal-peer');
+});
+
+it('does not publish an archive if the peer database cannot be snapshotted', function () {
+    file_put_contents($this->dir.'/server-state/db_v2.sqlite3', 'incomplete');
+    $service = app(BackupService::class);
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Could not create a consistent server peer database snapshot.');
+    expect($service->list())->toBeEmpty()
+        ->and(glob($this->dir.'/backups/.work-*'))->toBe([]);
+});
+
 it('writes and reads archives under a dotted path without moving the working directory', function () {
     // PR #106: PharData probes dotted components such as a domain-named
     // site root, which open_basedir hosts reject. Archives are opened by bare

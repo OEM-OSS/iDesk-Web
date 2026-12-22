@@ -46,6 +46,28 @@ check_headers rdclient/app.js SAMEORIGIN same-origin self
 check_headers s DENY no-referrer none
 docker exec "$container" sh -ec 'test -z "$(find /app/public/rdclient -name "*.map" -print -quit)"'
 echo "Console, share page, static headers and production assets verified."
+check_bridges() {
+    docker exec -i -u www-data "$container" php <<'PHP'
+<?php
+foreach (['/ws/id', '/ws/relay'] as $path) {
+    $socket = stream_socket_client('tcp://127.0.0.1:8080', $errno, $error, 4);
+    if (! $socket) {
+        throw new RuntimeException("Cannot connect to the local bridge for {$path}.");
+    }
+    stream_set_timeout($socket, 4);
+    $key = base64_encode(random_bytes(16));
+    fwrite($socket, "GET {$path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+        ."Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {$key}\r\n\r\n");
+    $status = fgets($socket);
+    fclose($socket);
+    if (! is_string($status) || ! str_starts_with($status, 'HTTP/1.1 101 ')) {
+        throw new RuntimeException("WebSocket upgrade failed on {$path}.");
+    }
+}
+echo "ID and relay WebSocket upgrades passed.\n";
+PHP
+}
+check_bridges
 before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 [[ -n "$before" ]]
 
@@ -98,6 +120,7 @@ if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'],
 PHP
 docker restart "$container" >/dev/null
 wait_ready
+check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
 docker exec -i -u www-data "$container" php <<'PHP'
 <?php
