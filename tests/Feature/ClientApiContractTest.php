@@ -138,6 +138,24 @@ it('registers a device from sysinfo with the exact plain-text ack', function () 
         ->and($device->platform())->toBe('macos');
 });
 
+it('bounds inventory by column size without truncating IDs or breaking unicode', function () {
+    $id = str_repeat('x', 255);
+    $this->postJson('/api/sysinfo', ['id' => $id.'x', 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
+    $this->postJson('/api/sysinfo', ['id' => ['invalid'], 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
+    expect(Device::count())->toBe(0);
+
+    $this->postJson('/api/sysinfo', [
+        'id' => $id, 'uuid' => 'uuid', 'cpu' => str_repeat('核', 270),
+        'version' => str_repeat('v', 40), 'hostname' => ['invalid'],
+    ])->assertOk()->assertContent('SYSINFO_UPDATED');
+
+    $device = Device::sole();
+    expect($device->rustdesk_id)->toBe($id)
+        ->and($device->cpu)->toBe(str_repeat('核', 255))
+        ->and($device->version)->toBe(str_repeat('v', 32))
+        ->and($device->hostname)->toBe('');
+});
+
 it('updates presence on heartbeat for known devices and stops requesting sysinfo', function () {
     Device::create(['rustdesk_id' => '111', 'uuid' => 'u1', 'hostname' => 'known']);
 

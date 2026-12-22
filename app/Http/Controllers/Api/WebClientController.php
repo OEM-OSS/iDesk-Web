@@ -27,11 +27,11 @@ class WebClientController extends Controller
      */
     public function configJs(Request $request): Response
     {
-        $apiServer = $request->getSchemeAndHttpHost();
+        $apiServer = json_encode($request->getSchemeAndHttpHost(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_THROW_ON_ERROR);
 
-        $js = "localStorage.setItem('api-server', '{$apiServer}');\n"
+        $js = "localStorage.setItem('api-server', {$apiServer});\n"
             . "const ws2_prefix = 'wc-';\n"
-            . "localStorage.setItem(ws2_prefix + 'api-server', '{$apiServer}');\n"
+            . "localStorage.setItem(ws2_prefix + 'api-server', {$apiServer});\n"
             . "window.webclient_magic_queryonline = 0;\n";
 
         return response($js, 200, ['Content-Type' => 'application/javascript']);

@@ -8,8 +8,8 @@ it('serves the webclient bootstrap script without auth', function () {
     $this->get('/webclient-config/index.js')
         ->assertOk()
         ->assertHeader('Content-Type', 'application/javascript')
-        ->assertSee("localStorage.setItem('api-server'", false)
-        ->assertSee('http://localhost', false);
+        ->assertSee("localStorage.setItem('api-server', \"http://localhost\");", false)
+        ->assertSee("localStorage.setItem(ws2_prefix + 'api-server', \"http://localhost\");", false);
 });
 
 it('returns server config with the personal book as peer cards', function () {

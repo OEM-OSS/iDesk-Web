@@ -15,6 +15,17 @@ use Illuminate\Http\Response;
 
 class SyncController extends Controller
 {
+    private function deviceId(Request $request): string
+    {
+        $id = $request->input('id');
+        if (! is_string($id) && ! is_int($id)) {
+            return '';
+        }
+
+        // Never truncate an identifier into another device's namespace.
+        return mb_strlen((string) $id) <= 255 ? (string) $id : '';
+    }
+
     /**
      * POST /api/heartbeat — spec §8. Tokenless, fire-and-forget.
      *
@@ -23,7 +34,7 @@ class SyncController extends Controller
      */
     public function heartbeat(Request $request)
     {
-        $id = (string) $request->input('id', '');
+        $id = $this->deviceId($request);
         $uuid = DeviceUuid::fromInput($request->input('uuid'));
 
         if ($id === '' || $uuid === null) {
@@ -100,7 +111,7 @@ class SyncController extends Controller
      */
     public function sysinfo(Request $request): Response
     {
-        $id = (string) $request->input('id', '');
+        $id = $this->deviceId($request);
         $uuid = DeviceUuid::fromInput($request->input('uuid'));
 
         if ($id === '') {
@@ -112,15 +123,15 @@ class SyncController extends Controller
         }
 
         $attributes = [
-            'cpu' => (string) $request->input('cpu', ''),
-            'memory' => (string) $request->input('memory', ''),
-            'os' => (string) $request->input('os', ''),
-            'hostname' => (string) $request->input('hostname', ''),
-            'username' => (string) $request->input('username', ''),
-            'version' => (string) $request->input('version', ''),
             'last_online_at' => now(),
             'last_online_ip' => $request->ip(),
         ];
+        foreach (['cpu', 'memory', 'os', 'hostname', 'username', 'version'] as $field) {
+            $value = $request->input($field);
+            $attributes[$field] = is_scalar($value)
+                ? mb_substr((string) $value, 0, $field === 'version' ? 32 : 255)
+                : '';
+        }
 
         // The device ID is unique. If another request inserts it first, check
         // the existing row's binding just as we would on a normal update.
