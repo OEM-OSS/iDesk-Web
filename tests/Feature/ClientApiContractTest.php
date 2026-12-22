@@ -14,6 +14,7 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\User;
 use App\Models\UserGroup;
+use App\Support\DeviceUuid;
 use Illuminate\Support\Facades\Crypt;
 
 function apiUser(array $attrs = []): User
@@ -153,6 +154,52 @@ it('ignores heartbeats with a mismatched uuid (spoof guard)', function () {
     $this->postJson('/api/heartbeat', ['id' => '111', 'uuid' => 'fake-uuid'])->assertOk();
 
     expect(Device::first()->last_online_at)->toBeNull();
+});
+
+it('leaves inventory, presence and sessions untouched without a valid UUID', function () {
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => 'bound', 'hostname' => 'original']);
+    $session = AuditConnection::create(['rustdesk_id' => '111', 'action' => 'new', 'conn_id' => 42, 'conn_type' => 0]);
+    $session->forceFill(['created_at' => now()->subMinutes(10), 'disconnect_requested_at' => now()])->save();
+
+    foreach ([[], ['uuid' => ''], ['uuid' => null], ['uuid' => '  '], ['uuid' => ['bound']], ['uuid' => 'other']] as $input) {
+        $this->postJson('/api/sysinfo', ['id' => '111', 'hostname' => 'changed'] + $input)
+            ->assertOk()->assertContent('SYSINFO_UPDATED');
+        $this->postJson('/api/heartbeat', ['id' => '111'] + $input)->assertOk()->assertContent('{}');
+        $this->postJson('/api/heartbeat', ['id' => '111', 'conns' => [42]] + $input)->assertOk()->assertContent('{}');
+    }
+
+    expect($device->refresh()->uuid)->toBe('bound')
+        ->and($device->hostname)->toBe('original')
+        ->and($device->last_online_at)->toBeNull()
+        ->and($session->refresh()->closed_at)->toBeNull()
+        ->and($session->disconnect_sent_at)->toBeNull();
+
+    $this->postJson('/api/heartbeat', ['id' => '111', 'uuid' => 'bound', 'conns' => [42]])
+        ->assertJsonPath('disconnect', [42]);
+});
+
+it('requires a UUID for first registration and pins an unbound import once', function () {
+    $this->postJson('/api/sysinfo', ['id' => '111'])->assertOk()->assertContent('SYSINFO_UPDATED');
+    $this->assertDatabaseMissing('devices', ['rustdesk_id' => '111']);
+
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => '']);
+    // Two requests both read the empty binding before either writes.
+    $stale = $device->fresh();
+    $this->postJson('/api/sysinfo', ['id' => '111', 'uuid' => 'winner', 'hostname' => 'known'])->assertOk();
+    expect(DeviceUuid::bindForSync($stale, 'loser'))->toBeFalse()
+        ->and($device->refresh()->uuid)->toBe('winner')
+        ->and($device->hostname)->toBe('known');
+});
+
+it('normalizes a legacy UUID on heartbeat without overwriting a concurrent rebind', function () {
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => '']);
+    $this->postJson('/api/heartbeat', ['id' => '111', 'uuid' => 'legacy'])->assertJsonPath('sysinfo', 1);
+    expect($device->refresh()->uuid)->toBe('legacy');
+
+    $stale = $device->fresh();
+    $device->update(['uuid' => 'LEGACY']);
+    expect(DeviceUuid::bindForSync($stale, base64_encode('legacy')))->toBeFalse()
+        ->and($device->refresh()->uuid)->toBe('LEGACY');
 });
 
 it('keeps recycled devices invisible: heartbeat swallowed, sysinfo acked without changes', function () {

@@ -17,11 +17,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 #[Fillable(['username', 'name', 'email', 'password', 'avatar', 'is_admin', 'role_id', 'is_active', 'note', 'devices_columns', 'devices_sort', 'devices_sort_direction', 'theme', 'locale', 'setup_wizard_dismissed_at', 'setup_wizard_completed_at'])]
-#[Hidden(['password', 'remember_token', 'totp_secret'])]
+#[Hidden(['password', 'remember_token', 'totp_secret', 'browser_session_version'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
+
+    public const BROWSER_SESSION = 'browser_session_version';
 
     // Mirror the DB default so a freshly constructed (unsaved/unrefreshed)
     // model doesn't read as disabled (null) — EnsureUserIsActive depends on it.
@@ -257,14 +259,32 @@ class User extends Authenticatable
      */
     public function revokeAllAccess(): void
     {
-        $this->clientTokens()->delete();
-        DB::table('sessions')->where('user_id', $this->id)->delete();
-        // Trusted browsers skip the emailed sign-in code (PLAN D1); leaving them
-        // would let the same browser sign back in unchallenged.
-        DB::table('trusted_devices')->where('user_id', $this->id)->delete();
-        // A surviving remember-me cookie must not silently re-authenticate.
+        DB::transaction(function () {
+            $this->revokeBrowserSessions();
+            $this->clientTokens()->delete();
+        });
+    }
+
+    public function revokeBrowserSessions(): void
+    {
+        // A deleted database session may be written again by an in-flight
+        // request. The version check also covers file and cache sessions.
+        $this->browser_session_version = Str::random(32);
         $this->setRememberToken(Str::random(60));
-        $this->save();
+        $this->saveOrFail();
+        DB::table('sessions')->where('user_id', $this->id)->delete();
+        $this->trustedDevices()->delete();
+    }
+
+    // Never import a browser login from a backup, even on repeated restores.
+    public static function revokeRestoredBrowserSessions(): void
+    {
+        DB::table('users')->update([
+            'browser_session_version' => Str::random(32),
+            'remember_token' => null,
+        ]);
+        DB::table('sessions')->delete();
+        DB::table('trusted_devices')->delete();
     }
 
     /** Is this account waiting for an administrator to approve its SSO sign-up? */

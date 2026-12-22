@@ -36,6 +36,10 @@ return [
     // exact, and the resulting failure is indistinguishable from a genuinely
     // wrong key — clients simply refuse to connect.
     'public_key' => trim((string) \App\Support\IDeskEnvironment::get('PUBLIC_KEY', '')),
+    // A public key filled in at container startup is not an operator pin.
+    'public_key_derived' => filter_var(env('IDESK_PUBLIC_KEY_DERIVED', false), FILTER_VALIDATE_BOOL),
+    'private_key_file' => (string) \App\Support\IDeskEnvironment::get('PRIVATE_KEY_FILE', ''),
+    'mounted_public_key' => (string) env('IDESK_MOUNTED_PUBLIC_KEY', ''),
 
     /*
     |--------------------------------------------------------------------------

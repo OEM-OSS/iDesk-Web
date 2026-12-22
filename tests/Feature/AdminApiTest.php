@@ -163,11 +163,14 @@ it('enables, disables, force-logs-out and deletes users', function () {
 
     $this->postJson("/api/v1/users/{$user->id}/disable", [], apiHeaders($rw))->assertOk();
     expect($user->fresh()->is_active)->toBeFalse();
+    $disabledVersion = $user->fresh()->browser_session_version;
+    expect($disabledVersion)->toHaveLength(32);
 
     $this->postJson("/api/v1/users/{$user->id}/enable", [], apiHeaders($rw))->assertOk();
     expect($user->fresh()->is_active)->toBeTrue();
 
     $this->postJson("/api/v1/users/{$user->id}/force-logout", [], apiHeaders($rw))->assertOk();
+    expect($user->fresh()->browser_session_version)->not->toBe($disabledVersion);
 
     $this->deleteJson("/api/v1/users/{$user->id}", [], apiHeaders($rw))->assertOk();
     expect(User::find($user->id))->toBeNull();

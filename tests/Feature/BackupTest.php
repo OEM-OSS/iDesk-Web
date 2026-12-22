@@ -8,12 +8,15 @@ use App\Models\User;
 use App\Services\Backups\BackupService;
 use App\Services\Backups\FtpTarget;
 use App\Services\Backups\S3Target;
+use App\Services\Backups\ServerRestore;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 
@@ -61,11 +64,23 @@ function swapAppKey(string $key): void
 beforeEach(function () {
     $this->dir = sys_get_temp_dir().'/idesk-backup-test-'.bin2hex(random_bytes(4));
     mkdir($this->dir.'/server-state', 0700, true);
-    file_put_contents($this->dir.'/server-state/id_ed25519', 'SECRET-KEY');
-    file_put_contents($this->dir.'/server-state/id_ed25519.pub', 'PUBLIC-KEY');
+    $pair = sodium_crypto_sign_keypair();
+    $this->privateKey = base64_encode(sodium_crypto_sign_secretkey($pair));
+    $this->publicKey = base64_encode(sodium_crypto_sign_publickey($pair));
+    file_put_contents($this->dir.'/server-state/id_ed25519', $this->privateKey);
+    file_put_contents($this->dir.'/server-state/id_ed25519.pub', $this->publicKey);
+    $peers = new PDO('sqlite:'.$this->dir.'/server-state/db_v2.sqlite3');
+    $peers->exec('CREATE TABLE peer (guid BLOB PRIMARY KEY NOT NULL, id TEXT UNIQUE NOT NULL,
+        uuid BLOB NOT NULL, pk BLOB NOT NULL, user BLOB, status INTEGER, info TEXT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) WITHOUT ROWID');
     config([
         'idesk.backups_path' => $this->dir.'/backups',
         'idesk.server_dir' => $this->dir.'/server-state',
+        'idesk.embedded_server' => false,
+        'idesk.public_key' => '',
+        'idesk.private_key_file' => '',
+        'idesk.public_key_derived' => false,
+        'idesk.mounted_public_key' => '',
     ]);
 });
 
@@ -90,7 +105,7 @@ it('writes one archive holding the database, the app key and the server files', 
         ->and(isset($tar['files/app_key']))->toBeTrue()
         ->and(isset($tar['files/idesk-server/id_ed25519']))->toBeTrue()
         ->and((string) $tar['files/app_key']->getContent())->toBe((string) config('app.key'))
-        ->and((string) $tar['files/idesk-server/id_ed25519']->getContent())->toBe('SECRET-KEY');
+        ->and((string) $tar['files/idesk-server/id_ed25519']->getContent())->toBe($this->privateKey);
 
     $manifest = $backup['manifest'];
     expect($manifest['format'])->toBe(1)
@@ -99,6 +114,7 @@ it('writes one archive holding the database, the app key and the server files', 
         ->and($manifest['tables'])->toHaveKey('migrations')
         ->and($manifest['tables'])->not->toHaveKey('cache')
         ->and($manifest['tables'])->not->toHaveKey('sessions')
+        ->and($manifest['tables'])->not->toHaveKey('pending_server_restores')
         ->and($manifest['files'])->toContain('idesk-server/id_ed25519.pub');
 });
 
@@ -121,6 +137,7 @@ it('restores every data table and stages the server files', function () {
 
     Setting::put('rdgen_url', 'before');
     $kept = User::create(['username' => 'kept', 'password' => 'x']);
+    $kept->forceFill(['remember_token' => 'previous-login', 'browser_session_version' => str_repeat('a', 32)])->save();
     $backup = $service->create();
 
     Setting::put('rdgen_url', 'after');
@@ -129,19 +146,141 @@ it('restores every data table and stages the server files', function () {
     User::create(['username' => 'later', 'password' => 'x']);
 
     $result = $service->restore($backup['path']);
+    $restored = User::findOrFail($kept->getKey());
+    $batch = DB::table('pending_server_restores')->sole()->batch;
 
     expect(Setting::get('rdgen_url'))->toBe('before')
         ->and(Setting::get('brand_new_key'))->toBeNull()
         ->and(User::where('username', 'kept')->exists())->toBeTrue()
+        ->and($restored->remember_token)->toBeNull()
+        ->and($restored->browser_session_version)->toHaveLength(32)->not->toBe(str_repeat('a', 32))
         ->and(User::where('username', 'later')->exists())->toBeFalse()
         ->and($result['rows'])->toBeGreaterThan(0)
         ->and($result['rekeyed'])->toBeFalse()
         ->and($result['files'])->toContain('id_ed25519')
         ->and($result['restart_needed'])->toBeTrue()
-        ->and($this->dir.'/server-state/id_ed25519.restore')->toBeFile()
-        ->and(file_get_contents($this->dir.'/server-state/id_ed25519.restore'))->toBe('SECRET-KEY')
+        ->and($this->dir.'/server-state/id_ed25519.restore')->not->toBeFile()
+        ->and(file_get_contents($this->dir.'/server-state/.idesk-restore-'.$batch.'/id_ed25519'))->toBe($this->privateKey)
         // The live file is never touched while the server may hold it open.
-        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe('SECRET-KEY');
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($this->privateKey);
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
+});
+
+it('restores a console-only archive without a server directory or pending batch', function () {
+    config(['idesk.server_dir' => '']);
+    $service = app(BackupService::class);
+    Setting::put('rdgen_url', 'saved');
+    $backup = $service->create();
+    Setting::put('rdgen_url', 'changed');
+
+    expect($service->restore($backup['path'])['restart_needed'])->toBeFalse()
+        ->and(Setting::get('rdgen_url'))->toBe('saved')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+});
+
+it('preflights the archive and deployment before changing console or server data', function (string $case, string $error) {
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $server = $this->dir.'/server-state';
+    $archive = new PharData($backup['path']);
+    $other = sodium_crypto_sign_keypair();
+    $otherPub = base64_encode(sodium_crypto_sign_publickey($other));
+
+    switch ($case) {
+        case 'private':
+            $archive->addFromString('files/idesk-server/id_ed25519', 'truncated');
+            break;
+        case 'seed':
+            $archive->addFromString('files/idesk-server/id_ed25519', base64_encode(str_repeat("\0", 64)));
+            break;
+        case 'public':
+            $archive->addFromString('files/idesk-server/id_ed25519.pub', $otherPub);
+            break;
+        case 'sqlite':
+            $archive->addFromString('files/idesk-server/db_v2.sqlite3', 'incomplete');
+            break;
+        case 'schema':
+            $otherDb = new PDO('sqlite:'.$this->dir.'/wrong.sqlite');
+            $otherDb->exec('CREATE TABLE peer (id TEXT)');
+            unset($otherDb);
+            $archive->addFile($this->dir.'/wrong.sqlite', 'files/idesk-server/db_v2.sqlite3');
+            break;
+        case 'destination':
+            config(['idesk.server_dir' => $this->dir.'/missing']);
+            break;
+        case 'legacy':
+            file_put_contents($server.'/db_v2.sqlite3.restore', 'old');
+            break;
+        case 'pin':
+            config(['idesk.public_key' => $otherPub]);
+            break;
+        case 'mount':
+            file_put_contents($this->dir.'/mounted', base64_encode(sodium_crypto_sign_secretkey($other)));
+            config(['idesk.private_key_file' => $this->dir.'/mounted']);
+            break;
+        case 'root-mount':
+            config(['idesk.private_key_file' => $this->dir.'/unreadable', 'idesk.mounted_public_key' => $otherPub]);
+            break;
+    }
+    unset($archive);
+    Setting::put('rdgen_url', 'live');
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, $error)
+        ->and(Setting::get('rdgen_url'))->toBe('live')
+        ->and(file_get_contents($server.'/id_ed25519'))->toBe($this->privateKey)
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse()
+        ->and(glob($server.'/.idesk-restore-*'))->toBe([]);
+})->with([
+    ['private', 'invalid server private key'],
+    ['seed', 'inconsistent server private key'],
+    ['public', 'keys do not match'],
+    ['sqlite', 'invalid server peer database'],
+    ['schema', 'invalid server peer database'],
+    ['destination', 'writable server directory'],
+    ['legacy', 'legacy .restore files'],
+    ['pin', 'IDESK_PUBLIC_KEY'],
+    ['mount', 'IDESK_PRIVATE_KEY_FILE'],
+    ['root-mount', 'IDESK_PRIVATE_KEY_FILE'],
+]);
+
+it('ignores orphan batches and verifies the entire committed batch before the first swap', function () {
+    $server = $this->dir.'/server-state';
+    $orphan = $server.'/.idesk-restore-'.bin2hex(random_bytes(16));
+    mkdir($orphan, 0700);
+    file_put_contents($orphan.'/id_ed25519', 'partial');
+    ServerRestore::adopt();
+    expect(file_get_contents($server.'/id_ed25519'))->toBe($this->privateKey);
+
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    config(['idesk.private_key_file' => $this->dir.'/unreadable', 'idesk.mounted_public_key' => $this->publicKey]);
+    $service->restore($backup['path']);
+    $dir = $server.'/.idesk-restore-'.DB::table('pending_server_restores')->sole()->batch;
+    $db = $dir.'/db_v2.sqlite3';
+    $bytes = file_get_contents($db);
+    config(['idesk.public_key' => 'new-deployment-pin']);
+    expect(fn () => ServerRestore::adopt())->toThrow(RuntimeException::class, 'IDESK_PUBLIC_KEY')
+        ->and($dir.'/id_ed25519')->toBeFile();
+    config(['idesk.public_key' => $this->publicKey]);
+    file_put_contents($db, 'partial');
+    expect(fn () => ServerRestore::adopt())->toThrow(RuntimeException::class, 'damaged server restore file')
+        ->and($dir.'/id_ed25519')->toBeFile()
+        ->and($dir.'/id_ed25519.pub')->toBeFile()
+        ->and(DB::table('pending_server_restores')->exists())->toBeTrue();
+
+    // Simulate a restart after the first rename. Finish without replaying
+    // either the orphan batch or the old SQLite recovery files.
+    file_put_contents($db, $bytes);
+    rename($dir.'/id_ed25519', $server.'/id_ed25519');
+    foreach (['-wal', '-shm', '-journal'] as $suffix) {
+        file_put_contents($server.'/db_v2.sqlite3'.$suffix, 'old');
+    }
+    ServerRestore::adopt();
+    ServerRestore::adopt();
+    expect(DB::table('pending_server_restores')->exists())->toBeFalse()
+        ->and(is_dir($dir))->toBeFalse()
+        ->and(file_get_contents($server.'/db_v2.sqlite3'))->toBe($bytes)
+        ->and(glob($server.'/db_v2.sqlite3-*'))->toBe([]);
 });
 
 it('re-keys encrypted values when the archive came from another app key', function () {
@@ -185,6 +324,8 @@ it('rolls back the database and leaves server files alone if a credential cannot
     expect(fn () => $service->restore($backup['path']))
         ->toThrow(RuntimeException::class, 'An encrypted backup value could not be restored.')
         ->and(Crypt::decryptString($book->fresh()->default_password_enc))->toBe('book-default')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse()
+        ->and(glob($this->dir.'/server-state/.idesk-restore-*'))->toBe([])
         ->and($this->dir.'/server-state/id_ed25519.restore')->not->toBeFile();
     $this->assertDatabaseHas('settings', ['key' => 'rdgen_url', 'value' => 'keep-after-rollback']);
     // The failed transaction also released the backup lock.
@@ -210,13 +351,21 @@ it('imports a legacy archive and stages its server identity in the configured di
     $service->delete($backup['name']);
 
     Setting::put('rdgen_url', 'changed');
-    file_put_contents($this->dir.'/server-state/id_ed25519', 'CURRENT-KEY');
+    $current = sodium_crypto_sign_keypair();
+    $currentKey = base64_encode(sodium_crypto_sign_secretkey($current));
+    $currentPublic = base64_encode(sodium_crypto_sign_publickey($current));
+    file_put_contents($this->dir.'/server-state/id_ed25519', $currentKey);
+    file_put_contents($this->dir.'/server-state/id_ed25519.pub', $currentPublic);
+    config(['idesk.public_key' => $currentPublic, 'idesk.public_key_derived' => true]);
     expect($service->import($archive, $name))->toBe($name)
         ->and($service->list()[0]['manifest']['app'])->toBe('cortendesk')
         ->and(Artisan::call('idesk:restore', ['backup' => $name, '--force' => true]))->toBe(0)
         ->and(Setting::get('rdgen_url'))->toBe('original')
-        ->and(file_get_contents($this->dir.'/server-state/id_ed25519.restore'))->toBe('SECRET-KEY')
-        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe('CURRENT-KEY');
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($currentKey)
+        ->and(Artisan::call('idesk:apply-server-restore'))->toBe(0)
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($this->privateKey)
+        ->and(file_get_contents($this->dir.'/server-state/id_ed25519.pub'))->toBe($this->publicKey)
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
 });
 
 it('keeps the old backup and restore commands and honours their existing lock', function () {
@@ -654,7 +803,7 @@ it('needs a host or bucket before copies can be turned on', function () {
 });
 
 it('backs up and restores from the Backups tab', function () {
-    backupAdmin();
+    $admin = backupAdmin();
     Setting::put('rdgen_url', 'before');
 
     $component = Livewire::test(BackupManager::class)->call('backupNow')->assertSet('notice.tone', 'success');
@@ -665,7 +814,8 @@ it('backs up and restores from the Backups tab', function () {
 
     expect(Setting::get('rdgen_url'))->toBe('before');
 
-    $component->call('delete', $name);
+    Auth::login($admin->fresh());
+    Livewire::test(BackupManager::class)->call('delete', $name);
     expect(app(BackupService::class)->list())->toBeEmpty();
 });
 

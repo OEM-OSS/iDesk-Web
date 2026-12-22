@@ -64,6 +64,12 @@ Test a permitted direct connection and a forced relay session after deployment.
 
 ## Upgrade, migration and rollback
 
+The first upgrade to browser session versioning signs existing browsers out
+once. Subsequent force-logouts and password resets revoke browser sessions
+on every storage driver. Restoring a backup also requires a new sign-in.
+Only a first installation marked as in progress may retry an empty SQLite
+database. A completed installation with missing data still fails closed.
+
 1. Record the old image digest, database credentials and actual volume names.
    Stop all writers. Retain an offline snapshot of the entire `/data` volume,
    the external database and any separately mounted keys, installers, server
@@ -103,9 +109,14 @@ Old `cortendesk:` Artisan commands remain aliases of `idesk:` commands.
 
 Use `php artisan idesk:backup --no-copy` to create a local archive or
 Settings → Backups to manage copies. Treat archives as secrets. Restore
-accepts both `idesk-backup-*.tar` and `cortendesk-backup-*.tar`. A restore
-replaces database contents and then stages embedded server files for the next
-restart. These are separate steps. Check the server link secret independently.
+accepts both `idesk-backup-*.tar` and `cortendesk-backup-*.tar`. Restore
+validates and stages server files in a private directory, then commits their
+digests with the console data. Restart the container to apply that batch before
+the servers start. For manual installations with `IDESK_SERVER_DIR`, stop both
+servers and run `php artisan idesk:apply-server-restore` before starting them.
+If startup detects loose `*.restore` files from an older version, keep the
+services stopped, move those files offline and verify the original snapshot.
+Repeat the restore from a known archive. Check the server link secret separately.
 Keep a full offline snapshot for rollback, including files outside the archive.
 
 ## Manual installation

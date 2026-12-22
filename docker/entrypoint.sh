@@ -95,6 +95,7 @@ esac
 # Normalised for the console's config, which reads it as a boolean.
 if [ "$EMBEDDED" = 1 ]; then export IDESK_EMBEDDED_SERVER=true; else export IDESK_EMBEDDED_SERVER=false; fi
 idesk_select_storage /data
+idesk_begin_install /data
 # A restarted container may have cached the previous paths or credentials.
 rm -f /app/bootstrap/cache/config.php
 if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
@@ -125,18 +126,6 @@ if [ "$EMBEDDED" = 1 ]; then
 
     mkdir -p "$RD_DIR"
 
-    # A restore (Settings -> Backups) stages the server's files beside the
-    # live ones rather than overwriting what hbbs has open. Swap them in now,
-    # before hbbs starts and before the key check below could generate a
-    # fresh pair over a restored one.
-    for _f in id_ed25519 id_ed25519.pub db_v2.sqlite3; do
-        if [ -f "$RD_DIR/$_f.restore" ]; then
-            mv -f "$RD_DIR/$_f.restore" "$RD_DIR/$_f"
-            [ "$_f" = db_v2.sqlite3 ] && rm -f "$RD_DIR/db_v2.sqlite3-wal" "$RD_DIR/db_v2.sqlite3-shm"
-            echo "[idesk] adopted restored $_f"
-        fi
-    done
-
     # A mounted key must agree with the current or restored identity.
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
         if [ ! -r "$IDESK_PRIVATE_KEY_FILE" ]; then
@@ -152,7 +141,7 @@ if [ "$EMBEDDED" = 1 ]; then
             idesk_error 'Mounted private key conflicts with the existing server identity.'
         fi
         if [ ! -s "$RD_DIR/id_ed25519" ]; then
-            printf '%s' "$_sk" > "$RD_DIR/id_ed25519"
+            idesk_write_private "$RD_DIR/id_ed25519" "$_sk"
             echo "[idesk] server private key taken from IDESK_PRIVATE_KEY_FILE"
         fi
         chmod 600 "$RD_DIR/id_ed25519"
@@ -181,7 +170,7 @@ if [ "$EMBEDDED" = 1 ]; then
         [ -n "$_sec" ] || idesk_error 'Key generator returned no private key.'
         # No trailing newline: the key is compared byte for byte, and hbbs
         # writes these files the same way.
-        printf '%s' "$_sec" > "$RD_DIR/id_ed25519"
+        idesk_write_private "$RD_DIR/id_ed25519" "$_sec"
         printf '%s' "$_pub" > "$RD_DIR/id_ed25519.pub"
         chmod 600 "$RD_DIR/id_ed25519"
         echo "[idesk] generated the server key pair in $RD_DIR"
@@ -211,8 +200,9 @@ if [ "$EMBEDDED" = 1 ]; then
     # the console over loopback through nginx.
     if [ -z "${IDESK_SERVER_SECRET:-}" ]; then
         if [ ! -s /data/.server_secret ]; then
-            php -r 'echo bin2hex(random_bytes(32));' > /data/.server_secret
-            chmod 600 /data/.server_secret
+            _new_secret="$(php -r 'echo bin2hex(random_bytes(32));')"
+            idesk_write_private /data/.server_secret "$_new_secret"
+            unset _new_secret
             echo "[idesk] generated the server link secret (persisted in the /data volume)"
         fi
         IDESK_SERVER_SECRET="$(cat /data/.server_secret)"
@@ -227,6 +217,13 @@ if [ "$EMBEDDED" = 1 ]; then
     if [ -n "${IDESK_PUBLIC_KEY:-}" ] && [ "$IDESK_PUBLIC_KEY" != "$_derived" ]; then
         idesk_error 'Advertised public key differs from this server identity. Check the mounted volume and IDESK_PUBLIC_KEY.'
     fi
+    # Record which key settings the operator supplied before filling defaults.
+    # A root-only private key mount can be checked by its public key in PHP.
+    IDESK_PUBLIC_KEY_DERIVED=0
+    IDESK_MOUNTED_PUBLIC_KEY=
+    if [ -z "${IDESK_PUBLIC_KEY:-}" ]; then IDESK_PUBLIC_KEY_DERIVED=1; fi
+    if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then IDESK_MOUNTED_PUBLIC_KEY="$_derived"; fi
+    export IDESK_PUBLIC_KEY_DERIVED IDESK_MOUNTED_PUBLIC_KEY
     export IDESK_PUBLIC_KEY="$_derived"
     # Older server images read only the legacy names.
     export CORTENDESK_CONSOLE_URL="$IDESK_CONSOLE_URL" CORTENDESK_SERVER_SECRET="$IDESK_SERVER_SECRET"
@@ -375,7 +372,9 @@ EOF
 # --- APP_KEY: use the env if provided, else generate once into /data --------
 if [ -z "${APP_KEY:-}" ]; then
     if [ ! -f /data/.app_key ]; then
-        php artisan key:generate --show > /data/.app_key
+        _new_key="$(php artisan key:generate --show)"
+        idesk_write_private /data/.app_key "$_new_key"
+        unset _new_key
         chown www-data:www-data /data/.app_key
         chmod 600 /data/.app_key
         echo "[idesk] generated APP_KEY (persisted in the /data volume)"
@@ -407,6 +406,14 @@ until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     echo "[idesk] waiting for database... ($tries)"
     sleep 5
 done
+
+# Only the committed database row selects a restore batch. Complete the
+# swaps before starting either daemon or caching the advertised public key.
+if [ "$EMBEDDED" = 1 ]; then
+    IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --no-interaction
+    IDESK_PUBLIC_KEY="$(tr -d ' \r\n' < "$RD_DIR/id_ed25519.pub")"
+    export IDESK_PUBLIC_KEY
+fi
 
 # First boot: create the admin account (no-op once any user exists).
 php artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
@@ -480,4 +487,5 @@ else
 fi
 echo "[idesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
 touch /data/.idesk-installed
+rm -f /data/.idesk-initializing
 exec supervisord -c /etc/supervisord.conf

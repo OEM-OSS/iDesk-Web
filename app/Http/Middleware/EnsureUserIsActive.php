@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,14 +18,15 @@ class EnsureUserIsActive
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if ($user && ! $user->is_active) {
-            Auth::guard('web')->logout();
+        if ($user && (! $user->is_active ||
+            $request->session()->get(User::BROWSER_SESSION) !== $user->browser_session_version)) {
+            Auth::guard('web')->logoutCurrentDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return redirect()->route('login')->withErrors([
-                'username' => __('messages.account_disabled'),
-            ]);
+            $login = redirect()->route('login');
+
+            return $user->is_active ? $login : $login->withErrors(['username' => __('messages.account_disabled')]);
         }
 
         return $next($request);

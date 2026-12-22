@@ -220,6 +220,7 @@ it('revokes existing sessions and client tokens on reset', function () {
     ]);
 
     expect(ClientToken::query()->where('user_id', $user->id)->count())->toBe(0);
+    expect($user->fresh()->browser_session_version)->toHaveLength(32);
 });
 
 it('enforces a minimum length on the new password', function () {

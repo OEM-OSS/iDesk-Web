@@ -10,6 +10,7 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Services\AppriseNotifications;
 use App\Services\ConnectionPath;
+use App\Support\DeviceUuid;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -154,10 +155,11 @@ class AuditController extends Controller
         }
 
         $alarm = null;
-        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, &$alarm) {
+        $reportedUuid = $request->input('uuid');
+        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, $reportedUuid, &$alarm) {
             $alarm = AlarmLog::create([
                 'rustdesk_id' => $id,
-                'uuid' => $this->clip((string) $request->input('uuid', '')),
+                'uuid' => is_string($reportedUuid) ? $this->clip($reportedUuid) : '',
                 'typ' => (int) $request->input('typ', 0),
                 'info' => $this->clipText((string) $request->input('info', '')),
                 'conn_id' => (int) $request->input('conn_id', 0) ?: null,
@@ -169,14 +171,27 @@ class AuditController extends Controller
             return $response;
         }
 
-        $notifications = app(AppriseNotifications::class);
+        // Keep the audit trail and the empty acknowledgement, even when a
+        // tokenless report is not eligible for an external notification.
+        $uuid = DeviceUuid::fromInput($reportedUuid);
+        if ($uuid === null || ! isset(AlarmLog::TYPES[$alarm->typ]) || $alarm->typ >= 100) {
+            return $response;
+        }
+
         $device = Device::query()->where('rustdesk_id', $id)->first();
+        if ($device === null || $device->status !== Device::STATUS_ACTIVE || ! DeviceUuid::matches($device->uuid, $uuid)) {
+            return $response;
+        }
+
+        $notifications = app(AppriseNotifications::class);
         $notifications->sendAfterResponse(
             'security.alarm',
             $alarm->englishTypeLabel(),
             'Device '.$id.' reported a security alarm.',
             'alarm:'.$alarm->id,
             $device,
+            // Keep the delivery linked to the individual alarm in the console.
+            cooldownSubject: 'device:'.$device->getKey().':type:'.$alarm->typ,
         );
 
         if ($alarm->typ === 1) {
@@ -186,6 +201,7 @@ class AuditController extends Controller
                 'Device '.$id.' reported more than 30 failed connection attempts.',
                 'device:'.$id,
                 $device,
+                cooldownSubject: 'device:'.$device->getKey(),
             );
         }
 

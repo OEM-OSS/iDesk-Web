@@ -91,7 +91,7 @@ jobs:
           fi
 
           server_ver="${REQUESTED_SERVER:-$(sed -n 's/^ARG SERVER_VERSION=//p' Dockerfile)}"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/test ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
             version="test-${GITHUB_SHA::12}"
             push_rolling=false
           fi
@@ -122,6 +122,19 @@ jobs:
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "server_version=$server_ver" >> "$GITHUB_OUTPUT"
+
+      - name: Load the candidate for the container test
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+          tags: idesk-local:restore-test
+
+      - name: Verify first boot, backup, restore and restart before publishing
+        timeout-minutes: 5
+        run: bash tests/container-restore.sh
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:

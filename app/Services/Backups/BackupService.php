@@ -4,6 +4,7 @@ namespace App\Services\Backups;
 
 use App\Models\Device;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\OidcService;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Cache\Lock;
@@ -55,10 +56,10 @@ class BackupService
     /** A backup file name: our prefix, a timestamp, an optional tag. Also what the download route accepts. */
     public const NAME_PATTERN = '/\A(?:idesk|cortendesk)-backup-(\d{8}-\d{6})(?:-[a-z0-9]{1,16})?\.tar\z/';
 
-    /** Per-process or per-request state, not data: neither backed up nor touched on restore. */
+    /** Transient and installation-local state excluded from the archive and table replacement. */
     public const SKIP_TABLES = [
         'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs',
-        'oidc_auth_requests', 'password_reset_tokens', 'password_resets',
+        'oidc_auth_requests', 'password_reset_tokens', 'password_resets', 'pending_server_restores',
     ];
 
     /** In the archive for the record; the live schema owns it on restore. */
@@ -455,6 +456,8 @@ class BackupService
         $work = $dir.'/.work-'.bin2hex(random_bytes(4));
 
         try {
+            // Before the restart a new dump would mix restored rows with the old server.
+            ServerRestore::ensureNonePending();
             $pkg = $work.'/pkg';
             if (! mkdir($pkg.'/db', 0700, true) || ! mkdir($pkg.'/files/'.self::SERVER_DIRS[self::APP], 0700, true)) {
                 throw new RuntimeException("Cannot write to {$dir}.");
@@ -580,7 +583,7 @@ class BackupService
     }
 
     /**
-     * idesk-hbbs keeps its peer database open in WAL mode, so a plain copy can miss
+     * If the peer database is open in WAL mode, a plain copy can miss
      * the last writes. SQLite's own VACUUM INTO produces a consistent snapshot;
      * fall back to a copy when the extension is missing.
      */
@@ -667,8 +670,10 @@ class BackupService
         $lock = $this->lock();
         $dir = $this->directory();
         $work = $dir.'/.restore-'.bin2hex(random_bytes(4));
+        $staged = null;
 
         try {
+            ServerRestore::ensureNonePending();
             $manifest = $this->readManifest($path);
 
             $live = $this->tables();
@@ -698,8 +703,20 @@ class BackupService
                     $members[] = 'files/'.$file;
                 }
             }
-            mkdir($work, 0700, true);
-            $this->openTar($path)->extractTo($work, $members, true);
+            $archive = $this->openTar($path);
+            foreach ($members as $member) {
+                if (! $archive[$member]->isFile() || $archive[$member]->isLink()) {
+                    throw new RuntimeException('The backup contains an invalid file type.');
+                }
+            }
+            if (! mkdir($work, 0700, true) || ! $archive->extractTo($work, $members)) {
+                throw new RuntimeException('Could not extract the backup.');
+            }
+            foreach ($members as $member) {
+                if (! is_file($work.'/'.$member) || is_link($work.'/'.$member) || ! is_readable($work.'/'.$member)) {
+                    throw new RuntimeException('The backup contains an unreadable or invalid file.');
+                }
+            }
             $oldKey = trim((string) file_get_contents($work.'/files/app_key'));
             if ($oldKey === '') {
                 throw new RuntimeException('The backup has no application key.');
@@ -710,6 +727,16 @@ class BackupService
 
             $result = ['tables' => 0, 'rows' => 0, 'rekeyed' => $rekey !== null, 'files' => [], 'restart_needed' => false, 'dropped_columns' => [], 'app_version' => (string) ($manifest['app_version'] ?? '')];
 
+            // Validate each stream with bounded memory before locking the live tables.
+            foreach ($restore as $table) {
+                if (iterator_count($this->readRows("{$work}/db/{$table}.ndjson.gz")) !== $manifest['tables'][$table]) {
+                    throw new RuntimeException('The restored row count does not match the backup manifest.');
+                }
+            }
+            $staged = ServerRestore::prepare($work.'/'.$serverPath);
+            $result['files'] = $staged?->names() ?? [];
+            $result['restart_needed'] = $staged !== null;
+
             $connection = DB::connection();
             Schema::disableForeignKeyConstraints();
             if ($connection->getDriverName() === 'sqlite') {
@@ -719,7 +746,7 @@ class BackupService
             }
 
             try {
-                $connection->transaction(function () use ($live, $restore, $manifest, $work, $rekey, &$result) {
+                $connection->transaction(function () use ($live, $restore, $manifest, $work, $rekey, $staged, &$result) {
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
                         DB::table($table)->delete();
                     }
@@ -771,13 +798,13 @@ class BackupService
                             $result['dropped_columns'][$table] = array_keys($dropped);
                         }
                     }
+                    User::revokeRestoredBrowserSessions();
+                    $staged?->record();
                 });
+                $staged = null; // The committed batch now belongs to the startup process.
             } finally {
                 Schema::enableForeignKeyConstraints();
             }
-
-            $result['files'] = $this->stageFiles($work.'/'.$serverPath);
-            $result['restart_needed'] = $result['files'] !== [];
 
             // Anything memoised from the old rows is stale now.
             Device::flushOnlineWindowCache();
@@ -785,6 +812,9 @@ class BackupService
 
             return $result;
         } finally {
+            // A lost acknowledgement during COMMIT leaves its outcome
+            // uncertain. Never erase a batch that may already be committed.
+            $staged?->discardIfUncommitted();
             $this->removeTree($work);
             $lock->release();
         }
@@ -851,36 +881,6 @@ class BackupService
         }
 
         return $key;
-    }
-
-    /**
-     * The embedded server's files are not overwritten while idesk-hbbs may hold
-     * them open. They are staged beside the originals as `<name>.restore`
-     * and the container entrypoint swaps them in on the next start.
-     *
-     * @return list<string> names staged
-     */
-    private function stageFiles(string $dir): array
-    {
-        $server = (string) config('idesk.server_dir');
-        if ($server === '' || ! is_dir($server) || ! is_writable($server)) {
-            return [];
-        }
-
-        $staged = [];
-        foreach (self::SERVER_FILES as $name) {
-            $source = $dir.'/'.$name;
-            if (! is_file($source)) {
-                continue;
-            }
-            if (! @copy($source, $server.'/'.$name.'.restore')) {
-                throw new RuntimeException("Could not stage {$name} into {$server}.");
-            }
-            @chmod($server.'/'.$name.'.restore', $name === 'id_ed25519.pub' ? 0644 : 0600);
-            $staged[] = $name;
-        }
-
-        return $staged;
     }
 
     // ---- helpers ----------------------------------------------------------

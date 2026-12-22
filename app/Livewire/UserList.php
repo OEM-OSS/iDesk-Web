@@ -245,7 +245,12 @@ class UserList extends Component
             }
             $user = User::findOrFail($this->editing);
             $previousRoleId = $user->role_id;
-            $user->update($validated);
+            $user->fill($validated);
+            if ($user->isDirty('password') || ($user->isDirty('is_active') && ! $user->is_active)) {
+                $user->revokeAllAccess();
+            } else {
+                $user->save();
+            }
         } else {
             $user = User::create($validated);
         }

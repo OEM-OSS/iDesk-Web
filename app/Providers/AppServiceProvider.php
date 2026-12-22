@@ -13,14 +13,17 @@ use App\Models\AuditFileTransfer;
 use App\Models\ClientToken;
 use App\Models\ConsoleAudit;
 use App\Models\LoginLog;
+use App\Models\User;
 use App\Services\FileHealthProbeLimiter;
 use App\Services\HbbrConsole;
 use App\Services\HbbsConsole;
 use App\Services\SocketTcpProbe;
 use App\Support\AuditLogStream;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -63,6 +66,14 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->streamAuditRecords();
+
+        // Includes SSO, invitation, second factor and remember-me logins.
+        // Never refresh the marker on an ordinary authenticated request.
+        Event::listen(Login::class, static function (Login $event) {
+            if ($event->guard === 'web' && $event->user instanceof User) {
+                session()->put(User::BROWSER_SESSION, $event->user->browser_session_version);
+            }
+        });
 
         // Heartbeat, sysinfo and audit posts from RustDesk clients. A device
         // heartbeats every 15 s, every 3 s during a session (20 a minute), so

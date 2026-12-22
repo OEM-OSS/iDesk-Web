@@ -38,6 +38,20 @@ idesk_import_settings() {
     unset _new _old _prior _current _suffix
 }
 
+# Keep partial key material out of the live path even if the process dies.
+idesk_write_private() (
+    umask 077
+    _temp=$(mktemp "$1.tmp.XXXXXX") || exit 1
+    trap 'rm -f "$_temp"' EXIT
+    printf '%s' "$2" > "$_temp" && [ -s "$_temp" ] && mv -f "$_temp" "$1"
+)
+
+idesk_begin_install() {
+    if [ "$_new_sqlite" = 1 ]; then
+        idesk_write_private "$1/.idesk-initializing" "$EMBEDDED:$DB_DATABASE"
+    fi
+}
+
 idesk_select_storage() {
     _root=$1
     case "${IDESK_INSTALL_MODE:-auto}" in
@@ -46,6 +60,7 @@ idesk_select_storage() {
     esac
 
     _resume=0
+    _new_sqlite=0
     if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
         [ -e "$_root/.server_secret" ] || [ -e "$_root/.idesk-installed" ]; then
         _resume=1
@@ -59,10 +74,26 @@ idesk_select_storage() {
             fi
         fi
         export DB_DATABASE
+        # Only an explicitly marked, uncompleted install can resume with
+        # an empty DB. Never infer this from a missing file on an old volume.
+        _marker="$_root/.idesk-initializing"
+        if [ -e "$_marker" ] || [ -L "$_marker" ]; then
+            [ -f "$_marker" ] && [ ! -L "$_marker" ] &&
+                [ "$(cat "$_marker")" = "$EMBEDDED:$DB_DATABASE" ] ||
+                idesk_error 'Incomplete installation differs from this configuration. Check the mounted volume.'
+        fi
         if [ -s "$DB_DATABASE" ]; then
             _resume=1
+        elif [ -f "$_marker" ] && [ "${IDESK_INSTALL_MODE:-auto}" = auto ] &&
+            [ ! -e "$_root/.idesk-installed" ] && [ ! -e "$_root/cortendesk.sqlite" ] &&
+            [ ! -e "$_root/rustdesk" ] && [ ! -e "$_root/idesk-server/db_v2.sqlite3" ] &&
+            [ ! -e "$_root/idesk-server/policy_snapshot.json" ] && [ ! -L "$DB_DATABASE" ]; then
+            _resume=0
         elif [ "$_resume" = 1 ] || [ -e "$_root/cortendesk.sqlite" ] || [ -e "$_root/idesk.sqlite" ]; then
             idesk_error 'Existing installation has no usable SQLite database. Check DB_DATABASE and the mounted volume.'
+        elif [ ! -e "$DB_DATABASE" ] && [ ! -L "$DB_DATABASE" ] &&
+            [ ! -e "$_root/rustdesk" ] && [ ! -e "$_root/idesk-server" ]; then
+            _new_sqlite=1
         fi
     fi
     if [ "$_resume" = 1 ] && [ -z "${APP_KEY:-}" ] && [ ! -s "$_root/.app_key" ]; then
@@ -91,8 +122,14 @@ idesk_select_storage() {
         [ "$IDESK_SERVER_SECRET" != "$(cat "$_root/.server_secret")" ]; then
         idesk_error 'Server link secret differs from the persisted value. Verify the original deployment.'
     fi
+    # Old versions wrote partial copies directly under these names. They
+    # carry no proof that the corresponding console transaction committed.
+    for _file in id_ed25519 id_ed25519.pub db_v2.sqlite3; do
+        if [ -e "$RD_DIR/$_file.restore" ] || [ -L "$RD_DIR/$_file.restore" ]; then
+            idesk_error 'Unverified legacy .restore files found. Preserve them offline, check the original snapshot and restore again from the archive.'
+        fi
+    done
     _private="$RD_DIR/id_ed25519"
-    if [ -f "$_private.restore" ]; then _private="$_private.restore"; fi
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
         [ -s "$IDESK_PRIVATE_KEY_FILE" ] && [ -r "$IDESK_PRIVATE_KEY_FILE" ] ||
             idesk_error 'Check IDESK_PRIVATE_KEY_FILE.'
@@ -112,10 +149,10 @@ idesk_select_storage() {
             idesk_error 'Advertised public key does not match this installation.'
         fi
     elif [ "$_resume" = 1 ] || [ -n "${IDESK_PUBLIC_KEY:-}" ] || [ -e "$RD_DIR/id_ed25519.pub" ] ||
-        [ -e "$RD_DIR/db_v2.sqlite3" ] || [ -e "$RD_DIR/db_v2.sqlite3.restore" ] || [ -e "$RD_DIR/policy_snapshot.json" ]; then
+        [ -e "$RD_DIR/db_v2.sqlite3" ] || [ -e "$RD_DIR/policy_snapshot.json" ]; then
         idesk_error 'Missing server identity. Restore the previous key or specify IDESK_PRIVATE_KEY_FILE.'
     fi
-    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ] && [ ! -s "$RD_DIR/db_v2.sqlite3.restore" ]; then
+    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ]; then
         idesk_error 'Missing peer database on upgrade. Check the mounted server directory.'
     fi
 }

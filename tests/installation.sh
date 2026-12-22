@@ -33,6 +33,26 @@ reject() {
     case_name=empty-upgrade
     reject idesk_select_storage "$root"
 )
+(
+    fresh="$root/fresh"
+    mkdir "$fresh"
+    idesk_select_storage "$fresh"
+    idesk_begin_install "$fresh"
+    [ -s "$fresh/.idesk-initializing" ]
+    idesk_write_private "$fresh/.server_secret" link
+    idesk_select_storage "$fresh"
+    idesk_write_private "$fresh/.app_key" original
+    touch "$DB_DATABASE"
+    idesk_select_storage "$fresh"
+    [ "$(cat "$fresh/.app_key")" = original ]
+    case_name=interrupted-wrong-path
+    DB_DATABASE="$fresh/different.sqlite" reject idesk_select_storage "$fresh"
+    case_name=interrupted-upgrade
+    IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$fresh"
+    touch "$fresh/.idesk-installed"
+    case_name=completed-without-database
+    reject idesk_select_storage "$fresh"
+)
 printf db > "$root/cortendesk.sqlite"
 case_name=missing-app-key
 reject idesk_select_storage "$root"
@@ -51,6 +71,12 @@ head -c 64 /dev/zero | base64 | tr -d '\n' > "$root/rustdesk/id_ed25519"
     reject idesk_select_storage "$root"
 )
 printf peers > "$root/rustdesk/db_v2.sqlite3"
+for item in id_ed25519 id_ed25519.pub db_v2.sqlite3; do
+    printf partial > "$root/rustdesk/$item.restore"
+    case_name=unverified-legacy-restore
+    reject idesk_select_storage "$root"
+    rm "$root/rustdesk/$item.restore"
+done
 (
     IDESK_INSTALL_MODE=upgrade
     export CORTENDESK_RUSTDESK_DIR="$root/rustdesk"
