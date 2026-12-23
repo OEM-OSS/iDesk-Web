@@ -6,6 +6,8 @@ use App\Contracts\HealthProbeLimiter;
 use App\Contracts\IdServerConsole;
 use App\Contracts\RelayConsole;
 use App\Contracts\TcpProbe;
+use App\Http\Middleware\RequireEmailAddress;
+use App\Http\Middleware\RequireTwoFactor;
 use App\Models\AlarmLog;
 use App\Models\ApiToken;
 use App\Models\AuditConnection;
@@ -27,6 +29,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -67,6 +70,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->streamAuditRecords();
+
+        // Livewire verifies the snapshot and restores each component's original
+        // route before running these checks, including for bundled requests.
+        Livewire::addPersistentMiddleware([
+            RequireTwoFactor::class,
+            RequireEmailAddress::class,
+        ]);
 
         // Includes SSO, invitation, second factor and remember-me logins.
         // Never refresh the marker on an ordinary authenticated request.

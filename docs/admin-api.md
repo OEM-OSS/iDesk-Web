@@ -60,6 +60,12 @@ A delegated creator can manage a newly created empty device group. Existing
 groups require a separate grant. With `remove_from_address_books=true`,
 deleting a device removes entries only from books the operator can edit.
 
+When a user group grants access to shared address books, a delegated
+operator can change membership only if they can manage the rules of every
+affected book. Both the operator and their token need `address_book:rw`,
+and the operator needs full access to each book. Existing device group
+restrictions also apply.
+
 An add-only grant can allow `POST /address-books/{addressBook}/peers`
 for selected shared books without granting general read or edit access.
 

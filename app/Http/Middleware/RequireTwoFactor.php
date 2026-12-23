@@ -21,6 +21,12 @@ class RequireTwoFactor
 {
     public function handle(Request $request, Closure $next): Response
     {
+        // AppServiceProvider reapplies this middleware to the verified page
+        // route before Livewire calls any component method.
+        if (LivewireRequest::isComponentUpdate($request)) {
+            return $next($request);
+        }
+
         $user = $request->user();
 
         // SSO sessions are exempt (PLAN D3): the identity provider performed
@@ -32,7 +38,8 @@ class RequireTwoFactor
             return $next($request);
         }
 
-        if ($user && ! $user->hasTwoFactorEnabled() && self::isRequiredFor($user) && ! $this->isAllowed($request)) {
+        if ($user && ! $user->hasTwoFactorEnabled() && self::isRequiredFor($user)
+            && ! $request->routeIs('account.two-factor', 'logout')) {
             return redirect()->route('account.two-factor')->with(
                 'twofactor_enforced',
                 __('messages.twofactor_required_setup'),
@@ -55,16 +62,5 @@ class RequireTwoFactor
 
         // Per-role enforcement (PLAN B6 deferred this to D4's roles table).
         return (bool) $user->role?->require_two_factor;
-    }
-
-    /** Routes an un-enrolled user may still reach so they can enroll/leave. */
-    private function isAllowed(Request $request): bool
-    {
-        // Livewire component round-trips (the setup wizard talks over these).
-        if (LivewireRequest::isComponentUpdate($request)) {
-            return true;
-        }
-
-        return $request->routeIs('account.two-factor', 'logout');
     }
 }

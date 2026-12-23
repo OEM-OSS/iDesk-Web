@@ -318,6 +318,37 @@ it('creates a user group and manages membership (happy) and denies without rw', 
     $this->postJson('/api/v1/user-groups', ['name' => 'Nope'], apiHeaders($r))->assertForbidden();
 });
 
+it('requires authority over every shared book when a delegate changes group membership', function () {
+    $rights = ['token' => 'rw', 'group' => 'rw', 'address_book' => 'rw'];
+    $role = Role::create(['name' => 'Group manager', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $member = User::factory()->create();
+    $group = UserGroup::create(['name' => 'Project']);
+    $mine = AddressBook::create(['name' => 'Mine', 'owner_user_id' => $actor->id]);
+    $other = AddressBook::create(['name' => 'Other', 'owner_user_id' => $member->id]);
+    foreach ([$mine, $other] as $book) {
+        $book->rules()->create([
+            'subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+        ]);
+    }
+    $grant = $other->rules()->create([
+        'subject_type' => 'user', 'subject_id' => $actor->id, 'permission' => AddressBookRule::PERM_READ_WRITE,
+    ]);
+    $url = "/api/v1/user-groups/{$group->id}/members";
+    $body = ['user_id' => $member->id];
+    $headers = apiHeaders(apiTokenPlain($rights, $actor));
+    $limited = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+
+    $this->postJson($url, $body, $headers)->assertForbidden();
+    $grant->update(['permission' => AddressBookRule::PERM_FULL]);
+    $this->postJson($url, $body, $limited)->assertForbidden();
+    expect($member->userGroupIds())->toBe([]);
+    $this->postJson($url, $body, $headers)->assertOk();
+    $grant->delete();
+    $this->deleteJson($url, $body, $headers)->assertForbidden();
+    expect($member->userGroupIds())->toBe([$group->id]);
+});
+
 // ------------------------------------------------------ device groups -------
 
 it('creates a device group and adds a device member (happy) and denies without rw', function () {

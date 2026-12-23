@@ -2,6 +2,8 @@
 
 use App\Livewire\InvitationManager;
 use App\Mail\UserInvitation;
+use App\Models\AddressBook;
+use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\DeviceGroup;
 use App\Models\Invitation;
@@ -348,6 +350,24 @@ it('honours an invitation issued by a delegated user-manager', function () {
 
     expect($created)->not->toBeNull()
         ->and($created->is_admin)->toBeFalse();
+});
+
+it('rechecks shared book grants added between invitation and redemption', function () {
+    $role = Role::create(['name' => 'Helpdesk', 'permissions' => Role::normalizePermissions(['user' => 'rw'])]);
+    $manager = User::factory()->create(['role_id' => $role->id]);
+    $group = UserGroup::create(['name' => 'Staff']);
+    [$invitation, $plain] = seedInvitation($manager, ['user_group_ids' => [$group->id]]);
+    $book = AddressBook::create(['name' => 'Staff book', 'owner_user_id' => $manager->id]);
+    $book->rules()->create([
+        'subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+    ]);
+
+    $this->post(route('invite.accept', $plain), [
+        'password' => 'a-good-password',
+        'password_confirmation' => 'a-good-password',
+    ])->assertForbidden();
+    expect($invitation->fresh()->accepted_at)->toBeNull()
+        ->and(User::where('username', $invitation->username)->exists())->toBeFalse();
 });
 
 it('voids an invitation when its issuer loses the authority behind it', function () {

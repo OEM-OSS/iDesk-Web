@@ -29,6 +29,12 @@ class RequireEmailAddress
 {
     public function handle(Request $request, Closure $next): Response
     {
+        // Defer the shared endpoint to Livewire's persistent middleware,
+        // which runs this check against the verified page route.
+        if (LivewireRequest::isComponentUpdate($request)) {
+            return $next($request);
+        }
+
         $user = $request->user();
 
         if ($request->session()->get(OidcService::SESSION_PROVIDER)) {
@@ -38,7 +44,7 @@ class RequireEmailAddress
         if ($user
             && trim((string) $user->email) === ''
             && LoginEmailVerification::isActive()
-            && ! $this->isAllowed($request)) {
+            && ! $request->routeIs('account', 'account.two-factor', 'logout')) {
             return redirect()->route('account')->with(
                 'email_required',
                 __('messages.email_required'),
@@ -46,15 +52,5 @@ class RequireEmailAddress
         }
 
         return $next($request);
-    }
-
-    /** Screens a user without an address may still reach, so they can fix it. */
-    private function isAllowed(Request $request): bool
-    {
-        if (LivewireRequest::isComponentUpdate($request)) {
-            return true;
-        }
-
-        return $request->routeIs('account', 'account.two-factor', 'logout');
     }
 }

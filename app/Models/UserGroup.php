@@ -46,6 +46,52 @@ class UserGroup extends Model
     }
 
     /**
+     * Membership delegates both folder visibility and shared book access.
+     * Changing who benefits from a book rule requires the same authority
+     * as editing the rule, even if that rule only grants read access.
+     *
+     * @param  array<int, mixed>  $ids
+     * @return array<int, int>
+     */
+    public static function grantableIds(User $actor, array $ids, ?ApiToken $token = null): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === [] || $actor->is_admin) {
+            return $ids;
+        }
+
+        $folders = $actor->accessibleDeviceGroupIds();
+        $ids = self::whereIn('id', $ids)->get()
+            ->filter(fn (self $group) => array_diff($group->grantedDeviceGroupIds(), $folders) === [])
+            ->values()->modelKeys();
+        if ($ids === []) {
+            return [];
+        }
+
+        // Check all affected books, including those invisible to this actor.
+        // Load every rule so permissionFor() sees the actor's own grants too.
+        $books = AddressBook::where('is_personal', false)
+            ->whereHas('rules', fn ($q) => $q->where('subject_type', 'group')->whereIn('subject_id', $ids))
+            ->with('rules')
+            ->get(['id', 'owner_user_id', 'is_personal']);
+        if ($books->isEmpty()) {
+            return $ids;
+        }
+
+        $canManage = $actor->consoleAllows('address_book', 'rw')
+            && ($token === null || $token->allows('address_book', 'rw'));
+        $memberships = $canManage ? $actor->userGroupIds() : [];
+        foreach ($books as $book) {
+            if ($canManage && $book->permissionFor($actor, $memberships) >= AddressBookRule::PERM_FULL) {
+                continue;
+            }
+            $ids = array_diff($ids, $book->rules->where('subject_type', 'group')->pluck('subject_id')->all());
+        }
+
+        return array_values($ids);
+    }
+
+    /**
      * User-group ids "accessed from" this group (PLAN B4): user groups whose
      * members may see THIS group's members. Stored as group_accesses rows with
      * accessor = each of those groups, target = this group.

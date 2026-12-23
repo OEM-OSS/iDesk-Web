@@ -51,31 +51,16 @@ trait AuthorizesConsole
     }
 
     /**
-     * Drop any user group whose membership would grant device groups the actor
-     * cannot see (PLAN D4).
-     *
-     * Without this, the device-group clamp above is trivially bypassed: user
-     * groups carry folder grants of their own, so ticking "Finance staff"
-     * achieves exactly what ticking the Finance folder is refused for.
+     * Apply the same membership checks as the admin API and invitation redemption.
      *
      * @param  array<int,mixed>  $ids
      * @return array<int,int>
      */
     protected function grantableUserGroupIds(array $ids): array
     {
-        $ids = array_values(array_unique(array_map('intval', $ids)));
-
         $actor = auth()->user();
-        if ($actor?->is_admin || $ids === []) {
-            return $ids;
-        }
 
-        $allowed = $actor?->accessibleDeviceGroupIds() ?? [];
-
-        return UserGroup::whereIn('id', $ids)->get()
-            ->filter(fn (UserGroup $group) => array_diff($group->grantedDeviceGroupIds(), $allowed) === [])
-            ->map(fn (UserGroup $group) => (int) $group->id)
-            ->values()->all();
+        return $actor ? UserGroup::grantableIds($actor, $ids) : [];
     }
 
     /**

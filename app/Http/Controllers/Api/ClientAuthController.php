@@ -64,7 +64,7 @@ class ClientAuthController extends Controller
     /** Wrong codes one prompt takes before the password step must be redone. */
     private const CHALLENGE_TRIES = 5;
 
-    /** Code attempts per account and address per minute, as on the console. */
+    /** Five password failures per account, or code failures per account and address. */
     private const MAX_PER_ACCOUNT = 5;
 
     private const DECAY = 60;
@@ -97,13 +97,53 @@ class ClientAuthController extends Controller
             return $this->verifyCode($request);
         }
 
-        $username = (string) $request->input('username', '');
-        $password = (string) $request->input('password', '');
+        $username = $request->input('username');
+        $password = $request->input('password');
+        if (! is_string($username) || mb_strlen($username) > 255 || ! is_string($password)) {
+            return response()->json(['error' => 'Wrong credentials']);
+        }
+
         $user = User::forLogin($username);
-        $ok = $user !== null
-            && $user->is_active
-            && $password !== ''
-            && Hash::check($password, $user->password);
+        // The route still limits each IP. Share this budget across addresses
+        // and spellings of one account. Unknown names get the same responses.
+        $key = 'client-password:'.($user ? 'id:'.$user->id : 'name:'.hash('sha256', mb_strtolower($username)));
+        // Serialize the check and counter update even on the image's file cache.
+        $lock = Cache::lock('check:'.$key, 10);
+        if (! $lock->get()) {
+            return response()->json(['error' => 'Too many attempts. Try again in 1 second.']);
+        }
+        try {
+            if (RateLimiter::tooManyAttempts($key, self::MAX_PER_ACCOUNT)) {
+                if (Cache::add('alarm-raised:'.sha1($key), true, self::ALARM_COOLDOWN)) {
+                    AlarmLog::console(AlarmLog::TYP_BRUTE_FORCE, [
+                        'ip' => $request->ip(),
+                        'username' => $username,
+                        'step' => 'client-password',
+                        'attempts' => self::MAX_PER_ACCOUNT,
+                        'window' => self::DECAY.'s',
+                    ]);
+                }
+
+                return response()->json(['error' => 'Too many attempts. Try again in '.RateLimiter::availableIn($key).' seconds.']);
+            }
+
+            if ($user && $user->is_active) {
+                $ok = $password !== '' && Hash::check($password, $user->password);
+            } else {
+                // Use the configured password cost on an unknown or disabled account too.
+                $ok = false;
+                if ($password !== '') {
+                    Hash::make(Str::random(32));
+                }
+            }
+            if ($ok) {
+                RateLimiter::clear($key);
+            } else {
+                RateLimiter::hit($key, self::DECAY);
+            }
+        } finally {
+            $lock->release();
+        }
 
         $this->log($request, $username, $ok ? $user : null, $ok);
 

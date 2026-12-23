@@ -61,7 +61,7 @@ class ApiTokenCan
 
         if ((! $addOnly && ! $token->allows($resource, $level))
             || ! $token->user->consoleAllows($resource, $level)
-            || ! $this->allowsTarget($request, $token->user, $level)) {
+            || ! $this->allowsTarget($request, $token, $level)) {
             AuditLogStream::apiToken($request, $token, $resource, $level, 403);
 
             return response()->json([
@@ -81,8 +81,9 @@ class ApiTokenCan
     }
 
     /** The token matrix never widens the current owner's console scope. */
-    private function allowsTarget(Request $request, User $actor, string $level): bool
+    private function allowsTarget(Request $request, ApiToken $token, string $level): bool
     {
+        $actor = $token->user;
         $user = $request->route('user');
         if ($user !== null && $level === 'rw' && ! $actor->is_admin) {
             return $user instanceof User && ! $user->is_admin && $user->role_id === null;
@@ -114,7 +115,7 @@ class ApiTokenCan
             }
             $group = $request->route('userGroup');
             if ($group !== null && $level === 'rw') {
-                return $group instanceof UserGroup && ! array_diff($group->grantedDeviceGroupIds(), $actor->accessibleDeviceGroupIds());
+                return $group instanceof UserGroup && UserGroup::grantableIds($actor, [$group->id], $token) !== [];
             }
         }
 
