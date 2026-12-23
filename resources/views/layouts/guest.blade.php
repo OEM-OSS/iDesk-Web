@@ -32,7 +32,6 @@
                     <div class="text-center mt-3">
                         <p class="rd-auth-note">
                             {{ __('nav.auth_footer', ['year' => now()->year]) }}
-                            · <x-distribution-links />
                         </p>
                     </div>
                 </div>

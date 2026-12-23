@@ -180,16 +180,8 @@
 
     </div>
 
-    <div class="rd-sidebar-foot">
-        @if (is_file(public_path('idesk-license.txt')))
-            <a href="{{ url('/idesk-license.txt') }}" target="_blank" rel="noopener" class="rd-nav-link rd-sidebar-feedback"
-               aria-label="{{ __('nav.about_license') }}">
-                <i class="ri-file-text-line"></i>
-                <span>{{ __('nav.about_license') }}</span>
-            </a>
-        @endif
-
-        @if ($canSettings)
+    @if ($canSettings)
+        <div class="rd-sidebar-foot">
             @php
                 $rdUpgrade = \App\Support\UpdateChecker::upgradeAvailable();
                 // The console has no health probe of its own, so the status line
@@ -217,6 +209,6 @@
                     <span class="rd-shell-badge">{{ __('nav.latest_release', ['version' => $rdUpgrade]) }}</span>
                 @endif
             </div>
-        @endif
-    </div>
+        </div>
+    @endif
 </div>

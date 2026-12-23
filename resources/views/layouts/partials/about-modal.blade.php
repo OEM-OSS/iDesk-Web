@@ -34,11 +34,6 @@
                         @endif
                     </div>
                 @endif
-
-                <div class="rd-about-foot">
-                    <x-distribution-links />
-                    <p>{{ __('nav.about_copyright', ['year' => now()->year, 'author' => 'Marc Pope']) }}</p>
-                </div>
             </div>
         </div>
     </div>

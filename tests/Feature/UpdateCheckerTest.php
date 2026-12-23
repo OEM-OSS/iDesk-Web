@@ -168,8 +168,9 @@ it('shows the About dialog with version, release date and status', function () {
         ->and($html)->toContain('Released November 5, 2026')
         ->and($html)->not->toContain('Release notes for')
         ->and($html)->not->toContain('github.com')
-        ->and($html)->toContain('Marc Pope')
-        ->and($html)->toContain('AGPL-3.0 license')
+        ->and($html)->not->toContain('Marc Pope')
+        ->and($html)->not->toContain('CortenDesk')
+        ->and($html)->not->toContain('AGPL-3.0')
         ->and($html)->not->toContain('A new version is available');
 });
 

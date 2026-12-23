@@ -25,7 +25,6 @@
 :root {
     /* Shell metrics. */
     --rd-topbar-height: 70px;
-    --rd-sidebar-foot-height: 106px;
     --rd-sidebar-width: 240px;
     --rd-sidebar-width-sm: 70px;
     --rd-nav-font-size: 0.875rem;
@@ -971,7 +970,8 @@ textarea.form-control {
     z-index: 1000;
     width: var(--rd-sidebar-width);
     min-width: var(--rd-sidebar-width);
-    padding-bottom: var(--rd-sidebar-foot-height);
+    display: flex;
+    flex-direction: column;
     background: var(--rd-shell-bg);
     border-right: 1px solid var(--bs-border-color);
     box-shadow: var(--bs-box-shadow);
@@ -1021,10 +1021,10 @@ textarea.form-control {
     color: var(--rd-shell-ink);
 }
 
-/* The menu scrolls on its own when it is taller than the window. The logo
-   above it is one topbar-height tall, hence the subtraction. */
+/* Use the space between the logo and the optional, wrapping version row. */
 .rd-sidebar-scroll {
-    height: calc(100% - var(--rd-topbar-height));
+    flex: 1;
+    min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: thin;
@@ -1221,24 +1221,8 @@ html[data-rd-sidebar="condensed"] .rd-sidebar-logo .rd-logo-sm {
 }
 
 html[data-rd-sidebar="condensed"] .rd-nav-title,
-html[data-rd-sidebar="condensed"] .rd-sidebar-version,
-html[data-rd-sidebar="condensed"] .rd-sidebar-feedback span,
-html[data-rd-sidebar="condensed"] .rd-sidebar-feedback-ext {
-    display: none;
-}
-
-/* Icons only: the footer keeps just the heart, centred like the menu icons. */
-html[data-rd-sidebar="condensed"] {
-    --rd-sidebar-foot-height: 58px;
-}
-
 html[data-rd-sidebar="condensed"] .rd-sidebar-foot {
-    padding: 8px 10px;
-}
-
-html[data-rd-sidebar="condensed"] .rd-sidebar-foot .rd-sidebar-feedback {
-    justify-content: center;
-    padding: 9px 0;
+    display: none;
 }
 
 html[data-rd-sidebar="condensed"] .rd-nav .collapse,

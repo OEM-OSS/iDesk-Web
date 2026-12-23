@@ -50,8 +50,8 @@ if [[ -n ${GITHUB_SHA:-} ]]; then
 fi
 for page in login s; do
     html=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 "http://127.0.0.1:8080/$page")
-    if grep -Eiq 'github\.com/|OEM-OSS' <<<"$html"; then
-        echo "Repository reference found in /$page" >&2
+    if grep -Eiq 'github\.com/|OEM-OSS|idesk-license\.txt|AGPL-3\.0' <<<"$html"; then
+        echo "Unexpected repository or license reference in /$page" >&2
         exit 1
     fi
 done
