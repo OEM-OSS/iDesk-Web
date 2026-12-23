@@ -15,6 +15,8 @@ export type RdGlobalConfig = {
   myName: string;
   /** Console-signed ticket for the ID server, empty when the server link is off. */
   signalToken?: string;
+  /** Same-origin console endpoint checked before opening each new connection. */
+  ticketRefresh?: { url: string; csrfToken: string };
   /** Console version, injected per request — see OVERLAY_VERSION. */
   version?: string;
   workerUrl?: string;

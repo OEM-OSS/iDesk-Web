@@ -1013,11 +1013,14 @@ it('restores from an uploaded archive', function () {
     app(BackupService::class)->delete($backup['name']);
     Setting::put('rdgen_url', 'after');
 
-    Livewire::test(BackupManager::class)
-        ->set('upload', UploadedFile::fake()->createWithContent('from-elsewhere.tar', $bytes))
-        ->call('restoreUpload')
+    $component = Livewire::test(BackupManager::class)
+        ->set('upload', UploadedFile::fake()->createWithContent('from-elsewhere.tar', $bytes));
+    $temporary = $component->get('upload')->getRealPath();
+    expect(is_file($temporary))->toBeTrue();
+    $component->call('restoreUpload')
         ->assertHasNoErrors()
         ->assertSet('notice.tone', 'success');
+    expect(is_file($temporary))->toBeFalse();
 
     expect(Setting::get('rdgen_url'))->toBe('before')
         // The upload is kept as a local backup under a name of ours.
@@ -1029,10 +1032,13 @@ it('rejects an upload that is not a backup', function () {
     backupAdmin();
     Setting::put('rdgen_url', 'untouched');
 
-    Livewire::test(BackupManager::class)
-        ->set('upload', UploadedFile::fake()->createWithContent('junk.tar', 'nope'))
-        ->call('restoreUpload')
+    $component = Livewire::test(BackupManager::class)
+        ->set('upload', UploadedFile::fake()->createWithContent('junk.tar', 'nope'));
+    $temporary = $component->get('upload')->getRealPath();
+    expect(is_file($temporary))->toBeTrue();
+    $component->call('restoreUpload')
         ->assertSet('notice.tone', 'danger');
+    expect(is_file($temporary))->toBeFalse();
 
     expect(Setting::get('rdgen_url'))->toBe('untouched')
         ->and(app(BackupService::class)->list())->toBeEmpty();

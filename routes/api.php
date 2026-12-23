@@ -185,5 +185,5 @@ Route::middleware(['auth:api-token', 'throttle:120,1,admin-api'])
         Route::get('/audits/conn', [AuditsController::class, 'connection'])->middleware('api-token-can:audit,r');
         Route::get('/audits/file', [AuditsController::class, 'file'])->middleware('api-token-can:audit,r');
         Route::get('/audits/alarm', [AuditsController::class, 'alarm'])->middleware('api-token-can:audit,r');
-        Route::get('/audits/console', [AuditsController::class, 'console'])->middleware('api-token-can:audit,r');
+        Route::get('/audits/console', [AuditsController::class, 'console'])->middleware('api-token-can:audit,rw');
     });

@@ -32,6 +32,24 @@ class AuditController extends Controller
     public const RETRY_WINDOW_SECONDS = 120;
 
     /**
+     * Only the controlled device reports these events. Never register a new
+     * device or fill an empty binding from audit traffic. Check before claiming
+     * a nonce so an invalid report cannot consume the real device's retry.
+     */
+    private function reportingDevice(string $id, mixed $input): ?Device
+    {
+        $uuid = DeviceUuid::fromInput($input);
+        if ($id === '' || $uuid === null) {
+            return null;
+        }
+
+        $device = Device::query()->where('rustdesk_id', $id)->first();
+
+        return $device !== null && $device->rustdesk_id === $id && DeviceUuid::matches($device->uuid, $uuid)
+            ? $device : null;
+    }
+
+    /**
      * POST /api/audit/conn — spec §21. Three shapes from the controlled side:
      * 1. {"action":"new", ...}            connection opened (pre-auth)
      * 2. {"peer":[id,name], "type":N, …}  connection authorized (no action key)
@@ -54,7 +72,7 @@ class AuditController extends Controller
             return $this->once($request, 'note', $id, fn () => $this->legacyNote($id, $sessionId, $request->input('note')));
         }
 
-        if ($id === '' || $connId === 0) {
+        if ($connId === 0 || $this->reportingDevice($id, $request->input('uuid')) === null) {
             return $this->stored();
         }
 
@@ -125,7 +143,7 @@ class AuditController extends Controller
     public function file(Request $request): Response|JsonResponse
     {
         $id = DeviceId::fromInput($request->input('id'));
-        if ($id === '') {
+        if ($this->reportingDevice($id, $request->input('uuid')) === null) {
             return $this->stored();
         }
 
@@ -151,17 +169,19 @@ class AuditController extends Controller
     public function alarm(Request $request): Response|JsonResponse
     {
         $id = DeviceId::fromInput($request->input('id'));
-        if ($id === '') {
+        $reportedUuid = $request->input('uuid');
+        $device = $this->reportingDevice($id, $reportedUuid);
+        $type = (int) $request->input('typ', 0);
+        if ($device === null || $id === AlarmLog::CONSOLE_SOURCE || $type < 0 || $type >= 100) {
             return $this->stored();
         }
 
         $alarm = null;
-        $reportedUuid = $request->input('uuid');
-        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, $reportedUuid, &$alarm) {
+        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, $reportedUuid, $type, &$alarm) {
             $alarm = AlarmLog::create([
                 'rustdesk_id' => $id,
-                'uuid' => is_string($reportedUuid) ? $this->clip($reportedUuid) : '',
-                'typ' => (int) $request->input('typ', 0),
+                'uuid' => $reportedUuid,
+                'typ' => $type,
                 'info' => $this->clipText((string) $request->input('info', '')),
                 'conn_id' => (int) $request->input('conn_id', 0) ?: null,
             ]);
@@ -172,15 +192,8 @@ class AuditController extends Controller
             return $response;
         }
 
-        // Keep the audit trail and the empty acknowledgement, even when a
-        // tokenless report is not eligible for an external notification.
-        $uuid = DeviceUuid::fromInput($reportedUuid);
-        if ($uuid === null || ! isset(AlarmLog::TYPES[$alarm->typ]) || $alarm->typ >= 100) {
-            return $response;
-        }
-
-        $device = Device::query()->where('rustdesk_id', $id)->first();
-        if ($device === null || $device->status !== Device::STATUS_ACTIVE || ! DeviceUuid::matches($device->uuid, $uuid)) {
+        // Keep the audit trail of pending devices without notifying externally.
+        if ($device->status !== Device::STATUS_ACTIVE || ! isset(AlarmLog::TYPES[$alarm->typ])) {
             return $response;
         }
 

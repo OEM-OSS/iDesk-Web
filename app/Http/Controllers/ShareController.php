@@ -94,7 +94,7 @@ class ShareController extends Controller
 
     /**
      * The share page is still open. Answers with a fresh hbbs ticket, which
-     * lives only minutes (ServerLink::shareTicket). 410 tells the page to
+     * lives at most a minute (ServerLink::shareTicket). 410 tells the page to
      * disconnect.
      */
     public function ping(Request $request): JsonResponse

@@ -3,6 +3,7 @@ import { disconnectIndependentWorker } from './advanced-worker-lifecycle';
 import { MseVideoPlayer } from '../media/mse-video';
 import { htl, tl } from '../i18n';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { withTicket, type PageTickets } from './page-tickets';
 
 export function buildCameraConfig(source: SessionConfig): SessionConfig {
   return { ...source, connType: 'viewCamera' };
@@ -11,6 +12,7 @@ export function buildCameraConfig(source: SessionConfig): SessionConfig {
 type CameraPanelDeps = {
   root: HTMLElement;
   workerUrl: string;
+  tickets?: PageTickets;
   getConfig(): SessionConfig | null;
   toast(message: string): void;
 };
@@ -72,10 +74,13 @@ export class CameraPanel {
       if (!isRtcEvent(rtc, event.data)) this.onEvent(event.data);
     };
     this.worker.onerror = () => this.fail(tl('camera_worker_failed'));
-    this.worker.postMessage(
-      { c: 'connect', config: buildCameraConfig(config), canvas: offscreen } satisfies UiCommand,
-      [offscreen],
-    );
+    const worker = this.worker;
+    withTicket(this.deps.tickets, config, () => this.worker === worker,
+      () => worker.postMessage(
+        { c: 'connect', config: buildCameraConfig(config), canvas: offscreen } satisfies UiCommand,
+        [offscreen],
+      ),
+      () => this.fail(tl('camera_connection_failed')));
   }
 
   private onEvent(event: CameraWorkerEvent): void {

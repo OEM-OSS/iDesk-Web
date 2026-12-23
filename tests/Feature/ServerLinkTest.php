@@ -85,13 +85,33 @@ it('sends ip_match off unless settings turn it on', function () {
 it('maps hashed access tokens to the device they were issued to', function () {
     linkOn();
     $user = User::factory()->create();
-    $live = ClientToken::issue($user, ['id' => '100000001']);
-    ClientToken::issue($user, ['id' => '100000002'])->update(['expires_at' => now()->subDay()]);
+    linkDevice('100000001');
+    linkDevice('100000002');
+    $live = ClientToken::issue($user, ['id' => '100000001', 'uuid' => 'u-100000001']);
+    ClientToken::issue($user, ['id' => '100000002', 'uuid' => 'u-100000002'])->update(['expires_at' => now()->subDay()]);
     ClientToken::issue($user);
 
     $tokens = $this->getJson('/api/server/policy', linkHeaders())->json('tokens');
 
     expect($tokens)->toBe([hash('sha256', $live->token) => '100000001']);
+});
+
+it('filters stale, partial, disabled and recycled token bindings without losing incoming-only restrictions', function () {
+    linkOn();
+    $user = User::factory()->create();
+    $off = User::factory()->create(['is_active' => false]);
+    linkDevice('100000001', ['can_initiate' => false]);
+    linkDevice('100000002')->delete();
+    $live = ClientToken::issue($user, ['id' => '100000001', 'uuid' => base64_encode('u-100000001')]);
+    ClientToken::issue($user, ['id' => '100000001']);
+    ClientToken::issue($user, ['id' => '100000001', 'uuid' => 'wrong']);
+    ClientToken::issue($user, ['id' => '100000002', 'uuid' => 'u-100000002']);
+    ClientToken::issue($user, ['id' => '100000003', 'uuid' => 'u-100000003']);
+    ClientToken::issue($off, ['id' => '100000001', 'uuid' => 'u-100000001']);
+
+    $policy = $this->getJson('/api/server/policy', linkHeaders())->assertOk()->json();
+    expect($policy['tokens'])->toBe([hash('sha256', $live->token) => '100000001'])
+        ->and($policy['incoming_only'])->toBe(['100000001']);
 });
 
 it('answers 304 while the policy is unchanged', function () {
@@ -201,6 +221,20 @@ it('hands the web client a ticket signed with the secret', function () {
         ->and($subject)->toBe('web-'.$user->id)
         ->and((int) $expiry)->toBeGreaterThan(time())
         ->and($sig)->toBe(hash_hmac('sha256', "cdw1.$expiry.$subject", LINK_SECRET));
+});
+
+it('refreshes short-lived tickets only for the current signed-in web client', function () {
+    linkOn();
+    $user = User::factory()->admin()->create();
+    $data = ['my_id' => 'web-'.$user->id];
+    $this->postJson('/webclient/ticket', $data)->assertUnauthorized();
+    $this->actingAs($user)->postJson('/webclient/ticket', ['my_id' => 'web-0'])->assertForbidden();
+    $response = $this->postJson('/webclient/ticket', $data)->assertOk();
+    expect($response->headers->get('Cache-Control'))->toContain('no-store');
+    [$prefix, $expiry, $subject] = explode('.', $response->json('signal_token'));
+    expect($prefix)->toBe('cdw1')
+        ->and($subject)->toBe($data['my_id'])
+        ->and((int) $expiry)->toBeGreaterThan(time())->toBeLessThanOrEqual(time() + 300);
 });
 
 it('hands out no ticket without a secret', function () {

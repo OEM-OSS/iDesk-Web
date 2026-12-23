@@ -49,6 +49,10 @@ class ClientOidcController extends Controller
             return response()->json(['error' => 'Single sign-on is not enabled on this server.']);
         }
 
+        if (! DeviceEnrollment::validIdentity($request->input('id'), $request->input('uuid'))) {
+            return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
+        }
+
         $deviceInfo = (array) $request->input('deviceInfo', []);
 
         $pending = OidcAuthRequest::start([
@@ -91,7 +95,8 @@ class ClientOidcController extends Controller
             return $this->pending();
         }
 
-        if (! $pending->belongsToDevice($request->query('id'), $request->query('uuid'))) {
+        if (! DeviceEnrollment::validIdentity($request->query('id'), $request->query('uuid'))
+            || ! $pending->belongsToDevice($request->query('id'), $request->query('uuid'))) {
             return $this->pending();
         }
 
@@ -127,7 +132,8 @@ class ClientOidcController extends Controller
             ->where('user_id', $pending->user_id)
             ->where('token', $pending->access_token)
             ->lockForUpdate()->first();
-        if (! $user || ! $user->is_active || $user->isSsoPending() || ! $token?->isValid()) {
+        if (! $user || ! $user->is_active || $user->isSsoPending() || ! $token?->isValid()
+            || ! $token->hasCurrentBinding() || ! $pending->belongsToDevice($token->device_id, $token->device_uuid)) {
             $token?->delete();
 
             return response()->json(['error' => 'That account is no longer available.']);
@@ -195,22 +201,30 @@ class ClientOidcController extends Controller
                 return false;
             }
 
-            $device = [
+            $token = DeviceEnrollment::issueToken($user, [
                 'id' => $pending->device_id,
                 'uuid' => $pending->device_uuid,
                 'os' => $pending->device_os,
-            ];
-            $token = ClientToken::issue($user, $device + [
                 'name' => $pending->device_name,
                 'type' => $pending->client_type,
             ]);
+            if ($token === null) {
+                $pending->forceFill(['failure' => DeviceEnrollment::INVALID_DEVICE])->saveOrFail();
+                $this->logAttempt($pending, $user->username, false);
 
-            DeviceEnrollment::signedIn($user, $device);
+                return null;
+            }
             $pending->forceFill(['user_id' => $user->id, 'access_token' => $token->token])->saveOrFail();
             $this->logAttempt($pending, $user->username, true);
 
             return true;
-        });
+        }, 3);
+        if ($completed === null) {
+            return response()->view('auth.oidc-client-result', [
+                'ok' => false,
+                'message' => DeviceEnrollment::INVALID_DEVICE,
+            ], 403);
+        }
         if (! $completed) {
             return $this->expired();
         }

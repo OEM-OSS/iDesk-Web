@@ -53,7 +53,7 @@ are relative to `/api/v1`.
 | `user` | `/users`, `/users/{user}` | Create, enable, disable, sign out or delete users |
 | `group` | `/user-groups`, `/device-groups` | Edit groups and memberships |
 | `address_book` | `/address-books`, `/address-books/{addressBook}/peers` | Edit books, peers, tags and rules |
-| `audit` | `/audits/conn`, `/audits/file`, `/audits/alarm`, `/audits/console` | Read only |
+| `audit` | `/audits/conn`, `/audits/file`, `/audits/alarm`, `/audits/console` | Read only. Console audit requires `rw` |
 
 An add-only grant can allow `POST /address-books/{addressBook}/peers`
 for selected shared books without granting general read or edit access.

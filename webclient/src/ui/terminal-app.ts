@@ -29,6 +29,7 @@ import {
   type ConnectCardEls,
 } from './connect-card';
 import { TerminalPanel, type TerminalPageHooks } from './terminal-panel';
+import { PageTickets } from './page-tickets';
 
 export function terminalModeFromSearch(search: string): boolean {
   return new URLSearchParams(search).get('mode') === 'terminal';
@@ -61,6 +62,7 @@ export class TerminalApp {
   private cfg: RdGlobalConfig | undefined;
   private el!: Els;
   private panel!: PanelLike;
+  private tickets?: PageTickets;
   private fixedPeerId = '';
   private peerId = '';
   /** Handed to the panel for one connect, then dropped (it may hold the typed password). */
@@ -95,9 +97,19 @@ export class TerminalApp {
     this.el.forceRelayCheckbox = this.el.overlay.querySelector<HTMLInputElement>('#rd-terminal-force-relay')!;
     this.el.forceRelayRow = this.el.overlay.querySelector<HTMLElement>('#rd-terminal-force-relay-row')!;
 
+    if (this.cfg?.ticketRefresh) {
+      this.tickets = new PageTickets(this.cfg, () => {
+        this.panel.destroy();
+        this.pendingConfig = null;
+        this.pendingHashHex = undefined;
+        this.onEnded(tl('login_failed'), false);
+        this.el.connectBtn.disabled = true;
+      });
+    }
     this.panel = new TerminalPanel({
       root: this.el.viewport,
       workerUrl,
+      tickets: this.tickets,
       getConfig: () => this.pendingConfig,
       toast: (message) => this.toast(message),
       page: this.hooks(),
@@ -205,7 +217,7 @@ export class TerminalApp {
   }
 
   private onConnectClick(): void {
-    if (this.panel.connected) return;
+    if (this.tickets?.ended || this.panel.connected) return;
     const peerId = normalizePeerId(this.el.peerIdInput.value || this.fixedPeerId);
     if (!peerId) {
       this.setError(tl('enter_device_id'));

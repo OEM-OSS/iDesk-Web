@@ -3,7 +3,12 @@
 namespace App\Http\Middleware;
 
 use App\Models\AddressBook;
+use App\Models\AddressBookRule;
 use App\Models\ApiToken;
+use App\Models\Device;
+use App\Models\DeviceGroup;
+use App\Models\User;
+use App\Models\UserGroup;
 use App\Support\AuditLogStream;
 use Closure;
 use Illuminate\Http\Request;
@@ -54,7 +59,9 @@ class ApiTokenCan
             $addOnly = $token->mayAddTo((int) ($book instanceof AddressBook ? $book->getKey() : $book));
         }
 
-        if (! $addOnly && ! $token->allows($resource, $level)) {
+        if ((! $addOnly && ! $token->allows($resource, $level))
+            || ! $token->user->consoleAllows($resource, $level)
+            || ! $this->allowsTarget($request, $token->user, $level)) {
             AuditLogStream::apiToken($request, $token, $resource, $level, 403);
 
             return response()->json([
@@ -71,5 +78,46 @@ class ApiTokenCan
         $request->attributes->set('api_token_add_only', $addOnly);
 
         return $next($request);
+    }
+
+    /** The token matrix never widens the current owner's console scope. */
+    private function allowsTarget(Request $request, User $actor, string $level): bool
+    {
+        $user = $request->route('user');
+        if ($user !== null && $level === 'rw' && ! $actor->is_admin) {
+            return $user instanceof User && ! $user->is_admin && $user->role_id === null;
+        }
+
+        $book = $request->route('addressBook');
+        if ($book !== null) {
+            if (! $book instanceof AddressBook) {
+                return false;
+            }
+            $required = $level === 'r' ? AddressBookRule::PERM_READ : AddressBookRule::PERM_FULL;
+            if ($level === 'rw' && in_array($request->route()->getActionMethod(), ['storePeer', 'updatePeer', 'destroyPeer'], true)) {
+                $required = AddressBookRule::PERM_READ_WRITE;
+            }
+
+            return $book->permissionFor($actor) >= $required;
+        }
+
+        $device = $request->route('device');
+        if ($device !== null) {
+            return $device instanceof Device && Device::withTrashed()->visibleWithTrashed($actor)
+                ->whereKey($device->getKey())->exists();
+        }
+
+        if (! $actor->is_admin) {
+            $folder = $request->route('deviceGroup');
+            if ($folder !== null) {
+                return $folder instanceof DeviceGroup && in_array($folder->id, $actor->accessibleDeviceGroupIds(), true);
+            }
+            $group = $request->route('userGroup');
+            if ($group !== null && $level === 'rw') {
+                return $group instanceof UserGroup && ! array_diff($group->grantedDeviceGroupIds(), $actor->accessibleDeviceGroupIds());
+            }
+        }
+
+        return true;
     }
 }

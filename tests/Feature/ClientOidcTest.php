@@ -4,7 +4,9 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Models\LoginLog;
 use App\Models\OidcAuthRequest;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\DeviceEnrollment;
 
 /*
 |--------------------------------------------------------------------------
@@ -230,6 +232,33 @@ it('registers the device that signed in through SSO (issue #110)', function () {
         ->status->toBe(Device::STATUS_ACTIVE)
         ->user_id->toBe($user->id)
         ->os->toBe('android');
+});
+
+it('checks device ownership again at the browser callback and reports a failed binding to the poller', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'wrong']);
+    $device = Device::create(['rustdesk_id' => '1', 'uuid' => 'real', 'status' => Device::STATUS_PENDING]);
+    completeClientFlow($pending)->assertForbidden();
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=wrong')
+        ->assertOk()->assertExactJson(['error' => DeviceEnrollment::INVALID_DEVICE]);
+    expect(ClientToken::count())->toBe(0)
+        ->and($device->refresh()->isPending())->toBeTrue()
+        ->and($device->user_id)->toBeNull();
+});
+
+it('rechecks the enrolled UUID before delivering an OIDC token', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    Device::where('rustdesk_id', '1')->update(['uuid' => 'replaced']);
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => 'That account is no longer available.']);
+    expect(ClientToken::count())->toBe(0);
 });
 
 it('redeems a code only once', function () {

@@ -14,7 +14,9 @@ class DeviceGroupsController extends AdminApiController
     /** GET /api/v1/device-groups. */
     public function index(Request $request): JsonResponse
     {
+        $actor = $this->token($request)->user;
         $groups = DeviceGroup::query()
+            ->when(! $actor->is_admin, fn ($q) => $q->whereIn('id', $actor->accessibleDeviceGroupIds()))
             ->withCount('devices')
             ->when($request->filled('name'), fn ($q) => $q
                 ->where('name', 'like', '%'.$request->query('name').'%'))
@@ -104,11 +106,12 @@ class DeviceGroupsController extends AdminApiController
 
     private function resolveDevice(Request $request): ?Device
     {
+        $visible = Device::visibleTo($this->token($request)->user);
         if ($request->filled('device_id')) {
-            return Device::find($request->input('device_id'));
+            return $visible->find($request->input('device_id'));
         }
         if ($request->filled('rustdesk_id')) {
-            return Device::where('rustdesk_id', $request->input('rustdesk_id'))->first();
+            return $visible->where('rustdesk_id', $request->input('rustdesk_id'))->first();
         }
 
         return null;

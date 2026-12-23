@@ -15,3 +15,21 @@ it('reads the active approval mode at server startup', function () {
         $this->artisan('idesk:apply-server-restore --print-policy-mode')->expectsOutput($mode)->assertSuccessful();
     }
 });
+
+it('limits external console detection to the configured database', function () {
+    $db = DB::connection();
+    if (! in_array($db->getDriverName(), ['mysql', 'mariadb'], true)) {
+        $this->artisan('idesk:inspect-console-database')->expectsOutput('sqlite')->assertSuccessful();
+
+        return;
+    }
+
+    $db->enableQueryLog();
+    try {
+        $this->artisan('idesk:inspect-console-database')->expectsOutput('existing')->assertSuccessful();
+        $query = collect($db->getQueryLog())->last(fn ($row) => str_contains($row['query'], 'information_schema.tables'));
+        expect($query['query'])->toContain('table_schema = '.$db->getPdo()->quote($db->getDatabaseName()));
+    } finally {
+        $db->disableQueryLog();
+    }
+});

@@ -3,11 +3,13 @@
 use App\Livewire\DeviceList;
 use App\Livewire\SettingsPage;
 use App\Models\ApiToken;
+use App\Models\ClientToken;
 use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
+use App\Services\ServerLink;
 use Livewire\Livewire;
 
 /**
@@ -219,15 +221,74 @@ it('holds a signed-in device for approval when the gate is on', function () {
         ->user_id->toBe($tech->id);
 });
 
-it('leaves a recycled device recycled when its client signs in', function () {
+it('refuses a recycled identity and leaves the device recycled', function () {
     $tech = enrollUser();
     enrollSysinfo('400000024');
     Device::where('rustdesk_id', '400000024')->first()->delete();
 
-    enrollPhoneLogin($tech, '400000024');
+    $this->postJson('/api/login', [
+        'username' => $tech->username, 'password' => 'secret-password',
+        'id' => '400000024', 'uuid' => 'u-enroll',
+    ])->assertOk()->assertJsonPath('error', DeviceEnrollment::INVALID_DEVICE);
 
     expect(Device::where('rustdesk_id', '400000024')->exists())->toBeFalse()
-        ->and(Device::withTrashed()->where('rustdesk_id', '400000024')->count())->toBe(1);
+        ->and(Device::withTrashed()->where('rustdesk_id', '400000024')->count())->toBe(1)
+        ->and(ClientToken::count())->toBe(0);
+});
+
+it('requires a complete matching device before approving or granting device access', function () {
+    Setting::put('require_device_approval', '1');
+    Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
+    $tech = enrollUser();
+    $account = ['username' => $tech->username, 'password' => 'secret-password'];
+    enrollSysinfo('100', 'known');
+    Device::create(['rustdesk_id' => '200', 'uuid' => '', 'status' => Device::STATUS_PENDING]);
+    Device::create(['rustdesk_id' => '300', 'uuid' => 'known']);
+
+    foreach ([
+        ['id' => '100', 'uuid' => 'other'],
+        ['id' => '100', 'uuid' => ''],
+        ['id' => '200', 'uuid' => 'first'],
+        ['id' => '300', 'uuid' => 'other'],
+        ['id' => '400'],
+        ['id' => '400', 'uuid' => str_repeat('x', 256)],
+        ['id' => str_repeat('x', 256), 'uuid' => 'test'],
+        ['id' => ['400'], 'uuid' => 'test'],
+        ['id' => '400', 'uuid' => ['test']],
+    ] as $claim) {
+        $this->postJson('/api/login', $account + $claim)->assertOk()
+            ->assertExactJson(['error' => DeviceEnrollment::INVALID_DEVICE]);
+    }
+    expect(ClientToken::count())->toBe(0)
+        ->and(Device::count())->toBe(3)
+        ->and(Device::whereNotNull('user_id')->count())->toBe(0)
+        ->and(Device::where('status', Device::STATUS_PENDING)->count())->toBe(2)
+        ->and(Device::where('rustdesk_id', '200')->value('uuid'))->toBe('');
+
+    enrollLogin($tech, '100', base64_encode('known'));
+    expect(Device::where('rustdesk_id', '100')->value('user_id'))->toBe($tech->id)
+        ->and(ClientToken::sole()->hasCurrentBinding())->toBeTrue();
+});
+
+it('keeps account-only sign-in outside the device policy', function () {
+    $tech = enrollUser();
+    $this->postJson('/api/login', ['username' => $tech->username, 'password' => 'secret-password'])
+        ->assertOk()->assertJsonStructure(['access_token']);
+    expect(ClientToken::sole()->device_id)->toBeNull()
+        ->and(Device::count())->toBe(0)
+        ->and((array) app(ServerLink::class)->policy()['tokens'])->toBe([]);
+});
+
+it('refuses an earlier token when its ID is registered to another UUID', function () {
+    Setting::put('require_device_approval', '1');
+    Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
+    $token = ClientToken::issue(enrollUser(), ['id' => '500', 'uuid' => 'previous']);
+    enrollSysinfo('500', 'current');
+
+    expect(Device::sole()->isPending())->toBeTrue()
+        ->and(Device::sole()->user_id)->toBeNull()
+        ->and((array) app(ServerLink::class)->policy()['tokens'])->toBe([]);
+    $this->withToken($token->token)->postJson('/api/currentUser')->assertUnauthorized();
 });
 
 it('still asks a device registered at sign-in for its inventory', function () {

@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use Throwable;
 
@@ -295,7 +296,19 @@ class BackupManager extends Component
 
             return;
         } finally {
+            $temporary = $this->upload;
             $this->upload = null;
+            // import() owns a separate copy. Discard the sensitive Livewire
+            // upload on failure as well as success, without touching that copy.
+            if ($temporary instanceof TemporaryUploadedFile) {
+                try {
+                    if (! $temporary->delete()) {
+                        logger()->warning('Could not remove temporary backup upload.');
+                    }
+                } catch (Throwable) {
+                    logger()->warning('Could not remove temporary backup upload.');
+                }
+            }
         }
 
         $this->runRestore($backups, $backups->directory().'/'.$name, $name);

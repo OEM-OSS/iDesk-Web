@@ -94,7 +94,7 @@ class AppServiceProvider extends ServiceProvider
             }
 
             $token = ClientToken::query()->where('token', $bearer)->first();
-            if (! $token || ! $token->isValid()) {
+            if (! $token || ! hash_equals($token->token, $bearer) || ! $token->isValid() || ! $token->hasCurrentBinding()) {
                 return null;
             }
 

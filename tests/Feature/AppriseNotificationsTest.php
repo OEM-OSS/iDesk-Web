@@ -246,7 +246,7 @@ it('reliable api and console paths emit their enabled events', function () {
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'remote_connection.failure', 'status' => 'sent']);
 });
 
-it('keeps audit records but only notifies for matching active devices and client alarm types', function () {
+it('only records matching devices and only notifies for active devices and client alarm types', function () {
     configureApprise(['security_alarm', 'remote_connection_failure']);
     Http::fake();
     Device::create(['rustdesk_id' => '100', 'uuid' => 'known']);
@@ -268,7 +268,7 @@ it('keeps audit records but only notifies for matching active devices and client
     }
 
     Http::assertNothingSent();
-    expect(AlarmLog::count())->toBe(count($reports))
+    expect(AlarmLog::sole()->rustdesk_id)->toBe('101')
         ->and(Device::where('rustdesk_id', '103')->value('uuid'))->toBe('');
 });
 

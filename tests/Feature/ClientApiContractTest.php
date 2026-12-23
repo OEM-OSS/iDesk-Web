@@ -238,6 +238,7 @@ it('keeps recycled devices invisible: heartbeat swallowed, sysinfo acked without
 // ------------------------------------------------------------- audits ----
 
 it('records the full connection audit lifecycle: new, authorized (peer tuple), close', function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);
     $this->postJson('/api/audit/conn', [
         'action' => 'new', 'ip' => '1.2.3.4', 'id' => '111', 'uuid' => 'u',
         'conn_id' => 5, 'session_id' => 1234567890,
@@ -262,6 +263,7 @@ it('records the full connection audit lifecycle: new, authorized (peer tuple), c
 });
 
 it('stores file audits with the JSON-string info field parsed for metadata', function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);
     $this->postJson('/api/audit/file', [
         'id' => '111', 'uuid' => 'u', 'peer_id' => '222', 'conn_id' => 5,
         'type' => 0, 'path' => '/tmp/dir', 'is_file' => false,

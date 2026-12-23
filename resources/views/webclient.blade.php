@@ -46,6 +46,10 @@
             myId: @json($myId),
             myName: @json($myName),
             signalToken: @json($signalToken ?? ''),
+            ticketRefresh: {
+                url: @json(route('webclient.ticket', [], false)),
+                csrfToken: @json(csrf_token()),
+            },
             webrtc: @json($webrtc ?? null),
             addressBook: @json($addressBook ?? null),
             version: @json(config('idesk.build_version')),

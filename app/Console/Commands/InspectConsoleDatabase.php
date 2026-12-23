@@ -22,7 +22,14 @@ class InspectConsoleDatabase extends Command
             if ($connection->getDriverName() === 'sqlite') {
                 $this->line('sqlite');
             } else {
-                $tables = $connection->getSchemaBuilder()->getTableListing();
+                // A shared SQL account may see tables in other applications' databases.
+                $schema = in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)
+                    ? $connection->getDatabaseName()
+                    : null;
+                if ($schema === '') {
+                    return self::FAILURE;
+                }
+                $tables = $connection->getSchemaBuilder()->getTableListing(schema: $schema, schemaQualified: false);
                 $this->line($tables === [] ? 'empty' : 'existing');
             }
         } catch (Throwable) {

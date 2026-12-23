@@ -198,6 +198,30 @@ it('prefers the authenticator over the emailed code', function () {
     Mail::assertNothingSent();
 });
 
+it('requires the email address used by sign-in verification', function () {
+    Mail::fake();
+    clientEmailVerification();
+    $user = clientTfaUser(['email' => null]);
+    clientPasswordStep()->assertOk()->assertExactJson(['error' => __('messages.email_required')]);
+    clientEnrol($user);
+    clientPasswordStep()->assertOk()->assertExactJson(['error' => __('messages.email_required')]);
+    Mail::assertNothingSent();
+    expect(ClientToken::count())->toBe(0);
+});
+
+it('expires a challenge on device change or force logout', function () {
+    $secret = clientEnrol($user = clientTfaUser());
+    $prompt = clientPasswordStep()->json('secret');
+    $this->postJson('/api/login', [
+        'type' => 'email_code', 'secret' => $prompt, 'id' => '123456789',
+        'uuid' => 'other', 'verificationCode' => clientTotpNow($secret),
+    ])->assertJsonPath('error', 'Your sign-in expired. Sign in again.');
+
+    $user->revokeAllAccess();
+    clientCodeStep($prompt, clientTotpNow($secret))->assertJsonPath('error', 'Your sign-in expired. Sign in again.');
+    expect(ClientToken::count())->toBe(0);
+});
+
 it('fails closed when the code cannot be sent', function () {
     clientEmailVerification();
     clientTfaUser(['is_admin' => true]);

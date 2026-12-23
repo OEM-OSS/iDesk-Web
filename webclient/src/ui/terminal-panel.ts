@@ -10,6 +10,7 @@ import { ModifierLatches, XKEY_PAGES, charToKey, type Mod, type PhysKey, type XK
 import { SoftKeyboardInput, sinkAttributes, type SoftKeyAction } from '../input/soft-keyboard';
 import { escapeHtml, iconHtml, peerStorageKey } from './common';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { withTicket, type PageTickets } from './page-tickets';
 
 /** A device that logs in but never answers the terminal open is treated as unable to. */
 export const TERMINAL_OPEN_TIMEOUT_MS = 20_000;
@@ -116,6 +117,7 @@ export type TerminalPageHooks = {
 type TerminalPanelDeps = {
   root: HTMLElement;
   workerUrl: string;
+  tickets?: PageTickets;
   getConfig(): SessionConfig | null;
   toast(message: string): void;
   page?: TerminalPageHooks;
@@ -351,7 +353,10 @@ export class TerminalPanel {
       if (!isRtcEvent(rtc, event.data)) this.onEvent(event.data);
     };
     this.worker.onerror = () => this.fail(tl('terminal_worker_failed'));
-    this.worker.postMessage({ c: 'connectTerminal', config: terminalConfig } satisfies UiCommand);
+    const worker = this.worker;
+    withTicket(this.deps.tickets, terminalConfig, () => this.worker === worker,
+      () => worker.postMessage({ c: 'connectTerminal', config: terminalConfig } satisfies UiCommand),
+      () => this.fail(tl('terminal_connection_failed')));
   }
 
   /** Answer the device's 2FA prompt (page mode). */

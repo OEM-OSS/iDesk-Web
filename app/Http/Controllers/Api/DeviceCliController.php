@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
+use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
@@ -162,7 +163,20 @@ class DeviceCliController extends Controller
         // is the unique registered identifier in our schema, so it is the match
         // key; `uuid` is stored/refreshed alongside it (a reinstall can rotate
         // the machine uuid while keeping the same id).
+        $actor = $request->attributes->get('api_token')->user;
+        if ($book && $book->permissionFor($actor) < AddressBookRule::PERM_READ_WRITE) {
+            return $this->message('Address book outside your scope.', 403);
+        }
         $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
+        if (! $actor->is_admin && (
+            ($device && (! Device::visibleTo($actor)->whereKey($device->id)->exists()
+                || ! DeviceUuid::matches($device->uuid, $uuid)))
+            || ($groupChange !== null && ! in_array($groupChange, $actor->accessibleDeviceGroupIds(), true))
+            || ($userChange !== null && $userChange !== ($device?->user_id ?? $actor->id))
+            || (! $device && $userChange !== $actor->id && $groupChange === null)
+        )) {
+            return $this->message('Device assignment outside your scope.', 403);
+        }
         if ($device?->trashed()) {
             return $this->message('Device is in the recycle bin. Restore it before assigning.', 409);
         }
@@ -262,7 +276,8 @@ class DeviceCliController extends Controller
     {
         $token = $request->attributes->get('api_token');
 
-        return $token instanceof ApiToken && $token->allows($resource, 'rw');
+        return $token instanceof ApiToken && $token->allows($resource, 'rw')
+            && $token->user->consoleAllows($resource, 'rw');
     }
 
     /** Non-empty body the client prints verbatim; status for API-aware callers. */

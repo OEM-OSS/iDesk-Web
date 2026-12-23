@@ -2,6 +2,7 @@
 
 use App\Livewire\ConnectionLog;
 use App\Models\AuditConnection;
+use App\Models\Device;
 use App\Models\RelaySession;
 use App\Models\User;
 use App\Services\ConnectionPath;
@@ -17,6 +18,7 @@ const PATH_SECRET = 'path-test-secret';
 
 beforeEach(function () {
     config(['idesk.server_secret' => PATH_SECRET]);
+    Device::create(['rustdesk_id' => '111111111', 'uuid' => 'u']);
     $this->travelTo(now()->startOfMinute());
 });
 

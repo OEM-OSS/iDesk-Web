@@ -6,6 +6,7 @@ use App\Models\Setting;
 use App\Services\ServerLink;
 use App\Services\WebClientAddressBookPassword;
 use App\Support\IceServers;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -55,6 +56,16 @@ class WebClientPageController extends Controller
             'webrtc' => IceServers::forWebClient(),
             'addressBook' => $addressBook,
         ]);
+    }
+
+    /** A stale page must never start a connection as a different account. */
+    public function ticket(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->is_active && $request->input('my_id') === 'web-'.$user->id, 403);
+
+        return response()->json(['signal_token' => ServerLink::webTicket($user)])
+            ->header('Cache-Control', 'no-store');
     }
 
     /**

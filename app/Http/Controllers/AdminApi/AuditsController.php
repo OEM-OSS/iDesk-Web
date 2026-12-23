@@ -6,6 +6,7 @@ use App\Models\AlarmLog;
 use App\Models\AuditConnection;
 use App\Models\AuditFileTransfer;
 use App\Models\ConsoleAudit;
+use App\Models\Device;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,7 @@ class AuditsController extends AdminApiController
     public function connection(Request $request): JsonResponse
     {
         $rows = AuditConnection::query()
+            ->tap(fn ($q) => $this->visibleDevices($q, $request))
             ->when($request->filled('id'), fn ($q) => $q->where('rustdesk_id', 'like', '%'.$request->query('id').'%'))
             ->when($request->filled('peer'), fn ($q) => $q->where(fn ($q) => $q
                 ->where('from_peer', 'like', '%'.$request->query('peer').'%')
@@ -51,6 +53,7 @@ class AuditsController extends AdminApiController
     public function file(Request $request): JsonResponse
     {
         $rows = AuditFileTransfer::query()
+            ->tap(fn ($q) => $this->visibleDevices($q, $request))
             ->when($request->filled('id'), fn ($q) => $q->where('rustdesk_id', 'like', '%'.$request->query('id').'%'))
             ->when($request->filled('peer'), fn ($q) => $q->where(fn ($q) => $q
                 ->where('from_peer', 'like', '%'.$request->query('peer').'%')
@@ -80,6 +83,7 @@ class AuditsController extends AdminApiController
     public function alarm(Request $request): JsonResponse
     {
         $rows = AlarmLog::query()
+            ->tap(fn ($q) => $this->visibleDevices($q, $request))
             ->when($request->filled('id'), fn ($q) => $q->where('rustdesk_id', 'like', '%'.$request->query('id').'%'))
             ->when($request->filled('typ'), fn ($q) => $q->where('typ', (int) $request->query('typ')))
             ->tap(fn ($q) => $this->dateRange($q, $request))
@@ -118,6 +122,14 @@ class AuditsController extends AdminApiController
             'ip' => $r->ip,
             'created_at' => $r->created_at?->toIso8601String(),
         ]);
+    }
+
+    private function visibleDevices(Builder $query, Request $request): void
+    {
+        $actor = $this->token($request)->user;
+        if (! $actor->seesAllDevices()) {
+            $query->whereIn('rustdesk_id', Device::visibleTo($actor)->select('rustdesk_id'));
+        }
     }
 
     private function dateRange(Builder $q, Request $request): void

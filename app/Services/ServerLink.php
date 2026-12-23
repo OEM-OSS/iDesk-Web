@@ -22,8 +22,8 @@ class ServerLink
 
     public const MODE_APPROVED = 'approved';
 
-    /** Web client tickets live this long; the page mints a fresh one on load. */
-    public const TICKET_TTL_SECONDS = 12 * 3600;
+    /** The authenticated page refreshes before opening another connection. */
+    public const TICKET_TTL_SECONDS = 300;
 
     /**
      * Share link tickets live this long, or until the link expires if that
@@ -31,7 +31,7 @@ class ServerLink
      * link stops new sessions within this time even from a page that ignores
      * the end signal.
      */
-    public const SHARE_TICKET_TTL_SECONDS = 300;
+    public const SHARE_TICKET_TTL_SECONDS = 60;
 
     /** A pull older than this means hbbs is not following the console. */
     public const STALE_SECONDS = 60;
@@ -95,11 +95,18 @@ class ServerLink
         $tokens = [];
         ClientToken::query()
             ->whereNotNull('device_id')->where('device_id', '!=', '')
+            ->whereHas('user', fn ($q) => $q->where('is_active', true))
+            ->with('device:rustdesk_id,uuid,deleted_at')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderBy('id')
-            ->select(['id', 'token', 'device_id'])
-            ->chunk(2000, function ($rows) use (&$tokens) {
+            ->select(['id', 'token', 'device_id', 'device_uuid'])
+            ->chunkById(750, function ($rows) use (&$tokens) {
                 foreach ($rows as $row) {
+                    // Also check tokens issued before binding was enforced.
+                    // Keep valid incoming-only mappings so hbbs can deny them.
+                    if (! $row->matchesDevice($row->device)) {
+                        continue;
+                    }
                     $tokens[hash('sha256', $row->token)] = (string) $row->device_id;
                 }
             });

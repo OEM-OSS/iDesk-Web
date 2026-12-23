@@ -18,6 +18,10 @@ use App\Models\User;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 
+beforeEach(function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'uuid']);
+});
+
 /** A file audit as 1.5.0 posts it (connection.rs post_file_audit). */
 function fileAudit(array $overrides = [], array $info = []): array
 {
@@ -69,6 +73,36 @@ it('answers every tokenless audit post with 200 and an empty body', function (st
 
 // ------------------------------------------------------------- nonces ----
 
+it('ignores unbound audit records without consuming a legitimate nonce', function () {
+    Device::create(['rustdesk_id' => '222', 'uuid' => 'uuid'])->delete();
+    Device::create(['rustdesk_id' => '333', 'uuid' => '']);
+    $this->postJson('/api/audit/conn', connAudit(['action' => 'new']))->assertOk();
+    $close = connAudit(['action' => 'close', 'nonce' => 'end']);
+
+    foreach ([
+        ['id' => '111', 'uuid' => 'wrong'],
+        ['id' => '111', 'uuid' => ''],
+        ['id' => '111', 'uuid' => str_repeat('x', 256)],
+        ['id' => '222', 'uuid' => 'uuid'],
+        ['id' => '333', 'uuid' => 'uuid'],
+        ['id' => '444', 'uuid' => 'uuid'],
+    ] as $sender) {
+        $this->postJson('/api/audit/conn', $sender + $close)->assertOk()->assertContent('');
+        $this->postJson('/api/audit/conn', $sender + connAudit(['action' => 'new', 'conn_id' => 12]))->assertOk();
+        $this->postJson('/api/audit/file', fileAudit($sender))->assertOk()->assertContent('');
+        $this->postJson('/api/audit/alarm', $sender + ['typ' => 1])->assertOk()->assertContent('');
+    }
+    expect(AuditConnection::sole()->closed_at)->toBeNull()
+        ->and(AuditFileTransfer::count())->toBe(0)
+        ->and(AlarmLog::count())->toBe(0)
+        ->and(Device::where('rustdesk_id', '333')->value('uuid'))->toBe('');
+
+    $this->postJson('/api/audit/conn', $close)->assertOk()->assertContent('');
+    $this->postJson('/api/audit/file', fileAudit())->assertOk()->assertContent('');
+    expect(AuditConnection::sole()->closed_at)->not->toBeNull()
+        ->and(AuditFileTransfer::count())->toBe(1);
+});
+
 it('stores a retried file audit once', function () {
     foreach (range(1, 3) as $attempt) {
         expect($this->postJson('/api/audit/file', fileAudit())->assertOk()->getContent())->toBe('');
@@ -82,7 +116,7 @@ it('stores a retried file audit once', function () {
 });
 
 it('stores a retried alarm once', function () {
-    $body = ['id' => '111', 'uuid' => 'u', 'typ' => 2, 'info' => '{"ip":"1.2.3.4"}', 'conn_id' => 5, 'nonce' => 'alarm-1'];
+    $body = ['id' => '111', 'uuid' => 'uuid', 'typ' => 2, 'info' => '{"ip":"1.2.3.4"}', 'conn_id' => 5, 'nonce' => 'alarm-1'];
 
     $this->postJson('/api/audit/alarm', $body)->assertOk();
     $this->postJson('/api/audit/alarm', $body)->assertOk();
@@ -91,9 +125,10 @@ it('stores a retried alarm once', function () {
 });
 
 it('keeps nonces per device and per endpoint', function () {
+    Device::create(['rustdesk_id' => '333', 'uuid' => 'uuid']);
     $this->postJson('/api/audit/file', fileAudit(['nonce' => 'same']))->assertOk();
     $this->postJson('/api/audit/file', fileAudit(['nonce' => 'same', 'id' => '333']))->assertOk();
-    $this->postJson('/api/audit/alarm', ['id' => '111', 'typ' => 2, 'info' => '{}', 'nonce' => 'same'])->assertOk();
+    $this->postJson('/api/audit/alarm', ['id' => '111', 'uuid' => 'uuid', 'typ' => 2, 'info' => '{}', 'nonce' => 'same'])->assertOk();
 
     expect(AuditFileTransfer::count())->toBe(2)->and(AlarmLog::count())->toBe(1);
 });
@@ -202,7 +237,7 @@ it('still stores posts from clients before 1.5.0, which send no nonce', function
 
     $this->postJson('/api/audit/file', $body)->assertOk();
     $this->postJson('/api/audit/file', $body)->assertOk();
-    $this->postJson('/api/audit/alarm', ['id' => '111', 'typ' => 2, 'info' => '{}', 'conn_id' => 5])->assertOk();
+    $this->postJson('/api/audit/alarm', ['id' => '111', 'uuid' => 'uuid', 'typ' => 2, 'info' => '{}', 'conn_id' => 5])->assertOk();
 
     expect(AuditFileTransfer::count())->toBe(2)->and(AlarmLog::count())->toBe(1);
 });
@@ -249,6 +284,7 @@ it('shows clipboard file names in the file transfer log', function () {
 });
 
 it('finds a clipboard transfer by a file name', function () {
+    Device::create(['rustdesk_id' => '444', 'uuid' => 'uuid']);
     $this->postJson('/api/audit/file', clipboardAudit())->assertOk();
     $this->postJson('/api/audit/file', fileAudit(['id' => '444', 'nonce' => 'other']))->assertOk();
 
@@ -260,7 +296,8 @@ it('finds a clipboard transfer by a file name', function () {
 });
 
 it('shows clipboard file names on the device detail page', function () {
-    $device = Device::create(['rustdesk_id' => '111', 'uuid' => 'u', 'hostname' => 'DESK']);
+    $device = Device::where('rustdesk_id', '111')->sole();
+    $device->update(['hostname' => 'DESK']);
     $this->postJson('/api/audit/file', clipboardAudit())->assertOk();
 
     $this->actingAs(retryAdmin())
@@ -312,7 +349,7 @@ function storeRetried(callable $create, Carbon $at): void
 
 function seedRetryCopies(): void
 {
-    Device::create(['rustdesk_id' => '111', 'uuid' => 'u', 'hostname' => 'NEW', 'version' => '1.5.0']);
+    Device::where('rustdesk_id', '111')->update(['uuid' => 'u', 'hostname' => 'NEW', 'version' => '1.5.0']);
     Device::create(['rustdesk_id' => '999', 'uuid' => 'v', 'hostname' => 'OLD', 'version' => '1.4.9']);
 
     $at = Carbon::parse('2026-10-03 09:00:00');
@@ -402,7 +439,7 @@ it('looks at older rows and older clients only when asked', function () {
 });
 
 it('leaves identical records that do not follow the retry schedule', function () {
-    Device::create(['rustdesk_id' => '111', 'uuid' => 'u', 'hostname' => 'NEW', 'version' => '1.5.1']);
+    Device::where('rustdesk_id', '111')->update(['uuid' => 'u', 'hostname' => 'NEW', 'version' => '1.5.1']);
     // Same second, then 60s and 90s later: a person, not the client's retries.
     foreach (['09:00:00', '09:00:00', '09:01:00', '09:02:30'] as $time) {
         Carbon::setTestNow('2026-10-03 '.$time);
@@ -423,14 +460,14 @@ it('keeps a file audit whose strings are longer than their columns', function ()
     $long = str_repeat('é', 300);
 
     $this->postJson('/api/audit/file', fileAudit(
-        ['peer_id' => $long, 'uuid' => $long, 'path' => str_repeat('漢', 30000)],
+        ['peer_id' => $long, 'path' => str_repeat('漢', 30000)],
         ['name' => $long, 'ip' => str_repeat('1', 60)],
     ))->assertOk();
 
     $row = AuditFileTransfer::sole();
     expect(mb_strlen($row->from_peer))->toBe(255)
         ->and(mb_strlen($row->from_name))->toBe(255)
-        ->and(mb_strlen($row->uuid))->toBe(255)
+        ->and($row->uuid)->toBe('dXVpZA==')
         ->and(strlen($row->ip))->toBe(45)
         ->and(strlen($row->path))->toBe(65535 - 65535 % 3);
 });
@@ -438,19 +475,19 @@ it('keeps a file audit whose strings are longer than their columns', function ()
 it('keeps a connection audit whose strings are longer than their columns', function () {
     $long = str_repeat('é', 300);
 
-    $this->postJson('/api/audit/conn', connAudit(['action' => 'new', 'ip' => str_repeat('1', 60), 'uuid' => $long, 'nonce' => 'o1']))->assertOk();
+    $this->postJson('/api/audit/conn', connAudit(['action' => 'new', 'ip' => str_repeat('1', 60), 'nonce' => 'o1']))->assertOk();
     $this->postJson('/api/audit/conn', connAudit(['peer' => [$long, $long], 'type' => 0, 'session_id' => 7, 'nonce' => 'o2']))->assertOk();
 
     $row = AuditConnection::sole();
     expect($row->action)->toBe('authorized')
         ->and(mb_strlen($row->from_peer))->toBe(255)
         ->and(mb_strlen($row->from_name))->toBe(255)
-        ->and(mb_strlen($row->uuid))->toBe(255)
+        ->and($row->uuid)->toBe('dXVpZA==')
         ->and(strlen($row->ip))->toBe(45);
 });
 
 it('keeps an alarm whose info is longer than its column', function () {
-    $this->postJson('/api/audit/alarm', ['id' => '111', 'uuid' => 'u', 'typ' => 0, 'info' => str_repeat('x', 70000), 'nonce' => 'o3'])->assertOk();
+    $this->postJson('/api/audit/alarm', ['id' => '111', 'uuid' => 'uuid', 'typ' => 0, 'info' => str_repeat('x', 70000), 'nonce' => 'o3'])->assertOk();
 
     expect(strlen(AlarmLog::sole()->info))->toBe(65535);
 });

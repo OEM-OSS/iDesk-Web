@@ -5,12 +5,14 @@
  * + one denied path per endpoint group. Envelope: {code,data,message}.
  */
 
+use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\AuditConnection;
 use App\Models\Device;
 use App\Models\DeviceGroup;
+use App\Models\Role;
 use App\Models\Tag;
 use App\Models\TrustedDevice;
 use App\Models\User;
@@ -390,7 +392,8 @@ it('queries audit logs with the audit permission and denies without it', functio
         ->assertOk()
         ->assertJsonPath('data.0.rustdesk_id', '555');
 
-    $this->getJson('/api/v1/audits/console', apiHeaders($r))->assertOk();
+    $this->getJson('/api/v1/audits/console', apiHeaders($r))->assertForbidden();
+    $this->getJson('/api/v1/audits/console', apiHeaders(apiTokenPlain(['audit' => 'rw'])))->assertOk();
 
     // denied: token without audit permission
     $noAudit = apiTokenPlain(['device' => 'rw']);
@@ -432,4 +435,44 @@ it('cannot create a console admin through the users API', function () {
         ->assertStatus(201);
 
     expect(User::where('username', 'sneaky-admin')->first()->is_admin)->toBeFalse();
+});
+
+it('keeps delegated automation inside the current operator scope', function () {
+    $rights = ['audit' => 'r', 'user' => 'rw', 'device' => 'rw', 'address_book' => 'rw', 'token' => 'rw', 'group' => 'rw'];
+    $role = Role::create(['name' => 'Operator', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $admin = User::factory()->admin()->create();
+    $other = User::factory()->create(['role_id' => $role->id]);
+    $headers = apiHeaders(apiTokenPlain($rights, $actor));
+    foreach ([$admin, $other] as $protected) {
+        $url = '/api/v1/users/'.$protected->id;
+        $this->postJson($url.'/disable', [], $headers)->assertForbidden();
+        $this->postJson($url.'/force-logout', [], $headers)->assertForbidden();
+        $this->deleteJson($url, [], $headers)->assertForbidden();
+        expect($protected->fresh()->is_active)->toBeTrue();
+    }
+
+    $book = AddressBook::personalFor($admin);
+    $url = '/api/v1/address-books/'.$book->id;
+    $this->getJson($url.'/peers', $headers)->assertForbidden();
+    $this->putJson($url, ['owner_user_id' => $actor->id], $headers)->assertForbidden();
+    $this->deleteJson($url, [], $headers)->assertForbidden();
+    expect($book->fresh()->owner_user_id)->toBe($admin->id);
+
+    $outside = apiMakeDevice(['user_id' => $admin->id]);
+    $mine = apiMakeDevice(['user_id' => $actor->id]);
+    $this->getJson('/api/v1/devices', $headers)->assertOk()->assertJsonPath('total', 1);
+    $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertOk();
+    foreach ([$mine, $outside] as $device) {
+        AuditConnection::create(['action' => 'new', 'rustdesk_id' => $device->rustdesk_id, 'ip' => '127.0.0.1']);
+    }
+    $this->getJson('/api/v1/audits/conn', $headers)->assertOk()
+        ->assertJsonPath('total', 1)->assertJsonPath('data.0.rustdesk_id', $mine->rustdesk_id);
+    $url = '/api/v1/devices/'.$outside->id;
+    $this->getJson($url, $headers)->assertForbidden();
+    $this->postJson($url.'/assign', ['user_id' => $actor->id], $headers)->assertForbidden();
+    $this->deleteJson($url, [], $headers)->assertForbidden();
+    expect($outside->fresh()->user_id)->toBe($admin->id);
+    $role->update(['permissions' => Role::normalizePermissions(['token' => 'rw'])]);
+    $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertForbidden();
 });

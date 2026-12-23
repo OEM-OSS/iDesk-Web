@@ -1,4 +1,4 @@
-export type RemoteInputChannel = 'pointer' | 'keyboard' | 'clipboard' | 'terminal';
+export type RemoteInputChannel = 'pointer' | 'keyboard' | 'clipboard' | 'terminal' | 'files';
 
 /**
  * View-only is a fail-closed boundary for every channel that can act on the

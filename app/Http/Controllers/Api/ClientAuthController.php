@@ -8,7 +8,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Middleware\RequireTwoFactor;
 use App\Mail\LoginVerificationCode;
 use App\Models\AlarmLog;
-use App\Models\ClientToken;
 use App\Models\LoginLog;
 use App\Models\User;
 use App\Services\AppriseNotifications;
@@ -90,14 +89,16 @@ class ClientAuthController extends Controller
             return response()->json(['error' => 'Password sign-in is disabled. Use single sign-on.']);
         }
 
+        if (! DeviceEnrollment::validIdentity($request->input('id'), $request->input('uuid'))) {
+            return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
+        }
+
         if (in_array($request->input('type'), ['email_code', 'tfa_code'], true)) {
             return $this->verifyCode($request);
         }
 
         $username = (string) $request->input('username', '');
         $password = (string) $request->input('password', '');
-        $deviceInfo = (array) $request->input('deviceInfo', []);
-
         $user = User::forLogin($username);
         $ok = $user !== null
             && $user->is_active
@@ -129,6 +130,12 @@ class ClientAuthController extends Controller
             return response()->json(['error' => __('messages.awaiting_approval')]);
         }
 
+        // Like the console's RequireEmailAddress, require an address even
+        // when an authenticator would otherwise take precedence.
+        if (LoginEmailVerification::isActive() && trim((string) $user->email) === '') {
+            return response()->json(['error' => __('messages.email_required')]);
+        }
+
         if ($user->hasTwoFactorEnabled()) {
             return $this->challenge($request, $user, 'tfa');
         }
@@ -141,7 +148,7 @@ class ClientAuthController extends Controller
 
         // No trusted-device skip: the client has no cookie to carry one, and
         // it signs in rarely, since its token lasts.
-        if (LoginEmailVerification::isActive() && trim((string) $user->email) !== '') {
+        if (LoginEmailVerification::isActive()) {
             return $this->challenge($request, $user, 'email');
         }
 
@@ -158,6 +165,9 @@ class ClientAuthController extends Controller
             'user_id' => $user->id,
             'kind' => $kind,
             'device_id' => (string) $request->input('id', ''),
+            'device_uuid' => (string) $request->input('uuid', ''),
+            'session_version' => $user->browser_session_version,
+            'email' => $user->email,
             'expires' => now()->timestamp + self::CHALLENGE_TTL,
             'tries' => 0,
         ];
@@ -204,7 +214,11 @@ class ClientAuthController extends Controller
         $user = is_array($pending) ? User::find($pending['user_id']) : null;
 
         // Bound to the device that gave the password.
-        if (! $user || ! $user->is_active || $pending['device_id'] !== (string) $request->input('id', '')) {
+        if (! $user || ! $user->is_active || $user->isSsoPending() || $user->isSsoProvisioned()
+            || $pending['device_id'] !== (string) $request->input('id', '')
+            || ($pending['device_uuid'] ?? null) !== (string) $request->input('uuid', '')
+            || ! array_key_exists('session_version', $pending) || $pending['session_version'] !== $user->browser_session_version
+            || ! array_key_exists('email', $pending) || $pending['email'] !== $user->email) {
             return $expired;
         }
 
@@ -271,22 +285,16 @@ class ClientAuthController extends Controller
     {
         $deviceInfo = (array) $request->input('deviceInfo', []);
 
-        $token = ClientToken::issue($user, [
+        $token = DeviceEnrollment::issueToken($user, [
             'id' => $request->input('id'),
             'uuid' => $request->input('uuid'),
             'os' => $deviceInfo['os'] ?? null,
             'name' => $deviceInfo['name'] ?? null,
             'type' => $deviceInfo['type'] ?? null,
-        ]);
-
-        // Registers a device the console has not seen (phones never send
-        // sysinfo, issue #110), and approves a pending one when the setting
-        // says so, making this user its owner (issue #95).
-        DeviceEnrollment::signedIn($user, [
-            'id' => (string) $request->input('id', ''),
-            'uuid' => (string) $request->input('uuid', ''),
-            'os' => $deviceInfo['os'] ?? null,
         ], $request->ip());
+        if ($token === null) {
+            return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
+        }
 
         // AuthBody: access_token, type and user are required by the client.
         return response()->json([
