@@ -96,7 +96,7 @@ class PasswordResetController extends Controller
         }
 
         $user = $reset->user;
-        $user->forceFill(['password' => $request->input('password')])->save();
+        $user->forceFill(['password' => $request->input('password')]);
 
         // A reset is the recovery path for a compromised account, so it must
         // also end every session and client token the attacker may hold. This

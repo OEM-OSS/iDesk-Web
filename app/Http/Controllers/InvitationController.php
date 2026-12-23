@@ -70,6 +70,12 @@ class InvitationController extends Controller
                 abort(410, __('messages.invite_used'));
             }
 
+            // A group can disappear or acquire new folder or book grants
+            // while the link is pending. Check before creating the account.
+            $userGroupIds = UserGroup::whereIn('id', $invitation->user_group_ids ?? [])->pluck('id')->all();
+            $grantable = UserGroup::grantableIds($invitation->inviter, $userGroupIds);
+            abort_if(array_diff($userGroupIds, $grantable) !== [], 403, __('messages.invite_invalid'));
+
             $user = User::create([
                 'username' => $invitation->username,
                 'name' => ($validated['name'] ?? '') !== '' ? $validated['name'] : $invitation->name,
@@ -80,9 +86,6 @@ class InvitationController extends Controller
                 'is_active' => true,
             ]);
 
-            // Re-intersect with what still exists: a group deleted since the
-            // invite was sent must not resurrect as a dangling pivot row.
-            $userGroupIds = UserGroup::whereIn('id', $invitation->user_group_ids ?? [])->pluck('id')->all();
             $deviceGroupIds = $invitation->is_admin
                 ? []
                 : DeviceGroup::whereIn('id', $invitation->device_group_ids ?? [])->pluck('id')->all();

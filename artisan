@@ -9,8 +9,9 @@ define('LARAVEL_START', microtime(true));
 // In the Docker image, `docker exec ... php artisan` runs as root and leaves
 // root-owned cache and backup files that php-fpm (www-data) cannot open: a
 // root-run backup broke "Back up now" for good. Become www-data first. The
-// entrypoint sets CORTENDESK_AS_ROOT=1 for its own setup.
-if (getenv('CORTENDESK_DOCKER') === '1' && getenv('CORTENDESK_AS_ROOT') !== '1'
+// entrypoint sets IDESK_AS_ROOT=1 for its own setup.
+if ((getenv('IDESK_DOCKER') ?: getenv('CORTENDESK_DOCKER')) === '1'
+    && (getenv('IDESK_AS_ROOT') ?: getenv('CORTENDESK_AS_ROOT')) !== '1'
     && function_exists('posix_geteuid') && posix_geteuid() === 0
     && ($www = posix_getpwnam('www-data')) !== false) {
     if (posix_initgroups('www-data', $www['gid']) && posix_setgid($www['gid']) && posix_setuid($www['uid'])) {

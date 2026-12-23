@@ -10,6 +10,8 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Services\AppriseNotifications;
 use App\Services\ConnectionPath;
+use App\Support\DeviceId;
+use App\Support\DeviceUuid;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -30,6 +32,24 @@ class AuditController extends Controller
     public const RETRY_WINDOW_SECONDS = 120;
 
     /**
+     * Only the controlled device reports these events. Never register a new
+     * device or fill an empty binding from audit traffic. Check before claiming
+     * a nonce so an invalid report cannot consume the real device's retry.
+     */
+    private function reportingDevice(string $id, mixed $input): ?Device
+    {
+        $uuid = DeviceUuid::fromInput($input);
+        if ($id === '' || $uuid === null) {
+            return null;
+        }
+
+        $device = Device::query()->where('rustdesk_id', $id)->first();
+
+        return $device !== null && $device->rustdesk_id === $id && DeviceUuid::matches($device->uuid, $uuid)
+            ? $device : null;
+    }
+
+    /**
      * POST /api/audit/conn — spec §21. Three shapes from the controlled side:
      * 1. {"action":"new", ...}            connection opened (pre-auth)
      * 2. {"peer":[id,name], "type":N, …}  connection authorized (no action key)
@@ -44,7 +64,7 @@ class AuditController extends Controller
     public function connection(Request $request): Response|JsonResponse
     {
         $action = $request->input('action');
-        $id = $this->clip((string) $request->input('id', ''));
+        $id = DeviceId::fromInput($request->input('id'));
         $connId = (int) $request->input('conn_id', 0);
         $sessionId = $this->clip($this->sessionId($request));
 
@@ -52,7 +72,7 @@ class AuditController extends Controller
             return $this->once($request, 'note', $id, fn () => $this->legacyNote($id, $sessionId, $request->input('note')));
         }
 
-        if ($id === '' || $connId === 0) {
+        if ($connId === 0 || $this->reportingDevice($id, $request->input('uuid')) === null) {
             return $this->stored();
         }
 
@@ -122,8 +142,8 @@ class AuditController extends Controller
     /** POST /api/audit/file — spec §21. `info` is a JSON-encoded string. */
     public function file(Request $request): Response|JsonResponse
     {
-        $id = $this->clip((string) $request->input('id', ''));
-        if ($id === '') {
+        $id = DeviceId::fromInput($request->input('id'));
+        if ($this->reportingDevice($id, $request->input('uuid')) === null) {
             return $this->stored();
         }
 
@@ -148,17 +168,20 @@ class AuditController extends Controller
     /** POST /api/audit/alarm — spec §21. */
     public function alarm(Request $request): Response|JsonResponse
     {
-        $id = $this->clip((string) $request->input('id', ''));
-        if ($id === '') {
+        $id = DeviceId::fromInput($request->input('id'));
+        $reportedUuid = $request->input('uuid');
+        $device = $this->reportingDevice($id, $reportedUuid);
+        $type = (int) $request->input('typ', 0);
+        if ($device === null || $id === AlarmLog::CONSOLE_SOURCE || $type < 0 || $type >= 100) {
             return $this->stored();
         }
 
         $alarm = null;
-        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, &$alarm) {
+        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, $reportedUuid, $type, &$alarm) {
             $alarm = AlarmLog::create([
                 'rustdesk_id' => $id,
-                'uuid' => $this->clip((string) $request->input('uuid', '')),
-                'typ' => (int) $request->input('typ', 0),
+                'uuid' => $reportedUuid,
+                'typ' => $type,
                 'info' => $this->clipText((string) $request->input('info', '')),
                 'conn_id' => (int) $request->input('conn_id', 0) ?: null,
             ]);
@@ -169,14 +192,20 @@ class AuditController extends Controller
             return $response;
         }
 
+        // Keep the audit trail of pending devices without notifying externally.
+        if ($device->status !== Device::STATUS_ACTIVE || ! isset(AlarmLog::TYPES[$alarm->typ])) {
+            return $response;
+        }
+
         $notifications = app(AppriseNotifications::class);
-        $device = Device::query()->where('rustdesk_id', $id)->first();
         $notifications->sendAfterResponse(
             'security.alarm',
             $alarm->englishTypeLabel(),
             'Device '.$id.' reported a security alarm.',
             'alarm:'.$alarm->id,
             $device,
+            // Keep the delivery linked to the individual alarm in the console.
+            cooldownSubject: 'device:'.$device->getKey().':type:'.$alarm->typ,
         );
 
         if ($alarm->typ === 1) {
@@ -186,6 +215,7 @@ class AuditController extends Controller
                 'Device '.$id.' reported more than 30 failed connection attempts.',
                 'device:'.$id,
                 $device,
+                cooldownSubject: 'device:'.$device->getKey(),
             );
         }
 

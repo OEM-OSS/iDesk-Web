@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\DeviceUuid;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,29 @@ class ClientToken extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function device(): BelongsTo
+    {
+        return $this->belongsTo(Device::class, 'device_id', 'rustdesk_id');
+    }
+
+    /** The ID can be recycled, and MySQL may match a different spelling. */
+    public function matchesDevice(?Device $device): bool
+    {
+        return $device !== null && ! $device->trashed()
+            && $this->device_id === $device->rustdesk_id
+            && DeviceUuid::matches((string) $device->uuid, (string) $this->device_uuid);
+    }
+
+    /** Account-only tokens have no device privileges. Reject partial bindings. */
+    public function hasCurrentBinding(): bool
+    {
+        if ((string) $this->device_id === '') {
+            return (string) $this->device_uuid === '';
+        }
+
+        return $this->matchesDevice($this->device);
     }
 
     public static function issue(User $user, array $deviceInfo = []): self

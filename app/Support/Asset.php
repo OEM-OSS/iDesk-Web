@@ -5,21 +5,21 @@ namespace App\Support;
 class Asset
 {
     /**
-     * Versioned URL for a first-party static asset.
-     *
-     * Our CSS/JS filenames never change, so a browser that cached them under a
-     * previous release keeps serving those bytes against freshly upgraded HTML
-     * — indefinitely, since nothing in the URL says otherwise. The visible
-     * result is a console with the theme half-applied: Bootstrap loads, our
-     * overrides do not, so the accent colour reverts to Bootstrap blue and
-     * custom layouts collapse. It looks like a browser bug and is not one.
-     *
-     * Keyed on the release version rather than filemtime: the version is the
-     * same for every worker and every container, so a multi-replica deployment
-     * cannot hand different clients different URLs for identical bytes.
+     * Candidate images share an API version. Key their assets by source revision
+     * across replicas. Manual installs can omit the revision and use file times.
      */
+    public static function version(string $path): string
+    {
+        if ($revision = config('idesk.build_sha')) {
+            // Keep the raw source revision out of page markup.
+            return 'web-'.substr(hash('sha256', 'idesk-assets:'.$revision), 0, 16);
+        }
+
+        return rawurlencode(config('idesk.build_version').'-'.(@filemtime(public_path($path)) ?: 'source'));
+    }
+
     public static function url(string $path): string
     {
-        return asset($path).'?v='.config('cortendesk.api_version');
+        return asset($path).'?v='.self::version($path);
     }
 }

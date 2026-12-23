@@ -1,16 +1,13 @@
 <?php
 
 return [
-    'about_copyright' => '©:year CortenDesk, автор :author',
-    'about_cortendesk' => 'О CortenDesk',
-    'about_license' => 'Лицензия AGPL-3.0',
+    'about_cortendesk' => 'О iDesk',
     'about_new_version' => 'Доступна новая версия: v:version',
-    'about_release_notes_for' => 'Примечания к выпуску v:version',
     'about_released' => 'Выпущена :date',
     'about_version' => 'Версия :version',
-    'auth_footer' => '©:year CortenDesk. Консоль с открытым исходным кодом, совместимая с RustDesk Pro',
+    'auth_footer' => '©:year iDesk',
     'close_menu' => 'Закрыть меню',
-    'cortendesk_compares_running_version_agai' => 'CortenDesk сравнивает работающую версию с последним опубликованным релизом.',
+    'release_check' => 'Сравнивает эту версию с последней стабильной версией.',
     'diagnostics' => 'Диагностика',
     'file_transfers' => 'Передачи файлов',
     'full_screen' => 'Полный экран',
@@ -18,11 +15,8 @@ return [
     'logout' => 'Выйти',
     'monitor' => 'Мониторинг',
     'release_check_unavailable' => 'Проверка релизов недоступна',
-    'sponsor_cortendesk' => 'Поддержать CortenDesk',
-    'sponsor_cortendesk_title' => 'Поддержать CortenDesk (откроется в новой вкладке)',
     'theme_mode' => 'Тема',
     'toggle_menu' => 'Показать/скрыть меню',
     'up_to_date' => 'Актуальна',
-    'update_to_v_version' => 'Обновить до v:version',
-    'version_version_is_available_opens' => 'Доступна версия :version. Открывает примечания к выпуску.',
+    'latest_release' => 'Новая v:version',
 ];

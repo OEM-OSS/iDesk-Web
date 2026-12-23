@@ -13,7 +13,7 @@ use App\Support\ServerEnvFile;
  * hbbs names the relay for every session. It gets the list saved on Settings
  * → Server: the relay pool, or the relay field when the pool is empty. With
  * neither saved it keeps the address from the container environment
- * (CORTENDESK_RELAY_SERVER, by default the console's host on 21117).
+ * (IDESK_RELAY_SERVER, by default the console's host on 21117).
  *
  * Like RelayLimits, a save is applied twice: pushed to the running hbbs over
  * its console, and written to the .env file hbbs reads at start, so it
@@ -52,7 +52,7 @@ class AdvertisedRelays
      */
     public function addresses(): array
     {
-        return $this->saved() ?: self::valid([(string) config('cortendesk.relay_server')]);
+        return $this->saved() ?: self::valid([(string) config('idesk.relay_server')]);
     }
 
     /**

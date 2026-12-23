@@ -102,19 +102,15 @@ class AccountProfile extends Component
             return;
         }
 
-        $user->forceFill(['password' => $this->password])->save();
-
-        // A password change is the standard "someone else may have had access"
-        // response, so every browser previously trusted to skip the emailed
-        // sign-in code (PLAN D1) has to earn that trust again.
-        $user->trustedDevices()->delete();
+        $user->forceFill(['password' => $this->password])->revokeBrowserSessions();
 
         // Rotate the session id after a credential change, and keep this
         // session signed in as the same user.
         Auth::setUser($user);
 
         if (request()->hasSession()) {
-            request()->session()->regenerate();
+            request()->session()->regenerate(true);
+            request()->session()->put(User::BROWSER_SESSION, $user->browser_session_version);
         }
 
         ConsoleAudit::record('account.password', 'Changed own password', 'user', (string) $user->id);

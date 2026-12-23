@@ -7,6 +7,11 @@ name: Security scan
 # Manual-only workflow_dispatch to prevent noisy automatic runs on every push.
 on:
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Published Web tag (empty uses test outside main, latest on main)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,9 +29,8 @@ jobs:
           tools: composer
       - run: composer audit --locked --no-interaction
 
-  # The web client's dependencies are all dev tooling except four runtime
-  # libraries, and the built bundle is committed, so only the lockfile is
-  # audited. Moderate and low advisories are left to Dependabot alerts.
+  # Audit the web client lockfile, including development dependencies used
+  # by the image build. Leave moderate and low advisories to Dependabot.
   npm-audit:
     runs-on: ubuntu-latest
     defaults:
@@ -62,7 +66,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t idesk:scan .
+      - name: Build with the matching Server channel
+        run: |
+          server=test
+          if [ "$GITHUB_REF" = refs/heads/main ]; then server=latest; fi
+          docker build --pull --build-arg SERVER_VERSION="$server" -t idesk:scan .
       - name: Scan the image built from this commit
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
@@ -73,13 +81,24 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Scan docker.io/oemoss/idesk:latest
+      - name: Scan the selected published Web image
+        env:
+          TAG: ${{ inputs.image_tag }}
         run: |
-          docker pull --quiet "docker.io/oemoss/idesk:latest"
+          if [ -z "$TAG" ]; then
+            if [ "$GITHUB_REF" = refs/heads/main ]; then
+              TAG=latest
+            else
+              TAG=test
+            fi
+          fi
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Invalid image tag" >&2; exit 1; }
+          image="docker.io/oemoss/idesk:$TAG"
+          docker pull "$image"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            "docker.io/oemoss/idesk:latest"
+            "$image"
 
   semgrep:
     runs-on: ubuntu-latest

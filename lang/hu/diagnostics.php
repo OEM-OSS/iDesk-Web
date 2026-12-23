@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => 'Alkalmazás',
     'bounded_probes_and_fleet_signals' => 'Korlátozott vizsgálatok és flottajelek. Tesztüzenetet a rendszer nem küld automatikusan.',
     'database' => 'Adatbázis',

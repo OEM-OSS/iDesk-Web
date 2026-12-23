@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * A session CortenDesk Server's relay (hbbr) carried, as it reported it
+ * A session iDesk Server's relay (hbbr) carried, as it reported it
  * (issue #130). conn_type is already the console's session type.
  */
 #[Fillable(['uuid', 'rustdesk_id', 'conn_type', 'controller_ip', 'device_ip', 'started_at', 'ended_at', 'bytes'])]

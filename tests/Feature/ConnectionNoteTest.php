@@ -25,7 +25,10 @@ function noteToken(?User $user = null, ?string $device = '999888777'): array
     app('auth')->forgetGuards();
 
     $user ??= User::factory()->create();
-    $token = ClientToken::issue($user, ['id' => $device]);
+    if ($device !== null) {
+        Device::firstOrCreate(['rustdesk_id' => $device], ['uuid' => 'controller']);
+    }
+    $token = ClientToken::issue($user, $device === null ? [] : ['id' => $device, 'uuid' => 'controller']);
 
     return ['Authorization' => "Bearer {$token->token}"];
 }
@@ -33,6 +36,7 @@ function noteToken(?User $user = null, ?string $device = '999888777'): array
 /** Controlled device 111 accepts controller 999888777, as the client posts it. */
 function openNoteSession(int $type = 0): AuditConnection
 {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u', 'hostname' => 'front-desk']);
     test()->postJson('/api/audit/conn', [
         'action' => 'new', 'ip' => '1.2.3.4', 'id' => '111', 'uuid' => 'u',
         'conn_id' => 5, 'session_id' => 0,
@@ -175,7 +179,7 @@ it('shows the note in the connection log, its search and its CSV export', functi
 it('shows the note on the device page', function () {
     $row = openNoteSession();
     $row->update(['note' => 'Reset the VPN profile']);
-    $device = Device::create(['rustdesk_id' => '111', 'uuid' => 'note-uuid', 'hostname' => 'front-desk']);
+    $device = Device::where('rustdesk_id', '111')->sole();
 
     $this->actingAs(User::factory()->admin()->create())
         ->get('/devices/'.$device->id)

@@ -24,11 +24,12 @@ it('creates a token, shows the plaintext once, and audits it', function () {
         ->assertHasNoErrors();
 
     $plain = $component->get('plaintext');
-    expect($plain)->toStartWith('cdk_');
+    expect($plain)->toStartWith('idk_')->toHaveLength(44);
 
     $token = ApiToken::first();
     expect($token)->not->toBeNull()
         ->and($token->name)->toBe('CI pipeline')
+        ->and($token->token_prefix)->toBe(substr($plain, 0, 12))
         ->and($token->token_hash)->toBe(hash('sha256', $plain))
         ->and($token->levelFor('device'))->toBe('rw')
         ->and($token->levelFor('audit'))->toBe('r')

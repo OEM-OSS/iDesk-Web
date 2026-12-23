@@ -6,6 +6,8 @@ use App\Contracts\HealthProbeLimiter;
 use App\Contracts\IdServerConsole;
 use App\Contracts\RelayConsole;
 use App\Contracts\TcpProbe;
+use App\Http\Middleware\RequireEmailAddress;
+use App\Http\Middleware\RequireTwoFactor;
 use App\Models\AlarmLog;
 use App\Models\ApiToken;
 use App\Models\AuditConnection;
@@ -13,16 +15,21 @@ use App\Models\AuditFileTransfer;
 use App\Models\ClientToken;
 use App\Models\ConsoleAudit;
 use App\Models\LoginLog;
+use App\Models\User;
 use App\Services\FileHealthProbeLimiter;
 use App\Services\HbbrConsole;
 use App\Services\HbbsConsole;
 use App\Services\SocketTcpProbe;
 use App\Support\AuditLogStream;
+use App\Support\DeviceId;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -39,7 +46,7 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * Copy each audit row to the audit log stream once it is saved
-     * (AuditLogStream; a no-op unless CORTENDESK_AUDIT_LOG is on).
+     * (AuditLogStream; a no-op unless IDESK_AUDIT_LOG is on).
      * Sessions are written again when their state changes; closes done in
      * bulk are written by AuditConnection itself.
      */
@@ -64,12 +71,27 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->streamAuditRecords();
 
+        // Livewire verifies the snapshot and restores each component's original
+        // route before running these checks, including for bundled requests.
+        Livewire::addPersistentMiddleware([
+            RequireTwoFactor::class,
+            RequireEmailAddress::class,
+        ]);
+
+        // Includes SSO, invitation, second factor and remember-me logins.
+        // Never refresh the marker on an ordinary authenticated request.
+        Event::listen(Login::class, static function (Login $event) {
+            if ($event->guard === 'web' && $event->user instanceof User) {
+                session()->put(User::BROWSER_SESSION, $event->user->browser_session_version);
+            }
+        });
+
         // Heartbeat, sysinfo and audit posts from RustDesk clients. A device
         // heartbeats every 15 s, every 3 s during a session (20 a minute), so
         // 120 leaves room. The per-address ceiling is for a whole fleet
         // behind one NAT: about 1,500 idle devices or 300 in sessions.
         RateLimiter::for('device-sync', fn (Request $request) => [
-            Limit::perMinute(120)->by('device|'.$request->ip().'|'.(string) $request->input('id')),
+            Limit::perMinute(120)->by('device|'.$request->ip().'|'.DeviceId::fromInput($request->input('id'))),
             Limit::perMinute(6000)->by('address|'.$request->ip()),
         ]);
 
@@ -82,7 +104,7 @@ class AppServiceProvider extends ServiceProvider
             }
 
             $token = ClientToken::query()->where('token', $bearer)->first();
-            if (! $token || ! $token->isValid()) {
+            if (! $token || ! hash_equals($token->token, $bearer) || ! $token->isValid() || ! $token->hasCurrentBinding()) {
                 return null;
             }
 
@@ -97,7 +119,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // Guard for the admin automation REST API (routes/api.php "admin-api"
-        // group): Authorization: Bearer <cdk_...> from api_tokens. Per-route
+        // group): Authorization: Bearer <idk_...> (or a legacy cdk_ token) from api_tokens. Per-route
         // permission is enforced separately by the api-token-can middleware.
         Auth::viaRequest('api-token', function (Request $request) {
             $bearer = $request->bearerToken();

@@ -7,7 +7,7 @@
 
     <p style="margin:20px 0;">
         <a href="{{ $resetUrl }}"
-           style="display:inline-block;padding:11px 20px;background:#f26c23;color:#ffffff;text-decoration:none;border-radius:5px;font-weight:600;">
+           style="display:inline-block;padding:11px 20px;background:#006fb4;color:#ffffff;text-decoration:none;border-radius:5px;font-weight:600;">
             {{ __('mail.choose_new_password') }}
         </a>
     </p>

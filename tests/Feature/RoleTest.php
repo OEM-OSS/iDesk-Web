@@ -8,6 +8,7 @@ use App\Livewire\RoleList;
 use App\Livewire\SettingsPage;
 use App\Livewire\UserList;
 use App\Models\AddressBook;
+use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
@@ -398,6 +399,39 @@ it('never lets a delegated user-manager grant a user group that carries folders 
 
     expect($puppet->userGroupIds())->toBe([$harmless->id])
         ->and($puppet->accessibleDeviceGroupIds())->toBe([]);
+});
+
+it('filters shared-book groups from delegated grants while preserving existing out-of-scope memberships', function () {
+    $actor = userWithRole(['user' => 'rw', 'group' => 'rw', 'address_book' => 'rw']);
+    $admin = roleAdmin();
+    $target = rolelessUser();
+    $hidden = UserGroup::create(['name' => 'Hidden']);
+    $allowed = UserGroup::create(['name' => 'Allowed']);
+    $plain = UserGroup::create(['name' => 'Plain']);
+    foreach ([[$hidden, $admin], [$allowed, $actor]] as [$group, $owner]) {
+        $book = AddressBook::create(['name' => $group->name, 'owner_user_id' => $owner->id]);
+        $book->rules()->create([
+            'subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+        ]);
+    }
+    $target->groups()->attach($hidden->id);
+    Livewire::actingAs($actor)->test(UserList::class)
+        ->call('edit', $target->id)
+        ->set('user_group_ids', [$allowed->id, $plain->id])
+        ->call('save')->assertHasNoErrors();
+    expect($target->userGroupIds())->toEqualCanonicalizing([$hidden->id, $allowed->id, $plain->id]);
+    Livewire::actingAs($actor)->test(GroupList::class)
+        ->call('deleteGroup', 'users', $hidden->id)->assertForbidden();
+
+    Livewire::actingAs($actor)->test(InvitationManager::class)
+        ->call('create')
+        ->set('email', 'delegate-books@example.test')
+        ->set('username', 'delegate-books')
+        ->set('user_group_ids', [$hidden->id, $allowed->id, $plain->id])
+        ->call('save')->assertHasNoErrors();
+    expect(Invitation::where('username', 'delegate-books')->firstOrFail()->user_group_ids)
+        ->toEqualCanonicalizing([$allowed->id, $plain->id]);
+    expect(UserGroup::grantableIds($admin, [$hidden->id]))->toBe([$hidden->id]);
 });
 
 it('leaves a grant it cannot see in place when a delegated user-manager saves', function () {

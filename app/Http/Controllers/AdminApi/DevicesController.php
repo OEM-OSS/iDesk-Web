@@ -19,7 +19,8 @@ class DevicesController extends AdminApiController
      */
     public function index(Request $request): JsonResponse
     {
-        $devices = Device::query()
+        $actor = $this->token($request)->user;
+        $devices = Device::visibleTo($actor)
             ->with(['user', 'group'])
             ->when($request->filled('id'), fn ($q) => $q
                 ->where('rustdesk_id', 'like', '%'.$request->query('id').'%'))
@@ -54,7 +55,7 @@ class DevicesController extends AdminApiController
             ->paginate($this->perPage($request));
 
         // One pass for the page, not one per device.
-        $duplicates = DuplicateDevices::in(Device::query()->approved());
+        $duplicates = DuplicateDevices::in(Device::visibleTo($actor));
 
         return $this->paginated($devices, fn (Device $d) => $this->serialize($d, $duplicates));
     }
@@ -90,13 +91,14 @@ class DevicesController extends AdminApiController
     /**
      * DELETE /api/v1/devices/{device}. Permanent. With
      * remove_from_address_books=true (needs address_book:rw on the token too)
-     * the device's entries leave every address book as well (issue #85).
+     * the device's entries leave books writable by the operator (issue #85).
      * Off by default so existing callers see no change.
      */
     public function destroy(Request $request, Device $device): JsonResponse
     {
         $fromBooks = $request->boolean('remove_from_address_books');
-        if ($fromBooks && ! $this->token($request)->allows('address_book', 'rw')) {
+        $token = $this->token($request);
+        if ($fromBooks && (! $token->allows('address_book', 'rw') || ! $token->user->consoleAllows('address_book', 'rw'))) {
             return $this->fail("Token lacks 'rw' permission on 'address_book'.", 403, 403);
         }
 
@@ -109,7 +111,7 @@ class DevicesController extends AdminApiController
             return $this->ok(null, 'Device deleted.');
         }
 
-        $result = DeviceAddressBooks::remove([$id], null, ' (API)');
+        $result = DeviceAddressBooks::remove([$id], $token->user, ' (API)');
 
         return $this->ok(['address_book_entries_removed' => $result['removed']], 'Device deleted.');
     }
@@ -135,6 +137,9 @@ class DevicesController extends AdminApiController
                 return $this->fail('User not found.', 404);
             }
 
+            if ($user?->id !== $device->user_id && ! $this->token($request)->user->is_admin) {
+                return $this->fail('Only an administrator can change the owner.', 403);
+            }
             $changes['user_id'] = $user?->id;
         }
 
@@ -151,6 +156,10 @@ class DevicesController extends AdminApiController
                 return $this->fail('Device group not found.', 404);
             }
 
+            $actor = $this->token($request)->user;
+            if ($group && $group->id !== $device->device_group_id && ! $actor->is_admin && ! in_array($group->id, $actor->accessibleDeviceGroupIds(), true)) {
+                return $this->fail('Device group outside your scope.', 403);
+            }
             $changes['device_group_id'] = $group?->id;
         }
 
@@ -167,11 +176,12 @@ class DevicesController extends AdminApiController
 
     /**
      * possible_duplicates (issue #91) lists the RustDesk IDs this device looks
-     * like among approved devices. Tokens are fleet-wide, so no viewer scope.
+     * like among approved devices in the caller’s scope.
      */
     private function serialize(Device $device, ?DuplicateDevices $duplicates = null): array
     {
-        $duplicates ??= DuplicateDevices::of($device, Device::query()->approved());
+        $actor = $this->token(request())->user;
+        $duplicates ??= DuplicateDevices::of($device, Device::visibleTo($actor));
 
         return [
             'id' => $device->id,
@@ -193,7 +203,7 @@ class DevicesController extends AdminApiController
             'registered_ip' => $device->registered_ip,
             'created_at' => $device->created_at?->toIso8601String(),
             'updated_at' => $device->updated_at?->toIso8601String(),
-            'user' => $device->user ? ['id' => $device->user->id, 'username' => $device->user->username] : null,
+            'user' => $actor->is_admin && $device->user ? ['id' => $device->user->id, 'username' => $device->user->username] : null,
             'device_group' => $device->group ? ['id' => $device->group->id, 'name' => $device->group->name] : null,
             'disabled' => $device->trashed(),
             'possible_duplicates' => $device->trashed() ? [] : $duplicates->rustdeskIdsOf($device->id),

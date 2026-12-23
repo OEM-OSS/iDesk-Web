@@ -48,7 +48,7 @@ function pingShare(string $token, string $session)
 }
 
 beforeEach(function () {
-    config(['cortendesk.share_links' => true, 'cortendesk.server_secret' => SHARE_SECRET]);
+    config(['idesk.share_links' => true, 'idesk.server_secret' => SHARE_SECRET]);
     $this->device = Device::create(['rustdesk_id' => '123456789', 'uuid' => 'u-1', 'hostname' => 'pc']);
     $this->other = Device::create(['rustdesk_id' => '987654321', 'uuid' => 'u-2', 'hostname' => 'other']);
     $this->admin = User::factory()->admin()->create();
@@ -186,7 +186,7 @@ it('frees the slot when the page closes', function () {
 
 it('is off entirely when share links are disabled', function () {
     [, $token] = makeShare($this->admin, $this->device);
-    config(['cortendesk.share_links' => false]);
+    config(['idesk.share_links' => false]);
 
     $this->get('/s')->assertNotFound();
     startShare($token)->assertNotFound();

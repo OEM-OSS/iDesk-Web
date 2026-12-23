@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\TrustConfiguredProxies;
 use App\Models\User;
+use App\Support\TrustedProxies;
 use Illuminate\Http\Request;
 
 it('generates https asset urls when behind a TLS-terminating proxy', function () {
@@ -45,6 +46,33 @@ it('ignores a forged X-Forwarded-Host even from a trusted peer', function () {
         ->assertDontSee('evil.example.com', false)
         ->assertSee('https://localhost/assets', false);
 });
+
+it('requires a private reverse proxy to be listed before accepting its address and scheme', function (bool $listed) {
+    $raw = $listed ? '127.0.0.1, 172.20.0.1/32, fd00::2' : null;
+    config(['trustedproxy.proxies' => TrustedProxies::addresses($raw)]);
+    $this->withServerVariables([
+        'REMOTE_ADDR' => '172.20.0.1',
+        'HTTP_X_FORWARDED_PROTO' => 'https',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.50',
+    ])->get('/login')->assertOk();
+
+    expect(request()->ip())->toBe($listed ? '203.0.113.50' : '172.20.0.1')
+        ->and(request()->isSecure())->toBe($listed);
+    $directives = TrustedProxies::nginx($raw);
+    expect(str_contains($directives, 'set_real_ip_from 172.20.0.1/32;'))->toBe($listed)
+        ->and(str_contains($directives, 'set_real_ip_from fd00::2;'))->toBe($listed)
+        ->and($directives)->toContain('real_ip_recursive on;');
+})->with([true, false]);
+
+it('uses only loopback by default and takes only the last forwarded address with explicit wildcard trust', function () {
+    expect(TrustedProxies::addresses(null))->toBe(['127.0.0.1', '::1'])
+        ->and(TrustedProxies::addresses(''))->toBe([])
+        ->and(TrustedProxies::nginx('*'))->toContain('real_ip_recursive off;', 'set_real_ip_from 0.0.0.0/0;', 'set_real_ip_from ::/0;');
+});
+
+it('rejects invalid proxy directives before rendering nginx', function (string $raw) {
+    expect(fn () => TrustedProxies::nginx($raw))->toThrow(RuntimeException::class, 'TRUSTED_PROXIES');
+})->with(['10.0.0.1/33', '::1/129', '10.0.0.1/', '10.0.0.1; extra', 'proxy.example.org', '*,10.0.0.1']);
 
 it('treats a forwarded-https request as secure', function () {
     // With the proxy trusted, X-Forwarded-Proto: https must mark the request

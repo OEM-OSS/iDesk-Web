@@ -22,14 +22,14 @@ use Illuminate\Support\Str;
  * Links look like /s#<token>. The fragment never reaches the server, so the
  * token is in no access log: the page posts it to start(). The viewer then
  * connects with the ordinary web client and no password, so the device
- * opens RustDesk's accept window and the person there decides. The console
+ * opens the client's accept window and the person there decides. The console
  * only checks the link, its expiry and its viewer limit, and keeps the log.
  */
 class ShareController extends Controller
 {
     public function show(): Response
     {
-        abort_unless(config('cortendesk.share_links'), 404);
+        abort_unless(config('idesk.share_links'), 404);
 
         $messages = array_replace(
             (array) trans('webclient', [], 'en'),
@@ -47,7 +47,7 @@ class ShareController extends Controller
     /** Claim a viewer slot and hand out what the web client needs to connect. */
     public function start(Request $request): JsonResponse
     {
-        abort_unless(config('cortendesk.share_links'), 404);
+        abort_unless(config('idesk.share_links'), 404);
         $share = DeviceShare::findUsableByToken((string) $request->input('token', ''));
         if (! $share) {
             return $this->refuse(404, 'link_invalid');
@@ -94,12 +94,12 @@ class ShareController extends Controller
 
     /**
      * The share page is still open. Answers with a fresh hbbs ticket, which
-     * lives only minutes (ServerLink::shareTicket). 410 tells the page to
+     * lives at most a minute (ServerLink::shareTicket). 410 tells the page to
      * disconnect.
      */
     public function ping(Request $request): JsonResponse
     {
-        abort_unless(config('cortendesk.share_links'), 404);
+        abort_unless(config('idesk.share_links'), 404);
         $session = $this->session($request);
         if (! $session) {
             return $this->refuse(410, 'link_ended');
@@ -131,7 +131,7 @@ class ShareController extends Controller
     /** The share page was closed. */
     public function end(Request $request): JsonResponse
     {
-        abort_unless(config('cortendesk.share_links'), 404);
+        abort_unless(config('idesk.share_links'), 404);
         $this->session($request)?->forceFill(['ended_at' => now()])->save();
 
         return response()->json(['ok' => true])->header('Cache-Control', 'no-store');

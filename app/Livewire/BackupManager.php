@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use Throwable;
 
@@ -222,7 +223,7 @@ class BackupManager extends Component
         $this->authorizeConsole('setting', 'rw');
         $this->saved = false;
 
-        $code = Artisan::call('cortendesk:backup');
+        $code = Artisan::call('idesk:backup');
         $output = trim(Artisan::output());
 
         // The command writes the console log entry, with the outcome.
@@ -295,7 +296,19 @@ class BackupManager extends Component
 
             return;
         } finally {
+            $temporary = $this->upload;
             $this->upload = null;
+            // import() owns a separate copy. Discard the sensitive Livewire
+            // upload on failure as well as success, without touching that copy.
+            if ($temporary instanceof TemporaryUploadedFile) {
+                try {
+                    if (! $temporary->delete()) {
+                        logger()->warning('Could not remove temporary backup upload.');
+                    }
+                } catch (Throwable) {
+                    logger()->warning('Could not remove temporary backup upload.');
+                }
+            }
         }
 
         $this->runRestore($backups, $backups->directory().'/'.$name, $name);
@@ -362,11 +375,11 @@ class BackupManager extends Component
             'canManage' => $canManage,
             'backups' => $list,
             'directoryError' => $directoryError,
-            'directory' => (string) config('cortendesk.backups_path'),
+            'directory' => (string) config('idesk.backups_path'),
             'lastResult' => $last,
             'targets' => collect(BackupService::TARGETS)->map(fn ($label, $code) => Label::get('backup_target', $code, $label))->all(),
             'defaultKeep' => BackupService::DEFAULT_KEEP,
-            'includesServerFiles' => (string) config('cortendesk.rustdesk_dir') !== '' && is_dir((string) config('cortendesk.rustdesk_dir')),
+            'includesServerFiles' => (string) config('idesk.server_dir') !== '' && is_dir((string) config('idesk.server_dir')),
         ]);
     }
 }

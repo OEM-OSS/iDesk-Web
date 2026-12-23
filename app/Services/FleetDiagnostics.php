@@ -39,7 +39,7 @@ class FleetDiagnostics
         usort($known, 'version_compare');
         $newest = $known === [] ? null : end($known);
 
-        $schedulerAt = Cache::get('cortendesk:diagnostics:scheduler-heartbeat');
+        $schedulerAt = Cache::get('idesk:diagnostics:scheduler-heartbeat');
         try {
             $schedulerFresh = is_string($schedulerAt) && now()->diffInMinutes($schedulerAt, true) <= 3;
         } catch (Throwable) {
@@ -49,8 +49,8 @@ class FleetDiagnostics
 
         $appHostConfigured = filter_var((string) config('app.url'), FILTER_VALIDATE_URL) !== false
             && parse_url((string) config('app.url'), PHP_URL_HOST) !== null;
-        $websocketIdConfigured = trim((string) config('cortendesk.ws_id_url')) !== '' || $appHostConfigured;
-        $websocketRelayConfigured = trim((string) config('cortendesk.ws_relay_url')) !== '' || $appHostConfigured;
+        $websocketIdConfigured = trim((string) config('idesk.ws_id_url')) !== '' || $appHostConfigured;
+        $websocketRelayConfigured = trim((string) config('idesk.ws_relay_url')) !== '' || $appHostConfigured;
         $mail = app(MailSettings::class);
         $smtpConfigured = $mail->isConfigured();
         $smtpObserved = trim((string) Setting::get('smtp_ok_at', '')) !== ''
@@ -58,14 +58,19 @@ class FleetDiagnostics
 
         return [
             'generated_at' => now()->toIso8601String(),
-            'application' => ['ok' => true, 'version' => (string) config('cortendesk.api_version')],
+            'application' => [
+                'ok' => true,
+                'version' => (string) config('idesk.build_version'),
+                'channel' => config('idesk.build_channel'),
+                'api_version' => config('idesk.api_version'),
+            ],
             'database' => ['ok' => $database],
             'services' => [
                 'id_server' => $this->serverProbe('id_server', 21116),
                 'relay_server' => $this->serverProbe('relay_server', 21117),
                 'api' => ['ok' => true, 'mode' => 'local route', 'version_route' => '/api/version'],
                 'websocket_bridge' => [
-                    'ok' => (bool) config('cortendesk.native_webclient') && $websocketIdConfigured && $websocketRelayConfigured,
+                    'ok' => (bool) config('idesk.native_webclient') && $websocketIdConfigured && $websocketRelayConfigured,
                     'id_configured' => $websocketIdConfigured,
                     'relay_configured' => $websocketRelayConfigured,
                     'note' => 'Readiness only; explicit endpoints or the APP_URL same-origin fallback are accepted. Remote endpoints are not contacted.',
@@ -184,12 +189,12 @@ class FleetDiagnostics
      */
     private function probeTarget(string $host, int $port, int $bundledPort): array
     {
-        if ($host === '' || ! config('cortendesk.embedded_server')) {
+        if ($host === '' || ! config('idesk.embedded_server')) {
             return [$host, $port];
         }
         $own = array_filter([
-            $this->parseServer((string) config('cortendesk.id_server'), 21116)[0],
-            $this->parseServer((string) config('cortendesk.relay_server'), 21117)[0],
+            $this->parseServer((string) config('idesk.id_server'), 21116)[0],
+            $this->parseServer((string) config('idesk.relay_server'), 21117)[0],
             (string) parse_url((string) config('app.url'), PHP_URL_HOST),
         ]);
 

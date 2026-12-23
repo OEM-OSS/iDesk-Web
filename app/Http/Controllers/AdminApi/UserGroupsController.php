@@ -101,11 +101,15 @@ class UserGroupsController extends AdminApiController
 
     private function resolveUser(Request $request): ?User
     {
+        $users = User::query();
+        if (! $this->token($request)->user->is_admin) {
+            $users->where('is_admin', false)->whereNull('role_id');
+        }
         if ($request->filled('user_id')) {
-            return User::find($request->input('user_id'));
+            return $users->find($request->input('user_id'));
         }
         if ($request->filled('user_name')) {
-            return User::where('username', $request->input('user_name'))->first();
+            return $users->where('username', $request->input('user_name'))->first();
         }
 
         return null;

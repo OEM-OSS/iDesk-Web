@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Címjegyzék szerkesztése',
     'edit_entry' => 'Bejegyzés szerkesztése',
     'entries' => 'Bejegyzések',
-    'entries_are_machines_user_keeps' => 'A bejegyzések azok a gépek, amelyeket a felhasználó kéznél tart — közvetlenül szinkronizálódnak a RustDesk-kliensbe.',
+    'entries_are_machines_user_keeps' => 'A bejegyzések azok a gépek, amelyeket a felhasználó kéznél tart — közvetlenül szinkronizálódnak az iDesk-kliensbe.',
     'everyone' => 'Mindenki',
     'new_shared' => 'Új megosztott',
     'new_shared_address_book' => 'Új megosztott címjegyzék',

@@ -8,26 +8,38 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Image version tag (leave empty to use VERSION file, e.g. 1.24.2)"
+        description: "Full version for main (defaults to VERSION). The test branch always uses test."
         required: false
         default: ""
         type: string
       server_version:
-        description: "oemoss/idesk-server tag to bundle (default 1.5.1)"
+        description: "Server tag override (defaults to test on test, latest on main)"
         required: false
-        default: "1.5.1"
+        default: ""
         type: string
-      push_latest:
-        description: "Also push :latest, :<major>.<minor>, and :<major> tags"
+      validate_only:
+        description: "Test and assemble both images without Docker Hub login or publication"
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
   contents: read
 
+# Serialize updates to each moving tag, including releases and main.
+concurrency:
+  group: docker-image-${{ github.event_name == 'release' && 'refs/heads/main' || github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
   build-push:
+    needs: test
+    env:
+      BUILDX_GIT_LABELS: "false"
+      BUILDX_GIT_INFO: "false"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,7 +48,72 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
+      - name: Select Docker Hub tags
+        id: tags
+        env:
+          REQUESTED_SERVER: ${{ inputs.server_version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          image=docker.io/oemoss/idesk
+          tags=''
+          # Retain the exact build identity inside Web, independently of the public tag.
+          version="test-${GITHUB_SHA::12}"
+          channel=test
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            version="${RELEASE_TAG#v}"
+            channel=release
+            if [[ "$PRERELEASE" != false ]]; then channel=prerelease; fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            channel=main
+            version="${REQUESTED_VERSION#v}"
+            if [[ -z "$REQUESTED_VERSION" ]]; then
+              version="$(tr -d '[:space:]' < VERSION)"
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/test ]]; then
+            tags="$image:test"
+          fi
+
+          full='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ "$channel" == main || "$channel" == release ]]; then
+            if [[ ! "$version" =~ $full || ${#version} -gt 128 ]]; then
+              echo "::error::Expected a full release version, e.g. 1.24.2"
+              exit 1
+            fi
+            tags="$image:latest,$image:$version"
+          elif [[ ! "$version" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Invalid build version"
+            exit 1
+          fi
+
+          if [[ "$channel" == test ]]; then
+            server_ver="${REQUESTED_SERVER:-test}"
+          else
+            server_ver="${REQUESTED_SERVER:-latest}"
+          fi
+          if [[ ! "$server_ver" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] ||
+             [[ "$channel" != test && "$server_ver" != latest && ! "$server_ver" =~ $full ]]; then
+            echo "::error::Use a single Server tag. Stable builds require latest or a full release version."
+            exit 1
+          fi
+
+          if [[ "$VALIDATE_ONLY" == true || -z "$tags" ]]; then
+            echo "Build only, no Docker Hub publication"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Computed tags: $tags (SERVER_VERSION=$server_ver)"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "server_version=$server_ver" >> "$GITHUB_OUTPUT"
+
       - name: Verify Docker Hub credentials
+        if: steps.tags.outputs.publish == 'true'
         env:
           DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_PASS: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -46,71 +123,69 @@ jobs:
             exit 1
           fi
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - if: steps.tags.outputs.publish == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Work out the tags
-        id: tags
+      - name: Pin the Server image for both builds
+        id: server
+        env:
+          SERVER_VERSION: ${{ steps.tags.outputs.server_version }}
         run: |
-          set -eu
-          HUB_IMAGE="docker.io/oemoss/idesk"
-          if [ "${{ github.event_name }}" = "release" ]; then
-            version="${{ github.event.release.tag_name }}"
-            version="${version#v}"
-            push_rolling="false"
-            if [ "${{ github.event.release.prerelease }}" = "false" ]; then
-              push_rolling="true"
-            fi
-            server_ver="1.5.1"
-          else
-            input_ver="${{ inputs.version }}"
-            input_ver="${input_ver#v}"
-            if [ -n "$input_ver" ]; then
-              version="$input_ver"
-            else
-              version="$(tr -d '[:space:]' < VERSION)"
-            fi
-            push_rolling="${{ inputs.push_latest }}"
-            server_ver="${{ inputs.server_version }}"
-            if [ -z "$server_ver" ]; then
-              server_ver="1.5.1"
-            fi
-          fi
-
-          if [ -z "$version" ]; then
-            echo "Failed to determine image version" >&2
+          set -euo pipefail
+          repo=docker.io/oemoss/idesk-server
+          digest="$(docker buildx imagetools inspect "$repo:$SERVER_VERSION" | awk '/^Digest:/ {print $2}')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Cannot resolve the Server manifest digest"
             exit 1
           fi
+          docker buildx imagetools inspect "$repo@$digest" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+              (index("amd64") != null and index("arm64") != null)' >/dev/null
+          echo "Server image: $repo:$SERVER_VERSION@$digest"
+          echo "ref=$SERVER_VERSION@$digest" >> "$GITHUB_OUTPUT"
 
-          tags="${HUB_IMAGE}:${version},${HUB_IMAGE}:sha-${GITHUB_SHA::7}"
-          if [ "$push_rolling" = "true" ]; then
-            case "$version" in
-              *.*.*)
-                major="${version%%.*}"
-                minor="${version%.*}"
-                tags="${tags},${HUB_IMAGE}:${major},${HUB_IMAGE}:${minor}"
-                ;;
-            esac
-            tags="${tags},${HUB_IMAGE}:latest"
-          fi
-          echo "Computed tags: $tags (SERVER_VERSION=$server_ver)"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "server_version=$server_ver" >> "$GITHUB_OUTPUT"
+      - name: Load the candidate for the container test
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          provenance: false
+          platforms: linux/amd64
+          load: true
+          build-args: |
+            SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+            SERVER_REF=${{ steps.server.outputs.ref }}
+            IDESK_BUILD_SHA=${{ github.sha }}
+            IDESK_BUILD_CHANNEL=${{ steps.tags.outputs.channel }}
+            IDESK_BUILD_VERSION=${{ steps.tags.outputs.version }}
+            IDESK_RELEASED_AT=${{ github.event.release.published_at }}
+          tags: idesk-local:restore-test
+
+      - name: Verify first boot, backup, restore and restart before publishing
+        timeout-minutes: 5
+        env:
+          EXPECTED_SERVER_REF: ${{ steps.server.outputs.ref }}
+        run: bash tests/container-restore.sh
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
+          provenance: false
           platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+          push: ${{ steps.tags.outputs.publish == 'true' }}
+          build-args: |
+            SERVER_VERSION=${{ steps.tags.outputs.server_version }}
+            SERVER_REF=${{ steps.server.outputs.ref }}
+            IDESK_BUILD_SHA=${{ github.sha }}
+            IDESK_BUILD_CHANNEL=${{ steps.tags.outputs.channel }}
+            IDESK_BUILD_VERSION=${{ steps.tags.outputs.version }}
+            IDESK_RELEASED_AT=${{ github.event.release.published_at }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.title=iDesk
             org.opencontainers.image.description=All-in-one self-hosted iDesk management console, API, web remote client, ID server, and relay.
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
-            org.opencontainers.image.source=https://github.com/OEM-OSS/iDesk-Web
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -8,7 +8,10 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\DeviceId;
+use App\Support\DeviceUuid;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -28,6 +31,40 @@ class DeviceEnrollment
     public const SETTING_AUTO_APPROVE = 'auto_approve_signed_in';
 
     public const SETTING_NEW_INCOMING_ONLY = 'new_devices_incoming_only';
+
+    public const INVALID_DEVICE = 'Device identity does not match. Check the device registration and sign in again.';
+
+    /** Old account-only clients may omit both fields. Never accept half a binding. */
+    public static function validIdentity(mixed $id, mixed $uuid): bool
+    {
+        if (($id === null || $id === '') && ($uuid === null || $uuid === '')) {
+            return true;
+        }
+
+        return trim(DeviceId::fromInput($id)) !== '' && DeviceUuid::fromInput($uuid) !== null;
+    }
+
+    /** Both password and OIDC logins must bind the same identity before issuing a token. */
+    public static function issueToken(User $user, array $client, ?string $ip = null): ?ClientToken
+    {
+        if (! self::validIdentity($client['id'] ?? null, $client['uuid'] ?? null)) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($user, $client, $ip) {
+            $id = trim(DeviceId::fromInput($client['id'] ?? null));
+            if ($id === '') {
+                unset($client['id'], $client['uuid']);
+            } else {
+                $client['id'] = $id;
+                if (self::signedIn($user, $client, $ip) === null) {
+                    return null;
+                }
+            }
+
+            return ClientToken::issue($user, $client);
+        }, 3);
+    }
 
     /** The configured default group, or null when none is set or it no longer exists. */
     public static function defaultGroup(): ?DeviceGroup
@@ -77,24 +114,17 @@ class DeviceEnrollment
      *
      * @param  array{id?: ?string, uuid?: ?string, os?: ?string}  $client
      */
-    public static function signedIn(User $user, array $client, ?string $ip = null): ?Device
+    private static function signedIn(User $user, array $client, ?string $ip): ?Device
     {
-        $id = trim((string) ($client['id'] ?? ''));
-        if ($id === '') {
-            return null;
-        }
-
-        $device = Device::withTrashed()->where('rustdesk_id', $id)->first();
-        if ($device?->trashed()) {
-            return null;
-        }
+        $id = $client['id'];
+        $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
 
         if ($device === null) {
             try {
                 $device = Device::create(['rustdesk_id' => $id] + self::defaultsForNew([
                     // No hostname: an empty one is what makes the heartbeat
                     // ask for sysinfo, so a client that does send it fills it.
-                    'uuid' => (string) ($client['uuid'] ?? ''),
+                    'uuid' => $client['uuid'],
                     'os' => (string) ($client['os'] ?? ''),
                     'status' => Device::approvalGateEnabled() ? Device::STATUS_PENDING : Device::STATUS_ACTIVE,
                     'user_id' => $user->id,
@@ -102,7 +132,7 @@ class DeviceEnrollment
                 ]));
             } catch (UniqueConstraintViolationException) {
                 // The client's first sysinfo landed in the same instant.
-                $device = Device::query()->where('rustdesk_id', $id)->first();
+                $device = Device::query()->where('rustdesk_id', $id)->lockForUpdate()->first();
                 if ($device === null) {
                     return null;
                 }
@@ -123,6 +153,12 @@ class DeviceEnrollment
 
                 return $device;
             }
+        }
+
+        // A login never claims an existing empty UUID. Only the normal
+        // heartbeat/sysinfo path can finish binding a pre-provisioned row.
+        if ($device->trashed() || $device->rustdesk_id !== $id || ! DeviceUuid::matches($device->uuid, $client['uuid'])) {
+            return null;
         }
 
         self::approveIfSignedIn($device, $user);
@@ -147,7 +183,7 @@ class DeviceEnrollment
                 ->whereNotNull('user_id')
                 ->latest('id')
                 ->first();
-            if ($token === null || ! $token->isValid()) {
+            if ($token === null || ! $token->isValid() || ! $token->matchesDevice($device)) {
                 return false;
             }
             $user = $token->user;

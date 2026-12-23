@@ -21,7 +21,7 @@ it('prunes rows older than the retention window', function () {
     makeOldAndNewLogs();
     Setting::put('log_retention_days', '365');
 
-    Artisan::call('cortendesk:prune-logs');
+    Artisan::call('idesk:prune-logs');
 
     expect(DB::table('audit_connections')->count())->toBe(1)
         ->and(DB::table('alarm_logs')->count())->toBe(1)
@@ -32,7 +32,7 @@ it('does nothing when retention is disabled', function () {
     makeOldAndNewLogs();
     Setting::put('log_retention_days', '0');
 
-    Artisan::call('cortendesk:prune-logs');
+    Artisan::call('idesk:prune-logs');
 
     expect(DB::table('audit_connections')->count())->toBe(2)
         ->and(Artisan::output())->toContain('disabled');
@@ -42,13 +42,13 @@ it('honors the --days override', function () {
     makeOldAndNewLogs();
     Setting::put('log_retention_days', '0'); // disabled in settings…
 
-    Artisan::call('cortendesk:prune-logs', ['--days' => 30]); // …but overridden
+    Artisan::call('idesk:prune-logs', ['--days' => 30]); // …but overridden
 
     expect(DB::table('audit_connections')->count())->toBe(1);
 });
 
 it('registers the daily schedule', function () {
     $events = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events());
-    $match = $events->first(fn ($e) => str_contains($e->command ?? '', 'cortendesk:prune-logs'));
+    $match = $events->first(fn ($e) => str_contains($e->command ?? '', 'idesk:prune-logs'));
     expect($match)->not->toBeNull();
 });

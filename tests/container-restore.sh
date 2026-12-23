@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# The runner builds this image locally. Use only its own anonymous /data
+# volume, no published ports, no external servers and no deployment secrets.
+set -euo pipefail
+export IDESK_ADMIN_PASSWORD
+IDESK_ADMIN_PASSWORD=$(openssl rand -hex 24)
+container=$(docker run -d --network none -e IDESK_ADMIN_PASSWORD idesk-local:restore-test)
+unset IDESK_ADMIN_PASSWORD
+trap 'docker rm -fv "$container" >/dev/null' EXIT
+
+wait_ready() {
+    for _ in {1..40}; do
+        if [[ $(docker inspect -f '{{.State.Running}}' "$container") != true ]]; then
+            docker logs --tail 40 "$container"
+            return 1
+        fi
+        if docker exec "$container" curl -fs --noproxy '*' --max-time 4 \
+            -w '\n%{http_code}' http://127.0.0.1:8080/health/ready |
+            jq -es 'length == 2 and .[1] == 200 and .[0].ready == true' >/dev/null; then
+            docker exec "$container" test -s /data/idesk-server/db_v2.sqlite3 && return 0
+        fi
+        sleep 3
+    done
+    echo "Readiness timed out" >&2
+    return 1
+}
+
+check_headers() {
+    local path=$1 frame=$2 referrer=$3 ancestors=$4 headers expected
+    headers=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 \
+        -D - -o /dev/null "http://127.0.0.1:8080/$path" | tr -d '\r')
+    grep -Eq '^HTTP/[^ ]+ 200 ' <<<"$headers"
+    for expected in "X-Frame-Options: $frame" "X-Content-Type-Options: nosniff" \
+        "Referrer-Policy: $referrer" \
+        "Content-Security-Policy: frame-ancestors '$ancestors'; object-src 'none'; base-uri 'self'"; do
+        if [[ $(grep -Ficx "$expected" <<<"$headers") != 1 ]]; then
+            echo "Unexpected header for /$path. Expected one $expected" >&2
+            return 1
+        fi
+    done
+}
+
+wait_ready
+if [[ -n ${EXPECTED_SERVER_REF:-} ]]; then
+    test "$(docker exec "$container" printenv IDESK_SERVER_REF)" = "$EXPECTED_SERVER_REF"
+    test "$(docker exec "$container" printenv IDESK_SERVER_VERSION)" = "${EXPECTED_SERVER_REF%@*}"
+fi
+if [[ -n ${GITHUB_SHA:-} ]]; then
+    test "$(docker exec "$container" printenv IDESK_BUILD_SHA)" = "$GITHUB_SHA"
+    if [[ ${GITHUB_REF:-} == refs/heads/test ]]; then
+        test "$(docker exec "$container" printenv IDESK_BUILD_CHANNEL)" = test
+        test "$(docker exec "$container" printenv IDESK_BUILD_VERSION)" = "test-${GITHUB_SHA:0:12}"
+    fi
+fi
+for page in login s; do
+    html=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 "http://127.0.0.1:8080/$page")
+    if grep -Eiq 'github\.com/|OEM-OSS|idesk-license\.txt|AGPL-3\.0' <<<"$html"; then
+        echo "Unexpected repository or license reference in /$page" >&2
+        exit 1
+    fi
+done
+docker exec "$container" curl -fsS --noproxy '*' --max-time 8 http://127.0.0.1:8080/idesk-license.txt \
+    | grep -F 'GNU AFFERO GENERAL PUBLIC LICENSE' >/dev/null
+echo "Web build identity, local licence and public pages verified"
+check_headers login SAMEORIGIN same-origin self
+check_headers rdclient/app.js SAMEORIGIN same-origin self
+check_headers s DENY no-referrer none
+docker exec "$container" sh -ec 'test -z "$(find /app/public/rdclient -name "*.map" -print -quit)"'
+echo "Console, share page, static headers and production assets verified."
+check_bridges() {
+    docker exec -i -u www-data "$container" php <<'PHP'
+<?php
+foreach (['/ws/id', '/ws/relay'] as $path) {
+    $socket = stream_socket_client('tcp://127.0.0.1:8080', $errno, $error, 4);
+    if (! $socket) {
+        throw new RuntimeException("Cannot connect to the local bridge for {$path}.");
+    }
+    stream_set_timeout($socket, 4);
+    $key = base64_encode(random_bytes(16));
+    fwrite($socket, "GET {$path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
+        ."Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {$key}\r\n\r\n");
+    $status = fgets($socket);
+    fclose($socket);
+    if (! is_string($status) || ! str_starts_with($status, 'HTTP/1.1 101 ')) {
+        throw new RuntimeException("WebSocket upgrade failed on {$path}.");
+    }
+}
+echo "ID and relay WebSocket upgrades passed.\n";
+PHP
+}
+check_bridges
+before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
+[[ -n "$before" ]]
+
+# Construct a pre-session-version SQLite fixture in the anonymous volume
+# while the daemons are stopped. Only the two named migrations may roll back.
+docker stop "$container" >/dev/null
+docker run --rm -i --network none --volumes-from "$container" -u www-data \
+    -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
+export APP_KEY="$(cat /data/.app_key)"
+php artisan migrate:rollback --force --step=2 \
+    --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
+    --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php
+php <<'PHP'
+<?php
+$db = new PDO('sqlite:/data/idesk.sqlite');
+if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='browser_session_version'")->fetchColumn()
+    || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='pending_server_restores'")->fetchColumn()
+    || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
+    throw new RuntimeException('Unexpected pre-upgrade fixture.');
+}
+PHP
+SH
+docker start "$container" >/dev/null
+wait_ready
+[[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
+docker exec -i -u www-data "$container" php <<'PHP'
+<?php
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$service = app(App\Services\Backups\BackupService::class);
+$users = Illuminate\Support\Facades\DB::table('users');
+if ($users->value('name') !== 'Before upgrade' || ! $users->value('browser_session_version')
+    || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
+    throw new RuntimeException('Upgrade did not preserve the account and initialize both migrations.');
+}
+echo "SQLite fixture upgraded with the original account and public identity.\n";
+$users->update(['name' => 'Before backup']);
+App\Models\Setting::put('server_access_mode', 'approved');
+$backup = $service->create();
+App\Models\Setting::put('server_access_mode', 'open');
+$users->update(['name' => 'After backup']);
+$peer = new PDO('sqlite:/data/idesk-server/db_v2.sqlite3');
+$peer->exec('CREATE TABLE after_backup (marker INTEGER)');
+$result = $service->restore($backup['path']);
+if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)
+    || $users->value('name') !== 'Before backup'
+    || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 1
+    || $peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
+    throw new RuntimeException('Expected restored console rows and pending server files.');
+}
+PHP
+docker restart "$container" >/dev/null
+wait_ready
+check_bridges
+[[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
+# PID 1 is supervisord, which passes the approval setting to both daemons.
+docker exec "$container" sh -ec 'tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_POLICY_FAIL_CLOSED=Y"'
+docker exec -i -u www-data "$container" php <<'PHP'
+<?php
+    $db = new PDO("sqlite:/data/idesk.sqlite");
+    $peer = new PDO("sqlite:/data/idesk-server/db_v2.sqlite3");
+    if ($db->query("SELECT COUNT(*) FROM pending_server_restores")->fetchColumn() != 0
+        || $db->query("SELECT COUNT(*) FROM users WHERE browser_session_version IS NOT NULL AND name='Before backup'")->fetchColumn() != 1
+        || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='after_backup'")->fetchColumn() != 0
+        || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='peer'")->fetchColumn() != 1
+        || glob("/data/idesk-server/.idesk-restore-*") !== []
+        || file_exists("/data/.idesk-initializing")) {
+        throw new RuntimeException("Incomplete restore or initialization.");
+    }
+PHP
+echo "Container ready after restore with the same public identity."

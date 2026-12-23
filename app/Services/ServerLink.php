@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * The console side of the link with CortenDesk Server (hbbs 1.1.0+), issues
+ * The console side of the link with iDesk Server (hbbs 1.1.0+), issues
  * #81, #82 and #76. hbbs pulls policy() every few seconds and enforces it;
  * it posts LAN addresses back. Wire contract: docs/server-link.md.
  */
@@ -22,8 +22,8 @@ class ServerLink
 
     public const MODE_APPROVED = 'approved';
 
-    /** Web client tickets live this long; the page mints a fresh one on load. */
-    public const TICKET_TTL_SECONDS = 12 * 3600;
+    /** The authenticated page refreshes before opening another connection. */
+    public const TICKET_TTL_SECONDS = 300;
 
     /**
      * Share link tickets live this long, or until the link expires if that
@@ -31,16 +31,16 @@ class ServerLink
      * link stops new sessions within this time even from a page that ignores
      * the end signal.
      */
-    public const SHARE_TICKET_TTL_SECONDS = 300;
+    public const SHARE_TICKET_TTL_SECONDS = 60;
 
     /** A pull older than this means hbbs is not following the console. */
     public const STALE_SECONDS = 60;
 
-    private const PULL_CACHE_KEY = 'cortendesk:server-link:last-pull';
+    private const PULL_CACHE_KEY = 'idesk:server-link:last-pull';
 
     public static function secret(): string
     {
-        return (string) config('cortendesk.server_secret');
+        return (string) config('idesk.server_secret');
     }
 
     public static function configured(): bool
@@ -95,11 +95,18 @@ class ServerLink
         $tokens = [];
         ClientToken::query()
             ->whereNotNull('device_id')->where('device_id', '!=', '')
+            ->whereHas('user', fn ($q) => $q->where('is_active', true))
+            ->with('device:rustdesk_id,uuid,deleted_at')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderBy('id')
-            ->select(['id', 'token', 'device_id'])
-            ->chunk(2000, function ($rows) use (&$tokens) {
+            ->select(['id', 'token', 'device_id', 'device_uuid'])
+            ->chunkById(750, function ($rows) use (&$tokens) {
                 foreach ($rows as $row) {
+                    // Also check tokens issued before binding was enforced.
+                    // Keep valid incoming-only mappings so hbbs can deny them.
+                    if (! $row->matchesDevice($row->device)) {
+                        continue;
+                    }
                     $tokens[hash('sha256', $row->token)] = (string) $row->device_id;
                 }
             });
@@ -132,8 +139,8 @@ class ServerLink
      * A ticket for a share link's viewer. Unlike webTicket() it names the
      * share's device (`cdw2`), and hbbs admits it for that device only: the
      * viewer has no account, so a ticket good for any device would let them
-     * start sessions to every other device on the server. Needs CortenDesk
-     * Server 1.5.0; older hbbs refuses it in approved-only mode.
+     * start sessions to every other device on the server. The ID server
+     * must support bound tickets (1.5.0+) in approved-only mode.
      */
     public static function shareTicket(DeviceShare $share): string
     {

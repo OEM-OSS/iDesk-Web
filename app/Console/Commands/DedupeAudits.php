@@ -35,13 +35,15 @@ use Illuminate\Support\Collection;
  */
 class DedupeAudits extends Command
 {
-    protected $signature = 'cortendesk:dedupe-audits
+    protected $aliases = ['cortendesk:dedupe-audits'];
+
+    protected $signature = 'idesk:dedupe-audits
         {--dry-run : Report what would be removed (the default)}
         {--force : Remove the copies}
         {--all : Look at all rows, not only those since '.self::SINCE.'}
         {--any-version : Include devices that report a client older than 1.5.0, or none}';
 
-    protected $description = 'Remove audit rows stored twice or three times by RustDesk 1.5.0 retries (issue #88)';
+    protected $description = 'Remove duplicate audit rows caused by retries from version 1.5.0 clients';
 
     /** RustDesk 1.5.0, the first client that retries audit posts, shipped this day. */
     public const SINCE = '2026-10-01';

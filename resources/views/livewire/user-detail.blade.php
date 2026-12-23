@@ -155,11 +155,11 @@
                             <div class="rd-def">
                                 <dt class="fw-normal">
                                     @if ($log->client === 'web')
-                                        Console
+                                        {{ __('common.console') }}
                                     @elseif ($log->client === 'sso')
-                                        Console (SSO)
+                                        {{ __('common.console') }} (SSO)
                                     @else
-                                        RustDesk {{ $log->client }}@if ($log->device_id) · {{ $log->device_id }}@endif
+                                        {{ __('logs.client') }} {{ $log->client }}@if ($log->device_id) · {{ $log->device_id }}@endif
                                     @endif
                                     <span class="text-muted">· {{ $log->ip ?: '—' }}</span>
                                 </dt>

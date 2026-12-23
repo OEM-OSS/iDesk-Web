@@ -6,8 +6,6 @@ use App\Models\ConsoleAudit;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class UsersController extends AdminApiController
@@ -87,8 +85,8 @@ class UsersController extends AdminApiController
             return $this->fail('You cannot disable the token owner account.', 422);
         }
 
-        $user->update(['is_active' => false]);
-        $this->revokeAllAccess($user);
+        $user->is_active = false;
+        $user->revokeAllAccess();
 
         ConsoleAudit::record('user.disable', 'Disabled user '.$user->username.' (API)', 'user', $user->username);
 
@@ -98,7 +96,7 @@ class UsersController extends AdminApiController
     /** POST /api/v1/users/{user}/force-logout. */
     public function forceLogout(User $user): JsonResponse
     {
-        $this->revokeAllAccess($user);
+        $user->revokeAllAccess();
 
         ConsoleAudit::record('user.force-logout', 'Forced logout of '.$user->username.' (API)', 'user', $user->username);
 
@@ -119,23 +117,6 @@ class UsersController extends AdminApiController
         ConsoleAudit::record('user.delete', 'Deleted user '.$username.' (API)', 'user', $username);
 
         return $this->ok(null, 'User deleted.');
-    }
-
-    /**
-     * Kick a user everywhere. Must stay identical to the console's
-     * UserList::revokeAllAccess — force-logout and disable are the same action
-     * whether they are clicked or scripted, and a stolen laptop is the case that
-     * gets scripted.
-     */
-    private function revokeAllAccess(User $user): void
-    {
-        $user->clientTokens()->delete();
-        DB::table('sessions')->where('user_id', $user->id)->delete();
-        // Trusted browsers skip the emailed sign-in code (PLAN D1), so leaving
-        // them behind would let the same browser sign straight back in.
-        DB::table('trusted_devices')->where('user_id', $user->id)->delete();
-        $user->setRememberToken(Str::random(60));
-        $user->save();
     }
 
     private function serialize(User $user): array

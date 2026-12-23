@@ -1,5 +1,5 @@
 name: Feature request
-description: Something CortenDesk should do that it does not do today.
+description: Something iDesk should do that it does not do today.
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -28,7 +28,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: CortenDesk version
+      label: iDesk version
       description: So we know whether you are missing something that already exists.
       placeholder: "1.13.0"
 
@@ -36,7 +36,7 @@ body:
     id: side
     attributes:
       label: Where it lives
-      description: The console can only change what the console does. Client-side behaviour belongs to the RustDesk client.
+      description: The console can only change what the console does. Client-side behaviour belongs to the iDesk or RustDesk client.
       options:
         - The console (web UI, API, server policy)
         - The bundled ID server / relay

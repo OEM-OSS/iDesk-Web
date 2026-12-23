@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'Two-factor authentication is protecting your account.',
     'two_factor_authentication_is_required' => 'Two-factor authentication is required for your account.',
     'two_factor_badge_sso' => 'Single sign-on',
-    'two_factor_handled_by_sso' => 'This account signs in with single sign-on. Your identity provider handles the second factor, so CortenDesk never asks for a code here.',
+    'two_factor_handled_by_sso' => 'This account signs in with single sign-on. Your identity provider handles the second factor, so iDesk never asks for a code here.',
     'two_factor_required_for_password' => 'Not needed when you sign in with single sign-on. Two-factor authentication is required when you sign in with your password.',
     'verify_and_enable' => 'Verify & enable',
     'you_have_count_recovery_code' => 'You have :count recovery code remaining.|You have :count recovery codes remaining.',

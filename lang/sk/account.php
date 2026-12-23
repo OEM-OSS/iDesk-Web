@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'Váš účet je chránený dvojfaktorovým overením.',
     'two_factor_authentication_is_required' => 'Váš účet vyžaduje dvojfaktorové overenie.',
     'two_factor_badge_sso' => 'Jednotné prihlásenie',
-    'two_factor_handled_by_sso' => 'Tento účet používa jednotné prihlásenie. Druhý faktor overuje poskytovateľ identity, preto tu CortenDesk nežiada overovací kód.',
+    'two_factor_handled_by_sso' => 'Tento účet používa jednotné prihlásenie. Druhý faktor overuje poskytovateľ identity, preto tu iDesk nežiada overovací kód.',
     'two_factor_required_for_password' => 'Pri jednotnom prihlásení sa nevyžaduje. Dvojfaktorové overenie je povinné pri prihlásení heslom.',
     'verify_and_enable' => 'Overiť a zapnúť',
     'you_have_count_recovery_code' => 'Zostáva vám :count obnovovací kód.|Zostávajú vám :count obnovovacie kódy.|Zostáva vám :count obnovovacích kódov.',

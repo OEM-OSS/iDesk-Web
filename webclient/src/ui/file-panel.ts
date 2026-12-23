@@ -1,9 +1,9 @@
-// CortenDesk web client — in-session file-transfer panel.
+// iDesk web client — in-session file-transfer panel.
 //
 // Slides over the live desktop viewport (no separate window, no second login):
 // the panel opens its own FILE_TRANSFER relay connection to the same peer,
 // authenticating silently with the h1 credential the desktop session already
-// proved. Dual-pane manager in the CortenDesk style: local computer left,
+// proved. Dual-pane manager in the iDesk style: local computer left,
 // remote computer right, Send/Receive between them, transfer queue + event
 // log at the bottom, close (×) returns to the desktop.
 //
@@ -34,6 +34,7 @@ import {
 import { escapeHtml, iconHtml } from './common';
 import { htl, tl, tn } from '../i18n';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { withTicket, type PageTickets } from './page-tickets';
 
 type PickerWindow = Window & {
   showDirectoryPicker?(opts?: { mode?: 'read' | 'readwrite' }): Promise<FileSystemDirectoryHandle>;
@@ -100,6 +101,8 @@ type PendingConflict = {
 export type FilePanelOpts = {
   viewport: HTMLElement;
   workerUrl: string;
+  tickets?: PageTickets;
+  allowed?: () => boolean;
   toast: (msg: string) => void;
   // Built fresh on every (re)connect — must carry connType:'fileTransfer' and
   // the session's h1 credential; null when the desktop session isn't ready.
@@ -206,6 +209,7 @@ export class FilePanel {
   }
 
   destroy(): void {
+    this.state = 'closed';
     this.post({ c: 'disconnect' });
     this.teardown();
     if (this.ticker) clearInterval(this.ticker);
@@ -216,6 +220,7 @@ export class FilePanel {
   // --- connection ------------------------------------------------------------
 
   private connectIfNeeded(): void {
+    if (this.opts.allowed?.() === false) return;
     if (this.worker && this.state !== 'error' && this.state !== 'closed') return;
     const config = this.opts.getConfig();
     if (!config) {
@@ -235,7 +240,9 @@ export class FilePanel {
       this.state = 'error';
       this.setStatus('error', e.message || 'session worker failed');
     };
-    this.post({ c: 'connectFile', config });
+    withTicket(this.opts.tickets, config, () => this.worker === worker,
+      () => this.post({ c: 'connectFile', config }),
+      () => this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') }));
     this.state = 'connecting';
     this.setStatus('busy', tl('opening_file_channel'));
   }
@@ -243,7 +250,11 @@ export class FilePanel {
   private teardown(): void {
     const w = this.worker;
     this.worker = undefined;
-    if (w) setTimeout(() => w.terminate(), 250);
+    if (w) {
+      w.onmessage = null;
+      w.onerror = null;
+      setTimeout(() => w.terminate(), 250);
+    }
     this.rtc?.close();
     this.rtc = undefined;
     for (const job of this.jobs) {
@@ -260,6 +271,7 @@ export class FilePanel {
 
   private post(cmd: UiCommand, transfer?: Transferable[]): void {
     if (!this.worker) return;
+    if (cmd.c !== 'disconnect' && this.opts.allowed?.() === false) return;
     if (transfer) this.worker.postMessage(cmd, transfer);
     else this.worker.postMessage(cmd);
   }

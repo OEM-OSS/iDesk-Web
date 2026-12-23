@@ -15,11 +15,11 @@ return [
     'first' => 'first.',
     'first_run_setup' => 'First-run setup',
     'hold_new_devices_for_review' => 'Hold new devices for review before they appear in the fleet.',
-    'in_rustdesk_open' => 'In RustDesk, open',
+    'in_rustdesk_open' => 'In iDesk, open',
     'one_or_more_of_those' => 'One or more of those values is not set yet.',
     'protect_console_access_with_authenticato' => 'Protect console access with an authenticator and recovery codes.',
     'review_security_settings' => 'Review security settings',
-    'set_up_your_first_rustdesk' => 'Set up your first RustDesk device',
+    'set_up_your_first_rustdesk' => 'Set up your first iDesk device',
     'two_steps_configure_client_then' => 'Two steps: configure a client, then confirm it checks in.',
     'waiting_for_device_to_check' => 'Waiting for a device to check in. This page checks every 10 seconds.',
 ];

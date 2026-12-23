@@ -5,8 +5,8 @@ namespace App\Services;
 use App\Contracts\IdServerConsole;
 
 /**
- * Frees a RustDesk ID on the bundled ID server (CortenDesk Server 1.4.0
- * `release-id`), so a reinstalled machine can register it again. hbbs
+ * Frees a device ID on the bundled ID server with `release-id`, so
+ * a reinstalled machine can register it again. hbbs
  * deletes the peer from its database and memory and closes its live
  * registration. The console's own device record is left as it is.
  */
@@ -27,7 +27,7 @@ class ReleaseId
     /** Only the ID server in this container can be reached over loopback. */
     public static function available(): bool
     {
-        return (bool) config('cortendesk.embedded_server');
+        return (bool) config('idesk.embedded_server');
     }
 
     /** @return string one of the constants above */

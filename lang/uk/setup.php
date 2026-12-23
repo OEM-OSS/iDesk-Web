@@ -15,11 +15,11 @@ return [
     'first' => 'спочатку.',
     'first_run_setup' => 'Початкове налаштування',
     'hold_new_devices_for_review' => 'Затримувати нові пристрої для перевірки, перш ніж вони з’являться в загальному списку.',
-    'in_rustdesk_open' => 'У RustDesk відкрийте',
+    'in_rustdesk_open' => 'У iDesk відкрийте',
     'one_or_more_of_those' => 'Один або кілька цих параметрів ще не задано.',
     'protect_console_access_with_authenticato' => 'Захистіть доступ до панелі керування автентифікатором і кодами відновлення.',
     'review_security_settings' => 'Переглянути налаштування безпеки',
-    'set_up_your_first_rustdesk' => 'Налаштуйте перший пристрій RustDesk',
+    'set_up_your_first_rustdesk' => 'Налаштуйте перший пристрій iDesk',
     'two_steps_configure_client_then' => 'Два кроки: налаштуйте клієнт, а потім переконайтеся, що він передає сигнал активності.',
     'waiting_for_device_to_check' => 'Очікуємо сигнал активності від пристрою. Перевірка цієї сторінки відбувається кожні 10 секунд.',
 ];

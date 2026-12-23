@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Modifica rubrica',
     'edit_entry' => 'Modifica voce',
     'entries' => 'Voci',
-    'entries_are_machines_user_keeps' => 'Le voci sono i computer che un utente tiene a portata di mano: si sincronizzano direttamente nel client RustDesk.',
+    'entries_are_machines_user_keeps' => 'Le voci sono i computer che un utente tiene a portata di mano: si sincronizzano direttamente nel client iDesk.',
     'everyone' => 'Tutti',
     'new_shared' => 'Nuova condivisa',
     'new_shared_address_book' => 'Nuova rubrica condivisa',

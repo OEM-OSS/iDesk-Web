@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => 'Uygulama',
     'bounded_probes_and_fleet_signals' => 'Sınırlandırılmış bağlantı kontrolleri ve cihaz filosu verileri. Otomatik test e-postası gönderilmez.',
     'database' => 'Veritabanı',

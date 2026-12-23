@@ -3,7 +3,7 @@ import type { SessionConfig } from '../core/contracts';
 import { consumeTwoFactorCode, loginErrorText, showTwoFactor } from './connect-card';
 import { TerminalApp, terminalModeFromSearch } from './terminal-app';
 
-const SAVED = 'cortendesk.rdpw.123456789';
+const SAVED = 'idesk.rdpw.v1.web-1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.123456789';
 
 function node(extra: Record<string, unknown> = {}) {
   return {
@@ -104,6 +104,57 @@ describe('TerminalApp login', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('never reuses the old unscoped password or terminal service', () => {
+    store.set('cortendesk.rdpw.123456789', 'ab'.repeat(32));
+    store.set('rd:terminal-service:123456789', 'svc-1');
+    const { a, seen } = app(store);
+    a.hydrate(a.fixedPeerId);
+    expect(a.el.keepCheckbox.checked).toBe(false);
+    expect(a.el.saveCheckbox.checked).toBe(false);
+    a.onConnectClick();
+    expect(seen[0]?.savedHashHex).toBeUndefined();
+    expect(store.size).toBe(2);
+  });
+
+  it('isolates saved credentials and terminal services by account, server and device', () => {
+    store.set(SAVED, 'ab'.repeat(32));
+    store.set(SAVED.replace('.rdpw.', '.terminal.'), 'svc-1');
+    const { a } = app(store);
+    const original = a.cfg;
+    for (const change of [
+      { myId: 'web-2' },
+      { myId: 'share-1' },
+      { share: {} },
+      { serverKeyB64: 'B'.repeat(43) + '=' },
+      { serverKeyB64: '' },
+      { myId: '' },
+    ]) {
+      a.cfg = { ...original, ...change };
+      a.hydrate(a.fixedPeerId);
+      expect(a.el.saveCheckbox.checked).toBe(false);
+      expect(a.el.keepCheckbox.checked).toBe(false);
+    }
+    a.cfg = original;
+    a.hydrate('987654321');
+    expect(a.el.saveCheckbox.checked).toBe(false);
+    expect(a.el.keepCheckbox.checked).toBe(false);
+    a.hydrate(a.fixedPeerId);
+    expect(a.el.saveCheckbox.checked).toBe(true);
+    expect(a.el.keepCheckbox.checked).toBe(true);
+  });
+
+  it('allows a typed login without storing its hash when server identity is missing', () => {
+    const { a, seen } = app(store);
+    a.cfg.serverKeyB64 = '';
+    a.el.passwordInput.value = 'secret';
+    a.el.saveCheckbox.checked = true;
+    a.onConnectClick();
+    expect(seen[0]?.password).toBe('secret');
+    a.hooks().onCredentials('ab'.repeat(32));
+    a.onLive();
+    expect(store.size).toBe(0);
+  });
 
   it('connects a terminal with the saved password hash when the field is empty', () => {
     store.set(SAVED, 'ab'.repeat(32));

@@ -69,6 +69,11 @@ class AppriseNotifications
      */
     public const SCOPED_EVENTS = ['device.offline', 'device.online'];
 
+    /** Shared by both external notifications from the tokenless alarm route. */
+    public const ALARM_SENDS_PER_MINUTE = 30;
+
+    private const ALARM_EVENTS = ['security.alarm', 'remote_connection.failure'];
+
     /** HTTP timeout on request paths, where a slow Apprise must not hold the worker. */
     public const REQUEST_TIMEOUT_SECONDS = 3;
 
@@ -86,17 +91,23 @@ class AppriseNotifications
     private bool $scheduledStalled = false;
 
     /**
-     * Send an enabled event. The subject scopes its cooldown (a silent device
-     * must not suppress a different device's security event).
+     * The delivery subject identifies the record in the console. A separate
+     * cooldown scope can group records from the same source.
      */
-    public function send(string $event, string $title, string $body, ?string $subject = null, ?Device $device = null): ?NotificationDelivery
-    {
+    public function send(
+        string $event,
+        string $title,
+        string $body,
+        ?string $subject = null,
+        ?Device $device = null,
+        ?string $cooldownSubject = null,
+    ): ?NotificationDelivery {
         if (! $this->isEnabledFor($event) || ! $this->allowsDevice($event, $device)) {
             return null;
         }
 
         $cooldown = $this->cooldownSeconds();
-        $key = 'apprise:cooldown:'.sha1($event.'|'.($subject ?? 'global'));
+        $key = 'apprise:cooldown:'.sha1($event.'|'.($cooldownSubject ?? $subject ?? 'global'));
 
         if ($cooldown > 0 && ! Cache::add($key, true, $cooldown)) {
             // A minute-by-minute presence sweep would otherwise create a log
@@ -105,7 +116,27 @@ class AppriseNotifications
             return null;
         }
 
+        if (in_array($event, self::ALARM_EVENTS, true) && ! $this->claimAlarmSlot()) {
+            // No attempt was made. Do not silence this device for a full cooldown.
+            if ($cooldown > 0) {
+                Cache::forget($key);
+            }
+
+            return null;
+        }
+
         return $this->deliver($event, $title, $body, $subject);
+    }
+
+    /** File cache increments need a lock. Hold it only for the counter, never HTTP. */
+    private function claimAlarmSlot(): bool
+    {
+        return Cache::lock('apprise:alarm-budget', 5)->get(function () {
+            $key = 'apprise:alarm-count:'.intdiv(now()->getTimestamp(), 60);
+            $count = (int) Cache::get($key, 0);
+
+            return $count < self::ALARM_SENDS_PER_MINUTE && Cache::put($key, $count + 1, 120);
+        });
     }
 
     /**
@@ -121,16 +152,22 @@ class AppriseNotifications
      * closes the connection first, so the wait lands on the worker rather than
      * on the person in front of the browser.
      */
-    public function sendAfterResponse(string $event, string $title, string $body, ?string $subject = null, ?Device $device = null): void
-    {
+    public function sendAfterResponse(
+        string $event,
+        string $title,
+        string $body,
+        ?string $subject = null,
+        ?Device $device = null,
+        ?string $cooldownSubject = null,
+    ): void {
         // Cheap checks now, so a disabled or unconfigured install does not
         // register a terminating callback on every request that could send.
         if (! $this->isEnabledFor($event) || ! $this->allowsDevice($event, $device)) {
             return;
         }
 
-        dispatch(function () use ($event, $title, $body, $subject, $device): void {
-            $this->send($event, $title, $body, $subject, $device);
+        dispatch(function () use ($event, $title, $body, $subject, $device, $cooldownSubject): void {
+            $this->send($event, $title, $body, $subject, $device, $cooldownSubject);
         })->afterResponse();
     }
 
@@ -205,6 +242,12 @@ class AppriseNotifications
                 continue;
             }
 
+            if (in_array($delivery->event, self::ALARM_EVENTS, true) && ! $this->claimAlarmSlot()) {
+                $delivery->forceFill(['next_retry_at' => now()->addMinute()])->save();
+
+                continue;
+            }
+
             $outcome = $this->post($delivery->event, $delivery->title, $delivery->body);
             $attempts = $delivery->attempts + 1;
             $retryAt = $outcome['retryable'] ? $this->nextRetryAt($attempts) : null;
@@ -232,7 +275,7 @@ class AppriseNotifications
     {
         return $this->deliver(
             'test',
-            'CortenDesk notification test',
+            config('app.name').' notification test',
             'This is a test notification from '.config('app.name').'.',
             'settings-test',
         );
@@ -358,7 +401,7 @@ class AppriseNotifications
             return self::REQUEST_TIMEOUT_SECONDS;
         }
 
-        return max(1, min(60, (int) config('cortendesk.notifications.scheduled_timeout', 15)));
+        return max(1, min(60, (int) config('idesk.notifications.scheduled_timeout', 15)));
     }
 
     /** When to send again after $attemptsMade sends, or null when done. */

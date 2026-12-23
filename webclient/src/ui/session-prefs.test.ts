@@ -59,6 +59,21 @@ describe('session prefs storage', () => {
     expect(loadPrefs(store)).toEqual(reporter);
   });
 
+  it('imports only validated legacy preferences once and keeps reset effective after reload', () => {
+    const store = memoryStore();
+    const old = 'cortendesk.rdprefs.v1';
+    const raw = JSON.stringify({ ...reporter, extra: 'ignore', codec: 'unknown' });
+    store.data.set(old, raw);
+    expect(loadPrefs(store)).toEqual(reporter);
+    expect(JSON.parse(store.data.get(PREFS_KEY)!)).toEqual(reporter);
+    expect(store.data.get(old)).toBe(raw);
+
+    resetPrefs(store);
+    clearPrefsMemory();
+    expect(loadPrefs(store)).toEqual(DEFAULT_PREFS);
+    expect(store.data.get(old)).toBe(raw);
+  });
+
   it('replaces garbage field by field and survives corrupt JSON', () => {
     const store = memoryStore();
     store.data.set(PREFS_KEY, JSON.stringify({

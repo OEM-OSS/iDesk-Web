@@ -206,6 +206,25 @@ it('mints a new code on resend and invalidates the old one', function () {
 
 // --- Trusted devices --------------------------------------------------------
 
+it('requires verification again for a legacy browser trust cookie', function () {
+    Mail::fake();
+    enableEmailVerification();
+    $user = verifiableUser();
+
+    $plain = Str::random(48);
+    TrustedDevice::create([
+        'user_id' => $user->id,
+        'token_hash' => hash('sha256', $plain),
+        'expires_at' => now()->addDays(30),
+    ]);
+
+    test()->withUnencryptedCookie('cd_device', $plain)
+        ->post('/login', ['username' => 'operator', 'password' => 'secret-password'])
+        ->assertRedirect(route('login.email'));
+
+    test()->assertGuest();
+});
+
 it('skips the challenge for a browser that already carries a trust cookie', function () {
     Mail::fake();
     enableEmailVerification();

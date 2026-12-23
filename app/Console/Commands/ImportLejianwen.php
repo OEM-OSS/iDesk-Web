@@ -24,12 +24,14 @@ use Throwable;
 
 class ImportLejianwen extends Command
 {
-    protected $signature = 'cortendesk:import-lejianwen
-        {path : path to rustdeskapi.db}
+    protected $aliases = ['cortendesk:import-lejianwen'];
+
+    protected $signature = 'idesk:import-lejianwen
+        {path : path to the source SQLite database}
         {--dry-run : Run the whole import inside a transaction, then roll back}
         {--wipe : Truncate target tables first}';
 
-    protected $description = 'Import users, devices, address books and audit logs from a lejianwen/rustdesk-api SQLite database';
+    protected $description = 'Import users, devices, address books and audit logs from a compatible legacy SQLite database';
 
     /** @var array<string, array{imported: int, updated: int, skipped: int}> */
     private array $stats = [];
@@ -616,7 +618,7 @@ class ImportLejianwen extends Command
             return false;
         }
 
-        $this->warn("Source table `{$table}` not found — skipping (older lejianwen version?).");
+        $this->warn("Source table `{$table}` not found — skipping (older database version?).");
 
         return true;
     }
@@ -676,7 +678,7 @@ class ImportLejianwen extends Command
         $this->table(['Entity', 'Imported', 'Updated', 'Skipped'], $rows);
 
         if ($this->skippedEmptyPeerIds > 0) {
-            $this->warn("{$this->skippedEmptyPeerIds} peer(s) skipped (empty RustDesk id).");
+            $this->warn("{$this->skippedEmptyPeerIds} peer(s) skipped (empty device ID).");
         }
 
         if ($this->skippedEntryPasswords > 0) {

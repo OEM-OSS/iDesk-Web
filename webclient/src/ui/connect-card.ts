@@ -3,6 +3,10 @@
 // sign in the same way.
 import { htl, tl } from '../i18n';
 
+// Use the same build key as the module on both the connect screen and toolbar.
+const revision = new URL(import.meta.url).searchParams.get('v');
+export const logoUrl = '/rdclient/logo.png' + (revision ? '?v=' + encodeURIComponent(revision) : '');
+
 export type ConnectCardEls = {
   overlayPeer: HTMLElement;
   overlayTarget: HTMLElement;
@@ -48,8 +52,8 @@ export function renderConnectCard(overlay: HTMLElement, opts: ConnectCardOptions
   overlay.innerHTML = `
     <div class="rd-card">
       <div class="rd-brand">
-        <img class="rd-logo" src="/rdclient/logo.png" alt="CortenDesk" width="60" height="60">
-        <span class="rd-wordmark">Corten<span>Desk</span></span>
+        <img class="rd-logo" src="${logoUrl}" alt="iDesk" width="60" height="60">
+        <span class="rd-wordmark">iDesk</span>
       </div>
       <div class="rd-tagline">${opts.tagline}</div>
       <div class="rd-divider" aria-hidden="true"></div>

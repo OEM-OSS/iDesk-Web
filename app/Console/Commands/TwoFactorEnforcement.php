@@ -6,7 +6,7 @@ use App\Models\Setting;
 use Illuminate\Console\Command;
 
 /**
- * Break-glass for the 2FA *requirement* (issue #18). `cortendesk:2fa-reset`
+ * Break-glass for the 2FA *requirement* (issue #18). `idesk:2fa-reset`
  * clears one user's enrollment, but the lockout GTNeill hit was the other
  * half: the enforcement SETTING was on while nobody had enrolled yet, and no
  * CLI could turn it off — the settings screen is behind the very sign-in the
@@ -14,7 +14,9 @@ use Illuminate\Console\Command;
  */
 class TwoFactorEnforcement extends Command
 {
-    protected $signature = 'cortendesk:2fa-requirement {action : "status" to inspect, "off" to stop requiring 2FA}';
+    protected $aliases = ['cortendesk:2fa-requirement'];
+
+    protected $signature = 'idesk:2fa-requirement {action : "status" to inspect, "off" to stop requiring 2FA}';
 
     protected $description = 'Show or disable the console-wide two-factor requirement';
 

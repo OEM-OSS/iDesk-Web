@@ -49,7 +49,7 @@ final class IceServers
     }
 
     /**
-     * The networks in CORTENDESK_WEBRTC_HAIRPIN_CIDRS that parse, as
+     * The networks in IDESK_WEBRTC_HAIRPIN_CIDRS that parse, as
      * "address/prefix" (a bare address gets the full-length prefix).
      *
      * @return array<int,string>
@@ -57,7 +57,7 @@ final class IceServers
     public static function hairpinCidrs(): array
     {
         $out = [];
-        foreach (self::entries((string) config('cortendesk.webrtc_hairpin_cidrs', '')) as $entry) {
+        foreach (self::entries((string) config('idesk.webrtc_hairpin_cidrs', '')) as $entry) {
             [$ip, $prefix] = explode('/', $entry, 2) + [1 => null];
             $v4 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
             if (! $v4 && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {

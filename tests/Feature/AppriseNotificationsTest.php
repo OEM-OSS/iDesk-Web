@@ -230,6 +230,7 @@ it('reliable api and console paths emit their enabled events', function () {
     $this->post('/login', ['username' => 'nobody', 'password' => 'wrong'])
         ->assertSessionHasErrors('username');
 
+    Device::where('rustdesk_id', '123456789')->update(['status' => Device::STATUS_ACTIVE]);
     $this->postJson('/api/audit/alarm', [
         'id' => '123456789',
         'uuid' => 'new-device',
@@ -243,6 +244,86 @@ it('reliable api and console paths emit their enabled events', function () {
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'console.login_failed', 'status' => 'sent']);
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'security.alarm', 'status' => 'sent']);
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'remote_connection.failure', 'status' => 'sent']);
+});
+
+it('only records matching devices and only notifies for active devices and client alarm types', function () {
+    configureApprise(['security_alarm', 'remote_connection_failure']);
+    Http::fake();
+    Device::create(['rustdesk_id' => '100', 'uuid' => 'known']);
+    Device::create(['rustdesk_id' => '101', 'uuid' => 'known', 'status' => Device::STATUS_PENDING]);
+    Device::create(['rustdesk_id' => '102', 'uuid' => 'known'])->delete();
+    Device::create(['rustdesk_id' => '103', 'uuid' => '']);
+    $reports = [
+        ['id' => '999', 'uuid' => 'known'],
+        ['id' => '101', 'uuid' => 'known'],
+        ['id' => '102', 'uuid' => 'known'],
+        ['id' => '103', 'uuid' => 'known'],
+        ['id' => '100', 'uuid' => 'wrong'],
+        ['id' => '100', 'uuid' => ''],
+        ['id' => '100', 'uuid' => 'known', 'typ' => AlarmLog::TYP_BRUTE_FORCE],
+    ];
+
+    foreach ($reports as $report) {
+        $this->postJson('/api/audit/alarm', $report + ['typ' => 1])->assertOk()->assertContent('');
+    }
+
+    Http::assertNothingSent();
+    expect(AlarmLog::sole()->rustdesk_id)->toBe('101')
+        ->and(Device::where('rustdesk_id', '103')->value('uuid'))->toBe('');
+});
+
+it('cools down each device and alarm type independently while keeping the delivery link', function () {
+    configureApprise(['security_alarm', 'remote_connection_failure']);
+    Http::fake(['*' => Http::response(['result' => 'success'])]);
+    $device = Device::create(['rustdesk_id' => '100', 'uuid' => 'plain-uuid']);
+    Device::create(['rustdesk_id' => '101', 'uuid' => 'plain-uuid']);
+    $report = ['id' => '100', 'uuid' => base64_encode('plain-uuid'), 'typ' => 1];
+    $this->postJson('/api/audit/alarm', $report + ['nonce' => 'first'])->assertOk();
+    $alarm = AlarmLog::sole();
+    $this->postJson('/api/audit/alarm', $report + ['nonce' => 'second'])->assertOk();
+    $this->postJson('/api/audit/alarm', ['typ' => 2] + $report)->assertOk();
+    $this->postJson('/api/audit/alarm', ['id' => '101'] + $report)->assertOk();
+
+    Http::assertSentCount(5);
+    expect(AlarmLog::count())->toBe(4)
+        ->and(NotificationDelivery::where('event', 'security.alarm')->count())->toBe(3);
+    $this->assertDatabaseHas('notification_deliveries', ['event' => 'security.alarm', 'subject' => 'alarm:'.$alarm->id]);
+
+    $sendAgain = fn () => app(AppriseNotifications::class)->send(
+        'security.alarm', 'Alarm', 'Body', 'alarm:later', $device, 'device:'.$device->getKey().':type:1',
+    );
+    expect($sendAgain())->toBeNull();
+    $this->travel(16)->minutes();
+    expect($sendAgain()?->status)->toBe('sent');
+    Http::assertSentCount(6);
+});
+
+it('shares a per-minute alarm budget even with cooldown disabled and defers retries without losing them', function () {
+    configureApprise(['security_alarm', 'remote_connection_failure']);
+    Setting::put('apprise_cooldown_minutes', '0');
+    $this->freezeTime();
+    Http::fake(['*' => Http::response(['result' => 'success'])]);
+    Device::create(['rustdesk_id' => '100', 'uuid' => 'known']);
+    $limit = AppriseNotifications::ALARM_SENDS_PER_MINUTE;
+    for ($i = 0; $i <= intdiv($limit, 2); $i++) {
+        $this->postJson('/api/audit/alarm', ['id' => '100', 'uuid' => 'known', 'typ' => 1])
+            ->assertOk()->assertContent('');
+    }
+
+    $pending = NotificationDelivery::create([
+        'event' => 'security.alarm', 'status' => 'failed', 'attempts' => 1,
+        'subject' => 'alarm:retry', 'title' => 'Alarm', 'body' => 'Body', 'next_retry_at' => now(),
+    ]);
+    $scheduler = app(AppriseNotifications::class)->forScheduler();
+    expect($scheduler->retryDue())->toHaveCount(0)
+        ->and($pending->refresh()->attempts)->toBe(1)
+        ->and($pending->retryPending())->toBeTrue();
+    Http::assertSentCount($limit);
+
+    $this->travel(1)->minutes();
+    expect($scheduler->retryDue())->toHaveCount(1)
+        ->and($pending->refresh()->status)->toBe('sent');
+    Http::assertSentCount($limit + 1);
 });
 
 it('delivery exceptions are redacted and never escape', function () {

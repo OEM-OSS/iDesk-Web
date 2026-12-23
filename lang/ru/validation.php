@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'дни доверия браузеру',
         'entryAlias' => 'псевдоним',
         'entryNote' => 'заметка',
-        'entryRustdeskId' => 'RustDesk ID',
+        'entryRustdeskId' => 'iDesk ID',
         'expiresDays' => 'срок действия (дней)',
         'file' => 'файл',
         'formConfirmationTimeout' => 'тайм-аут подтверждения',

@@ -4,7 +4,9 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Models\LoginLog;
 use App\Models\OidcAuthRequest;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\DeviceEnrollment;
 
 /*
 |--------------------------------------------------------------------------
@@ -179,7 +181,9 @@ it('completes the flow and returns a usable AuthBody', function () {
 
     $pending = OidcAuthRequest::start(['id' => '123456789', 'uuid' => 'bWFjaGluZQ==', 'type' => 'client']);
 
-    completeClientFlow($pending)->assertOk()->assertSee('You can close this tab');
+    completeClientFlow($pending)->assertOk()
+        ->assertSee('You can close this tab and return to the client where you started signing in.')
+        ->assertDontSee('return to iDesk');
 
     $response = $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=123456789&uuid=bWFjaGluZQ==')
         ->assertOk();
@@ -230,6 +234,33 @@ it('registers the device that signed in through SSO (issue #110)', function () {
         ->os->toBe('android');
 });
 
+it('checks device ownership again at the browser callback and reports a failed binding to the poller', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'wrong']);
+    $device = Device::create(['rustdesk_id' => '1', 'uuid' => 'real', 'status' => Device::STATUS_PENDING]);
+    completeClientFlow($pending)->assertForbidden();
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=wrong')
+        ->assertOk()->assertExactJson(['error' => DeviceEnrollment::INVALID_DEVICE]);
+    expect(ClientToken::count())->toBe(0)
+        ->and($device->refresh()->isPending())->toBeTrue()
+        ->and($device->user_id)->toBeNull();
+});
+
+it('rechecks the enrolled UUID before delivering an OIDC token', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    Device::where('rustdesk_id', '1')->update(['uuid' => 'replaced']);
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => 'That account is no longer available.']);
+    expect(ClientToken::count())->toBe(0);
+});
+
 it('redeems a code only once', function () {
     configureOidc();
     fakeProvider();
@@ -244,6 +275,63 @@ it('redeems a code only once', function () {
     // Replaying the same code must not mint a second session.
     $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
         ->assertJsonPath('error', 'No authed oidc is found');
+});
+
+it('returns no credential if another poll consumes the result after this poll reads it', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole()->token;
+
+    // Deterministic interleaving on all three databases. The competing poll
+    // wins the DELETE while this controller still holds the authorized model.
+    OidcAuthRequest::retrieved(function (OidcAuthRequest $row) use ($pending) {
+        if ($row->id === $pending->id) {
+            OidcAuthRequest::query()->whereKey($row->id)->delete();
+        }
+    });
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => 'No authed oidc is found']);
+    expect(ClientToken::sole()->token)->toBe($token);
+});
+
+it('rejects a delayed poll after the account or its client token became unavailable', function (string $change) {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole();
+
+    match ($change) {
+        'disabled' => $user->update(['is_active' => false]),
+        'revoked' => $token->delete(),
+        'expired' => $token->update(['expires_at' => now()->subMinute()]),
+    };
+
+    $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
+    $this->getJson($url)->assertOk()->assertExactJson(['error' => 'That account is no longer available.']);
+    $this->getJson($url)->assertExactJson(['error' => 'No authed oidc is found']);
+    expect(ClientToken::count())->toBe(0);
+})->with(['disabled', 'revoked', 'expired']);
+
+it('does not let a repeated browser callback replace a completed result', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $token = ClientToken::sole()->token;
+
+    $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'denied']))
+        ->assertStatus(400)
+        ->assertSee('This sign-in request has expired.')
+        ->assertSee('Return to the client where you started signing in');
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertJsonPath('access_token', $token);
+    expect(ClientToken::count())->toBe(1);
 });
 
 it('logs the client SSO sign-in', function () {

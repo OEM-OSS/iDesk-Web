@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Edytuj książkę adresową',
     'edit_entry' => 'Edytuj wpis',
     'entries' => 'Wpisy',
-    'entries_are_machines_user_keeps' => 'Wpisy to komputery, które użytkownik ma pod ręką — synchronizują się bezpośrednio z klientem RustDesk.',
+    'entries_are_machines_user_keeps' => 'Wpisy to komputery, które użytkownik ma pod ręką — synchronizują się bezpośrednio z klientem iDesk.',
     'everyone' => 'Wszyscy',
     'new_shared' => 'Nowa wspólna',
     'new_shared_address_book' => 'Nowa wspólna książka adresowa',

@@ -13,7 +13,7 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 
 /**
- * Client Downloads — upload the installers rdgen built and publish them on the
+ * Client Downloads — upload client installers and publish them on the
  * sign-in page.
  *
  * Permissions: this screen is part of the `setting` area rather than an area of
@@ -185,7 +185,7 @@ class ClientDownloadManager extends Component
             }
 
             // Hashed from the STORED bytes, not the temporary upload: it is the
-            // stored copy an operator will compare against what rdgen built.
+            // stored copy an operator will compare against the original build.
             $disk = Storage::disk(ClientDownload::DISK);
             $sha256 = hash_file('sha256', $disk->path($stored)) ?: null;
 
@@ -362,7 +362,8 @@ class ClientDownloadManager extends Component
     private function storedName(string $original): string
     {
         $extension = ClientPlatform::extension($original);
-        $base = Str::slug(pathinfo($original, PATHINFO_FILENAME)) ?: 'client';
+        // Strip the entire validated suffix, including compound extensions.
+        $base = Str::slug(substr(basename($original), 0, -strlen($extension) - 1)) ?: 'client';
 
         return Str::limit($base, 80, '').'-'.Str::random(8).($extension ? '.'.$extension : '');
     }
@@ -374,7 +375,7 @@ class ClientDownloadManager extends Component
      */
     public static function maxKilobytes(): int
     {
-        return max(1024, (int) config('cortendesk.downloads_max_kb', 512 * 1024));
+        return max(1024, (int) config('idesk.downloads_max_kb', 512 * 1024));
     }
 
     public function render()

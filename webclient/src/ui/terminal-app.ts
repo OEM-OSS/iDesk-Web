@@ -14,6 +14,7 @@ import {
   normalizePeerId,
   overlayVersion,
   peerIdFromSearch,
+  peerStorageKey,
   resolveWorkerUrl,
   saveSavedHash,
   setLoggedOutParam,
@@ -28,19 +29,17 @@ import {
   type ConnectCardEls,
 } from './connect-card';
 import { TerminalPanel, type TerminalPageHooks } from './terminal-panel';
+import { PageTickets } from './page-tickets';
 
 export function terminalModeFromSearch(search: string): boolean {
   return new URLSearchParams(search).get('mode') === 'terminal';
 }
 
-/** Same key the terminal panel keeps the persistent service id under. */
-function serviceKey(peerId: string): string {
-  return `rd:terminal-service:${peerId}`;
-}
-
-function hasStoredService(peerId: string): boolean {
+function hasStoredService(cfg: RdGlobalConfig | undefined, peerId: string): boolean {
+  const key = peerStorageKey('terminal', cfg, peerId);
+  if (!key) return false;
   try {
-    return !!localStorage.getItem(serviceKey(peerId));
+    return !!localStorage.getItem(key);
   } catch {
     return false;
   }
@@ -63,6 +62,7 @@ export class TerminalApp {
   private cfg: RdGlobalConfig | undefined;
   private el!: Els;
   private panel!: PanelLike;
+  private tickets?: PageTickets;
   private fixedPeerId = '';
   private peerId = '';
   /** Handed to the panel for one connect, then dropped (it may hold the typed password). */
@@ -97,9 +97,19 @@ export class TerminalApp {
     this.el.forceRelayCheckbox = this.el.overlay.querySelector<HTMLInputElement>('#rd-terminal-force-relay')!;
     this.el.forceRelayRow = this.el.overlay.querySelector<HTMLElement>('#rd-terminal-force-relay-row')!;
 
+    if (this.cfg?.ticketRefresh) {
+      this.tickets = new PageTickets(this.cfg, () => {
+        this.panel.destroy();
+        this.pendingConfig = null;
+        this.pendingHashHex = undefined;
+        this.onEnded(tl('login_failed'), false);
+        this.el.connectBtn.disabled = true;
+      });
+    }
     this.panel = new TerminalPanel({
       root: this.el.viewport,
       workerUrl,
+      tickets: this.tickets,
       getConfig: () => this.pendingConfig,
       toast: (message) => this.toast(message),
       page: this.hooks(),
@@ -138,7 +148,7 @@ export class TerminalApp {
     if (
       this.fixedPeerId &&
       !loggedOutFromSearch(location.search) &&
-      (loadSavedHash(this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
+      (loadSavedHash(this.cfg, this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
     ) {
       this.onConnectClick();
     }
@@ -178,7 +188,7 @@ export class TerminalApp {
   }
 
   private hydrate(peerId: string): void {
-    const has = !!peerId && loadSavedHash(peerId) !== null;
+    const has = !!peerId && loadSavedHash(this.cfg, peerId) !== null;
     this.el.saveCheckbox.checked = has;
     this.el.passwordInput.value = '';
     this.el.passwordInput.placeholder = has
@@ -186,7 +196,7 @@ export class TerminalApp {
       : !this.addressBookRefused && addressBookReady(this.cfg, peerId)
         ? tl('address_book_password_ready')
         : tl('enter_password');
-    this.el.keepCheckbox.checked = !!peerId && hasStoredService(peerId);
+    this.el.keepCheckbox.checked = hasStoredService(this.cfg, peerId);
   }
 
   private hooks(): TerminalPageHooks {
@@ -207,7 +217,7 @@ export class TerminalApp {
   }
 
   private onConnectClick(): void {
-    if (this.panel.connected) return;
+    if (this.tickets?.ended || this.panel.connected) return;
     const peerId = normalizePeerId(this.el.peerIdInput.value || this.fixedPeerId);
     if (!peerId) {
       this.setError(tl('enter_device_id'));
@@ -223,8 +233,8 @@ export class TerminalApp {
 
     const typed = this.el.passwordInput.value;
     this.el.passwordInput.value = '';
-    const saved = loadSavedHash(peerId);
-    if (!this.el.saveCheckbox.checked) clearSavedHash(peerId);
+    const saved = loadSavedHash(this.cfg, peerId);
+    if (!this.el.saveCheckbox.checked) clearSavedHash(this.cfg, peerId);
     this.pendingHashHex = undefined;
     this.connectedWithAddressBook = false;
     this.connectedWithSavedHash = !typed && !!saved;
@@ -233,7 +243,7 @@ export class TerminalApp {
       : buildSessionConfig(this.cfg, peerId, typed, undefined, 'terminal', !this.addressBookRefused);
 
     this.panel.setTitle(peerId);
-    document.title = `${peerId} · ${tl('remote_terminal')} · CortenDesk`;
+    document.title = `${peerId} · ${tl('remote_terminal')} · iDesk`;
     this.setState('connecting');
     this.setBusy(true);
     this.setStatus(`${STATE_LABEL.connecting}…`);
@@ -273,8 +283,8 @@ export class TerminalApp {
   private onLive(): void {
     this.setState('streaming');
     this.twoFactorView(false);
-    if (!this.el.saveCheckbox.checked) clearSavedHash(this.peerId);
-    else if (this.pendingHashHex) saveSavedHash(this.peerId, this.pendingHashHex);
+    if (!this.el.saveCheckbox.checked) clearSavedHash(this.cfg, this.peerId);
+    else if (this.pendingHashHex) saveSavedHash(this.cfg, this.peerId, this.pendingHashHex);
     this.hideOverlay();
   }
 
@@ -291,7 +301,7 @@ export class TerminalApp {
     this.setState('error');
     if (this.connectedWithSavedHash) {
       // The stored credential no longer works (password changed): drop it.
-      clearSavedHash(this.peerId);
+      clearSavedHash(this.cfg, this.peerId);
       this.el.saveCheckbox.checked = false;
       this.el.passwordInput.placeholder = tl('enter_password');
       this.connectedWithSavedHash = false;

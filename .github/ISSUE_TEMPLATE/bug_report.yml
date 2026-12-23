@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. The fields below are what is needed to reproduce most problems; the more of them you fill in, the faster it gets fixed. Check the [Troubleshooting](https://github.com/marcpope/cortendesk/wiki/Troubleshooting) page first, it covers the usual suspects. If an issue was closed and you have more data, comment on it: that reopens it.
+        Check the [deployment guide](https://github.com/OEM-OSS/iDesk-Web#readme) first. Include the exact version, steps to reproduce, and redacted logs.
 
   - type: textarea
     id: what
@@ -22,7 +22,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: CortenDesk version
+      label: iDesk version
       description: Settings → Maintenance → About, or `GET /api/version` on your console.
       placeholder: "1.13.0"
     validations:
@@ -31,7 +31,7 @@ body:
   - type: dropdown
     id: install
     attributes:
-      label: How CortenDesk is installed
+      label: How iDesk is installed
       options:
         - Docker image (docker run or Compose)
         - Manual install (nginx + php-fpm)
@@ -55,10 +55,10 @@ body:
     id: server
     attributes:
       label: ID server and relay (hbbs/hbbr)
-      description: What the RustDesk clients connect to.
+      description: What the iDesk or RustDesk clients connect to.
       options:
-        - Bundled in the CortenDesk image (default since 1.5)
-        - CortenDesk Server running separately
+        - Bundled in the iDesk image (default)
+        - iDesk Server running separately
         - Stock RustDesk server (rustdesk/rustdesk-server)
         - Other / not sure
     validations:
@@ -67,7 +67,7 @@ body:
   - type: input
     id: client
     attributes:
-      label: RustDesk client version and platform
+      label: iDesk or RustDesk client version and platform
       description: As shown in the client's About. Mention every side involved, e.g. "1.4.2 Windows controlling 1.5.0 Ubuntu".
       placeholder: "1.4.2 Windows → 1.5.0 Ubuntu"
 
@@ -82,7 +82,7 @@ body:
     attributes:
       label: Logs
       description: |
-        Docker: `docker compose logs --tail=200 cortendesk`. Manual install: `storage/logs/laravel.log` and the nginx error log. Web client: the browser console (F12). Remove anything private: keys, passwords, public IPs you do not want shown.
+        Docker: `docker compose logs --tail=200 idesk`. Manual install: `storage/logs/laravel.log` and the nginx error log. Web client: the browser console (F12). Remove anything private: keys, passwords, public IPs you do not want shown.
       render: shell
 
   - type: checkboxes

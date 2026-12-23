@@ -13,7 +13,9 @@ use Illuminate\Console\Command;
  */
 class TwoFactorReset extends Command
 {
-    protected $signature = 'cortendesk:2fa-reset {username : The username whose 2FA should be reset}';
+    protected $aliases = ['cortendesk:2fa-reset'];
+
+    protected $signature = 'idesk:2fa-reset {username : The username whose 2FA should be reset}';
 
     protected $description = 'Reset (disable) two-factor authentication for a console user';
 
@@ -38,7 +40,7 @@ class TwoFactorReset extends Command
             if (Setting::get('two_factor_required', '0') === '1'
                 || Setting::get('two_factor_required_admins', '0') === '1') {
                 $this->warn('However, this console REQUIRES two-factor authentication, so un-enrolled users are held at the setup screen.');
-                $this->line('Run "php artisan cortendesk:2fa-requirement off" to stop requiring it.');
+                $this->line('Run "php artisan idesk:2fa-requirement off" to stop requiring it.');
             }
 
             return self::SUCCESS;

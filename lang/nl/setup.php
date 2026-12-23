@@ -15,11 +15,11 @@ return [
     'first' => 'voordat u verdergaat.',
     'first_run_setup' => 'Eerste installatie',
     'hold_new_devices_for_review' => 'Houd nieuwe apparaten vast voor controle voordat ze in het apparatenpark verschijnen.',
-    'in_rustdesk_open' => 'Open in RustDesk',
+    'in_rustdesk_open' => 'Open in iDesk',
     'one_or_more_of_those' => 'Een of meer van die waarden zijn nog niet ingesteld.',
     'protect_console_access_with_authenticato' => 'Beveilig de toegang tot de console met een authenticator en herstelcodes.',
     'review_security_settings' => 'Beveiligingsinstellingen controleren',
-    'set_up_your_first_rustdesk' => 'Stel uw eerste RustDesk-apparaat in',
+    'set_up_your_first_rustdesk' => 'Stel uw eerste iDesk-apparaat in',
     'two_steps_configure_client_then' => 'Twee stappen: configureer een client en bevestig daarna dat die zich meldt.',
     'waiting_for_device_to_check' => 'Wachten tot een apparaat zich meldt. Deze pagina controleert elke 10 seconden.',
 ];

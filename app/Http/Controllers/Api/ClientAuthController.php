@@ -8,7 +8,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Middleware\RequireTwoFactor;
 use App\Mail\LoginVerificationCode;
 use App\Models\AlarmLog;
-use App\Models\ClientToken;
 use App\Models\LoginLog;
 use App\Models\User;
 use App\Services\AppriseNotifications;
@@ -65,7 +64,7 @@ class ClientAuthController extends Controller
     /** Wrong codes one prompt takes before the password step must be redone. */
     private const CHALLENGE_TRIES = 5;
 
-    /** Code attempts per account and address per minute, as on the console. */
+    /** Five password failures per account, or code failures per account and address. */
     private const MAX_PER_ACCOUNT = 5;
 
     private const DECAY = 60;
@@ -90,19 +89,61 @@ class ClientAuthController extends Controller
             return response()->json(['error' => 'Password sign-in is disabled. Use single sign-on.']);
         }
 
+        if (! DeviceEnrollment::validIdentity($request->input('id'), $request->input('uuid'))) {
+            return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
+        }
+
         if (in_array($request->input('type'), ['email_code', 'tfa_code'], true)) {
             return $this->verifyCode($request);
         }
 
-        $username = (string) $request->input('username', '');
-        $password = (string) $request->input('password', '');
-        $deviceInfo = (array) $request->input('deviceInfo', []);
+        $username = $request->input('username');
+        $password = $request->input('password');
+        if (! is_string($username) || mb_strlen($username) > 255 || ! is_string($password)) {
+            return response()->json(['error' => 'Wrong credentials']);
+        }
 
         $user = User::forLogin($username);
-        $ok = $user !== null
-            && $user->is_active
-            && $password !== ''
-            && Hash::check($password, $user->password);
+        // The route still limits each IP. Share this budget across addresses
+        // and spellings of one account. Unknown names get the same responses.
+        $key = 'client-password:'.($user ? 'id:'.$user->id : 'name:'.hash('sha256', mb_strtolower($username)));
+        // Serialize the check and counter update even on the image's file cache.
+        $lock = Cache::lock('check:'.$key, 10);
+        if (! $lock->get()) {
+            return response()->json(['error' => 'Too many attempts. Try again in 1 second.']);
+        }
+        try {
+            if (RateLimiter::tooManyAttempts($key, self::MAX_PER_ACCOUNT)) {
+                if (Cache::add('alarm-raised:'.sha1($key), true, self::ALARM_COOLDOWN)) {
+                    AlarmLog::console(AlarmLog::TYP_BRUTE_FORCE, [
+                        'ip' => $request->ip(),
+                        'username' => $username,
+                        'step' => 'client-password',
+                        'attempts' => self::MAX_PER_ACCOUNT,
+                        'window' => self::DECAY.'s',
+                    ]);
+                }
+
+                return response()->json(['error' => 'Too many attempts. Try again in '.RateLimiter::availableIn($key).' seconds.']);
+            }
+
+            if ($user && $user->is_active) {
+                $ok = $password !== '' && Hash::check($password, $user->password);
+            } else {
+                // Use the configured password cost on an unknown or disabled account too.
+                $ok = false;
+                if ($password !== '') {
+                    Hash::make(Str::random(32));
+                }
+            }
+            if ($ok) {
+                RateLimiter::clear($key);
+            } else {
+                RateLimiter::hit($key, self::DECAY);
+            }
+        } finally {
+            $lock->release();
+        }
 
         $this->log($request, $username, $ok ? $user : null, $ok);
 
@@ -113,7 +154,7 @@ class ClientAuthController extends Controller
             app(AppriseNotifications::class)->sendAfterResponse(
                 'console.login_failed',
                 'Failed console login',
-                'A RustDesk client sign-in attempt failed.',
+                'A client sign-in attempt failed.',
                 'client-login:'.sha1((string) $request->ip()),
             );
 
@@ -129,6 +170,12 @@ class ClientAuthController extends Controller
             return response()->json(['error' => __('messages.awaiting_approval')]);
         }
 
+        // Like the console's RequireEmailAddress, require an address even
+        // when an authenticator would otherwise take precedence.
+        if (LoginEmailVerification::isActive() && trim((string) $user->email) === '') {
+            return response()->json(['error' => __('messages.email_required')]);
+        }
+
         if ($user->hasTwoFactorEnabled()) {
             return $this->challenge($request, $user, 'tfa');
         }
@@ -141,7 +188,7 @@ class ClientAuthController extends Controller
 
         // No trusted-device skip: the client has no cookie to carry one, and
         // it signs in rarely, since its token lasts.
-        if (LoginEmailVerification::isActive() && trim((string) $user->email) !== '') {
+        if (LoginEmailVerification::isActive()) {
             return $this->challenge($request, $user, 'email');
         }
 
@@ -158,6 +205,9 @@ class ClientAuthController extends Controller
             'user_id' => $user->id,
             'kind' => $kind,
             'device_id' => (string) $request->input('id', ''),
+            'device_uuid' => (string) $request->input('uuid', ''),
+            'session_version' => $user->browser_session_version,
+            'email' => $user->email,
             'expires' => now()->timestamp + self::CHALLENGE_TTL,
             'tries' => 0,
         ];
@@ -204,7 +254,11 @@ class ClientAuthController extends Controller
         $user = is_array($pending) ? User::find($pending['user_id']) : null;
 
         // Bound to the device that gave the password.
-        if (! $user || ! $user->is_active || $pending['device_id'] !== (string) $request->input('id', '')) {
+        if (! $user || ! $user->is_active || $user->isSsoPending() || $user->isSsoProvisioned()
+            || $pending['device_id'] !== (string) $request->input('id', '')
+            || ($pending['device_uuid'] ?? null) !== (string) $request->input('uuid', '')
+            || ! array_key_exists('session_version', $pending) || $pending['session_version'] !== $user->browser_session_version
+            || ! array_key_exists('email', $pending) || $pending['email'] !== $user->email) {
             return $expired;
         }
 
@@ -271,22 +325,16 @@ class ClientAuthController extends Controller
     {
         $deviceInfo = (array) $request->input('deviceInfo', []);
 
-        $token = ClientToken::issue($user, [
+        $token = DeviceEnrollment::issueToken($user, [
             'id' => $request->input('id'),
             'uuid' => $request->input('uuid'),
             'os' => $deviceInfo['os'] ?? null,
             'name' => $deviceInfo['name'] ?? null,
             'type' => $deviceInfo['type'] ?? null,
-        ]);
-
-        // Registers a device the console has not seen (phones never send
-        // sysinfo, issue #110), and approves a pending one when the setting
-        // says so, making this user its owner (issue #95).
-        DeviceEnrollment::signedIn($user, [
-            'id' => (string) $request->input('id', ''),
-            'uuid' => (string) $request->input('uuid', ''),
-            'os' => $deviceInfo['os'] ?? null,
         ], $request->ip());
+        if ($token === null) {
+            return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
+        }
 
         // AuthBody: access_token, type and user are required by the client.
         return response()->json([

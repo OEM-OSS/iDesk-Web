@@ -127,7 +127,7 @@ return [
         'emailTrustedDeviceDays' => 'jours de confiance du navigateur',
         'entryAlias' => 'alias',
         'entryNote' => 'note',
-        'entryRustdeskId' => 'ID RustDesk',
+        'entryRustdeskId' => 'ID iDesk',
         'expiresDays' => 'expiration (jours)',
         'file' => 'fichier',
         'formConfirmationTimeout' => 'délai de confirmation',

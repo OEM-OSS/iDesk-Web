@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => 'Applicatie',
     'bounded_probes_and_fleet_signals' => 'Begrensde tests en signalen uit het apparatenpark. Er wordt niet automatisch een test-e-mail verzonden.',
     'database' => 'Database',

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
+use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
@@ -13,9 +14,13 @@ use App\Models\Strategy;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
+use App\Support\DeviceId;
+use App\Support\DeviceUuid;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 /**
  * RustDesk client `--assign` support (PLAN B2).
@@ -59,8 +64,8 @@ class DeviceCliController extends Controller
 
     public function assign(Request $request): Response
     {
-        $id = trim((string) $request->input('id'));
-        $uuid = trim((string) $request->input('uuid'));
+        $id = trim(DeviceId::fromInput($request->input('id')));
+        $uuid = trim(DeviceUuid::fromInput($request->input('uuid')) ?? '');
 
         if ($id === '' || $uuid === '') {
             return $this->message('id and uuid are required.', 400);
@@ -101,11 +106,22 @@ class DeviceCliController extends Controller
             return $this->message("Token lacks 'rw' permission on 'strategy'.", 403);
         }
 
+        try {
+            return DB::transaction(fn () => $this->applyAssignment($request, $id, $uuid));
+        } catch (UniqueConstraintViolationException) {
+            // Another registration may have won the same device ID.
+            return $this->message('Assignment conflict. Refresh and retry.', 409);
+        }
+    }
+
+    private function applyAssignment(Request $request, string $id, string $uuid): Response
+    {
         // Resolve the named user / device group up front so a bad name fails the
         // whole request before we mutate anything.
-        $userChange = null; // [bool $set, ?int $id]
+        $userChange = null;
         if ($request->filled('user_name')) {
-            $user = User::where('username', $request->input('user_name'))->first();
+            $user = User::where('username', $request->input('user_name'))
+                ->where('is_active', true)->lockForUpdate()->first();
             if (! $user) {
                 return $this->message("User '".$request->input('user_name')."' not found.", 404);
             }
@@ -136,7 +152,8 @@ class DeviceCliController extends Controller
         // Resolve the address book (if any) before mutating.
         $book = null;
         if ($request->filled('address_book_name')) {
-            $book = AddressBook::where('name', $request->input('address_book_name'))->first();
+            $book = AddressBook::where('name', $request->input('address_book_name'))
+                ->where('is_personal', false)->lockForUpdate()->first();
             if (! $book) {
                 return $this->message("Address book '".$request->input('address_book_name')."' not found.", 404);
             }
@@ -146,7 +163,26 @@ class DeviceCliController extends Controller
         // is the unique registered identifier in our schema, so it is the match
         // key; `uuid` is stored/refreshed alongside it (a reinstall can rotate
         // the machine uuid while keeping the same id).
-        $device = Device::where('rustdesk_id', $id)->first();
+        $actor = $request->attributes->get('api_token')->user;
+        if ($book && $book->permissionFor($actor) < AddressBookRule::PERM_READ_WRITE) {
+            return $this->message('Address book outside your scope.', 403);
+        }
+        $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
+        if (! $device && $groupChange === null) {
+            $groupChange = DeviceEnrollment::defaultGroup()?->id;
+        }
+        if (! $actor->is_admin && (
+            ($device && (! Device::ownershipVisibleTo($actor)->whereKey($device->id)->exists()
+                || ! DeviceUuid::matches($device->uuid, $uuid)))
+            || ($groupChange !== null && $groupChange !== $device?->device_group_id && ! in_array($groupChange, $actor->accessibleDeviceGroupIds(), true))
+            || ($userChange !== null && $userChange !== ($device?->user_id ?? $actor->id))
+            || (! $device && $userChange !== $actor->id && $groupChange === null)
+        )) {
+            return $this->message('Device assignment outside your scope.', 403);
+        }
+        if ($device?->trashed()) {
+            return $this->message('Device is in the recycle bin. Restore it before assigning.', 409);
+        }
         $isNew = $device === null;
         if ($isNew) {
             $device = new Device(['rustdesk_id' => $id, 'can_initiate' => ! DeviceEnrollment::newDevicesIncomingOnly()]);
@@ -163,8 +199,6 @@ class DeviceCliController extends Controller
         }
         if ($groupChange !== null) {
             $device->device_group_id = $groupChange;
-        } elseif ($isNew && ($default = DeviceEnrollment::defaultGroup()) !== null) {
-            $device->device_group_id = $default->id;
         }
         if ($request->filled('note')) {
             $device->note = (string) $request->input('note');
@@ -243,7 +277,8 @@ class DeviceCliController extends Controller
     {
         $token = $request->attributes->get('api_token');
 
-        return $token instanceof ApiToken && $token->allows($resource, 'rw');
+        return $token instanceof ApiToken && $token->allows($resource, 'rw')
+            && $token->user->consoleAllows($resource, 'rw');
     }
 
     /** Non-empty body the client prints verbatim; status for API-aware callers. */

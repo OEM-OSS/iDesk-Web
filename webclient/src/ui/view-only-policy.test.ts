@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RdApp } from './app';
+import { FilePanel } from './file-panel';
 import { remoteInputAllowed } from './view-only-policy';
 
 describe('view-only remote input policy', () => {
-  it.each(['pointer', 'keyboard', 'clipboard', 'terminal'] as const)(
+  it.each(['pointer', 'keyboard', 'clipboard', 'terminal', 'files'] as const)(
     'blocks the %s channel while view-only mode is enabled',
     (channel) => {
       expect(remoteInputAllowed(true, channel)).toBe(false);
     },
   );
 
-  it.each(['pointer', 'keyboard', 'clipboard', 'terminal'] as const)(
+  it.each(['pointer', 'keyboard', 'clipboard', 'terminal', 'files'] as const)(
     'allows the %s channel when view-only mode is disabled',
     (channel) => {
       expect(remoteInputAllowed(false, channel)).toBe(true);
@@ -46,12 +47,37 @@ describe('view-only remote input policy', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it('closes an active terminal when view-only mode is enabled', () => {
+  it('blocks file commands from both workers while still allowing disconnect', () => {
+    const app = Object.create(RdApp.prototype) as any;
+    app.viewOnly = true;
+    const postMessage = vi.fn();
+    app.worker = { postMessage };
+    const files = Object.create(FilePanel.prototype) as any;
+    files.worker = app.worker;
+    files.opts = { allowed: () => app.canUseFiles() };
+    for (const c of ['connectFile', 'ftReadDir', 'ftSend', 'ftReceive', 'ftBlock', 'ftRename', 'ftRemoveFile']) {
+      expect(app.post({ c })).toBe(false);
+      files.post({ c });
+    }
+    expect(postMessage).not.toHaveBeenCalled();
+    files.post({ c: 'disconnect' });
+    expect(postMessage).toHaveBeenCalledWith({ c: 'disconnect' });
+  });
+
+  it('closes active files and terminal, and reapplies peer permissions when leaving view-only', () => {
     const app = Object.create(RdApp.prototype) as any;
     const destroy = vi.fn();
+    const files = { destroy: vi.fn() };
+    const buttons = Array.from({ length: 4 }, () => ({ disabled: false }));
     app.viewOnly = false;
     app.terminalPanel = { destroy };
+    app.filePanel = files;
+    app.permissions = { File: true };
+    app.sideTab = 'files';
+    app.closeSide = vi.fn();
     app.el = {
+      root: { querySelectorAll: () => buttons },
+      side: { classList: { contains: () => true } },
       btnViewOnly: {
         setAttribute: vi.fn(),
         classList: { toggle: vi.fn() },
@@ -66,5 +92,17 @@ describe('view-only remote input policy', () => {
 
     expect(destroy).toHaveBeenCalledOnce();
     expect(app.terminalPanel).toBeUndefined();
+    expect(files.destroy).toHaveBeenCalledOnce();
+    expect(app.filePanel).toBeUndefined();
+    expect(app.closeSide).toHaveBeenCalledOnce();
+    expect(buttons.every(b => b.disabled)).toBe(true);
+    app.ensureFilePanel();
+    expect(app.filePanel).toBeUndefined();
+    app.permissions.File = false;
+    app.toggleViewOnly();
+    expect(buttons.every(b => b.disabled)).toBe(true);
+    app.permissions.File = true;
+    app.syncFileAccess();
+    expect(buttons.every(b => !b.disabled)).toBe(true);
   });
 });

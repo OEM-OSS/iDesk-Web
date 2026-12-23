@@ -14,6 +14,7 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\User;
 use App\Models\UserGroup;
+use App\Support\DeviceUuid;
 use Illuminate\Support\Facades\Crypt;
 
 function apiUser(array $attrs = []): User
@@ -137,6 +138,27 @@ it('registers a device from sysinfo with the exact plain-text ack', function () 
         ->and($device->platform())->toBe('macos');
 });
 
+it('bounds inventory by column size without truncating IDs or breaking unicode', function () {
+    $id = str_repeat('x', 255);
+    $this->postJson('/api/sysinfo', ['id' => $id.'x', 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
+    $this->postJson('/api/sysinfo', ['id' => ['invalid'], 'uuid' => 'uuid'])->assertContent('ID_NOT_FOUND');
+    foreach (['heartbeat', 'audit/conn', 'audit/file', 'audit/alarm'] as $endpoint) {
+        $this->postJson('/api/'.$endpoint, ['id' => ['invalid'], 'uuid' => 'uuid'])->assertSuccessful();
+    }
+    expect(Device::count())->toBe(0);
+
+    $this->postJson('/api/sysinfo', [
+        'id' => $id, 'uuid' => 'uuid', 'cpu' => str_repeat('核', 270),
+        'version' => str_repeat('v', 40), 'hostname' => ['invalid'],
+    ])->assertOk()->assertContent('SYSINFO_UPDATED');
+
+    $device = Device::sole();
+    expect($device->rustdesk_id)->toBe($id)
+        ->and($device->cpu)->toBe(str_repeat('核', 255))
+        ->and($device->version)->toBe(str_repeat('v', 32))
+        ->and($device->hostname)->toBe('');
+});
+
 it('updates presence on heartbeat for known devices and stops requesting sysinfo', function () {
     Device::create(['rustdesk_id' => '111', 'uuid' => 'u1', 'hostname' => 'known']);
 
@@ -155,6 +177,52 @@ it('ignores heartbeats with a mismatched uuid (spoof guard)', function () {
     expect(Device::first()->last_online_at)->toBeNull();
 });
 
+it('leaves inventory, presence and sessions untouched without a valid UUID', function () {
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => 'bound', 'hostname' => 'original']);
+    $session = AuditConnection::create(['rustdesk_id' => '111', 'action' => 'new', 'conn_id' => 42, 'conn_type' => 0]);
+    $session->forceFill(['created_at' => now()->subMinutes(10), 'disconnect_requested_at' => now()])->save();
+
+    foreach ([[], ['uuid' => ''], ['uuid' => null], ['uuid' => '  '], ['uuid' => ['bound']], ['uuid' => 'other']] as $input) {
+        $this->postJson('/api/sysinfo', ['id' => '111', 'hostname' => 'changed'] + $input)
+            ->assertOk()->assertContent('SYSINFO_UPDATED');
+        $this->postJson('/api/heartbeat', ['id' => '111'] + $input)->assertOk()->assertContent('{}');
+        $this->postJson('/api/heartbeat', ['id' => '111', 'conns' => [42]] + $input)->assertOk()->assertContent('{}');
+    }
+
+    expect($device->refresh()->uuid)->toBe('bound')
+        ->and($device->hostname)->toBe('original')
+        ->and($device->last_online_at)->toBeNull()
+        ->and($session->refresh()->closed_at)->toBeNull()
+        ->and($session->disconnect_sent_at)->toBeNull();
+
+    $this->postJson('/api/heartbeat', ['id' => '111', 'uuid' => 'bound', 'conns' => [42]])
+        ->assertJsonPath('disconnect', [42]);
+});
+
+it('requires a UUID for first registration and pins an unbound import once', function () {
+    $this->postJson('/api/sysinfo', ['id' => '111'])->assertOk()->assertContent('SYSINFO_UPDATED');
+    $this->assertDatabaseMissing('devices', ['rustdesk_id' => '111']);
+
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => '']);
+    // Two requests both read the empty binding before either writes.
+    $stale = $device->fresh();
+    $this->postJson('/api/sysinfo', ['id' => '111', 'uuid' => 'winner', 'hostname' => 'known'])->assertOk();
+    expect(DeviceUuid::bindForSync($stale, 'loser'))->toBeFalse()
+        ->and($device->refresh()->uuid)->toBe('winner')
+        ->and($device->hostname)->toBe('known');
+});
+
+it('normalizes a legacy UUID on heartbeat without overwriting a concurrent rebind', function () {
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => '']);
+    $this->postJson('/api/heartbeat', ['id' => '111', 'uuid' => 'legacy'])->assertJsonPath('sysinfo', 1);
+    expect($device->refresh()->uuid)->toBe('legacy');
+
+    $stale = $device->fresh();
+    $device->update(['uuid' => 'LEGACY']);
+    expect(DeviceUuid::bindForSync($stale, base64_encode('legacy')))->toBeFalse()
+        ->and($device->refresh()->uuid)->toBe('LEGACY');
+});
+
 it('keeps recycled devices invisible: heartbeat swallowed, sysinfo acked without changes', function () {
     $device = Device::create(['rustdesk_id' => '222', 'uuid' => 'u2', 'hostname' => 'old-name']);
     $device->delete();
@@ -170,6 +238,7 @@ it('keeps recycled devices invisible: heartbeat swallowed, sysinfo acked without
 // ------------------------------------------------------------- audits ----
 
 it('records the full connection audit lifecycle: new, authorized (peer tuple), close', function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);
     $this->postJson('/api/audit/conn', [
         'action' => 'new', 'ip' => '1.2.3.4', 'id' => '111', 'uuid' => 'u',
         'conn_id' => 5, 'session_id' => 1234567890,
@@ -194,6 +263,7 @@ it('records the full connection audit lifecycle: new, authorized (peer tuple), c
 });
 
 it('stores file audits with the JSON-string info field parsed for metadata', function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);
     $this->postJson('/api/audit/file', [
         'id' => '111', 'uuid' => 'u', 'peer_id' => '222', 'conn_id' => 5,
         'type' => 0, 'path' => '/tmp/dir', 'is_file' => false,
@@ -352,6 +422,31 @@ it('round-trips the legacy triple-encoded address book (spec §25.1)', function 
 
     // Sciter pull alias.
     $this->postJson('/api/ab/get', [], $headers)->assertOk()->assertJsonStructure(['data']);
+});
+
+it('rolls back a failed full replacement of peers and tags and accepts an explicit clear', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $tag = $book->tags()->create(['name' => 'work', 'color' => 12]);
+    $peer = $book->entries()->create(['rustdesk_id' => '111', 'tag_ids' => [$tag->id], 'hash' => 'original']);
+
+    foreach ([
+        '{}',
+        '{"peers":{}}',
+        '{"tags":["new"],"peers":[{"id":"222"},{}]}',
+        // Duplicate ID fails the unique index after the old rows were deleted.
+        '{"tags":["new"],"peers":[{"id":"222"},{"id":"222"}]}',
+    ] as $payload) {
+        $this->postJson('/api/ab', ['data' => $payload], $headers)->assertOk()->assertJsonStructure(['error']);
+        expect($book->tags()->sole()->id)->toBe($tag->id)
+            ->and($book->entries()->sole()->id)->toBe($peer->id)
+            ->and($peer->fresh()->hash)->toBe('original')
+            ->and($peer->fresh()->tag_ids)->toBe([$tag->id]);
+    }
+
+    $this->postJson('/api/ab', ['data' => '{"tags":[],"peers":[]}'], $headers)->assertOk()->assertContent('{}');
+    expect($book->entries()->count())->toBe(0)->and($book->tags()->count())->toBe(0);
 });
 
 it('enforces share permissions: read-only members cannot mutate', function () {
@@ -604,4 +699,42 @@ it('sends a shared book default password for entries without their own (#162)', 
     expect($data['111']['password'])->toBe('shop-default')
         ->and($data['222']['password'])->toBe('own')
         ->and($book->toArray())->not->toHaveKey('default_password_enc');
+});
+
+it('preserves an omitted shared password and restores inheritance when explicitly cleared', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::create([
+        'name' => 'Support', 'owner_user_id' => $user->id, 'is_personal' => false,
+        'default_password_enc' => Crypt::encryptString('default'),
+    ]);
+    $peer = $book->entries()->create(['rustdesk_id' => '111']);
+    $url = "/api/ab/peer/update/{$book->guid}";
+
+    foreach (['', null] as $empty) {
+        $this->putJson($url, ['id' => '111', 'password' => 'override'], $headers)->assertOk()->assertContent('');
+        $this->putJson($url, ['id' => '111', 'alias' => 'renamed'], $headers)->assertOk();
+        expect(Crypt::decryptString($peer->fresh()->password_enc))->toBe('override');
+
+        $this->putJson($url, ['id' => '111', 'password' => $empty], $headers)->assertOk()->assertContent('');
+        expect($peer->fresh()->password_enc)->toBeNull();
+        $this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)->assertJsonPath('data.0.password', 'default');
+    }
+});
+
+it('inherits only a successfully decrypted legacy empty override without rewriting the record', function () {
+    $owner = apiUser();
+    $reader = apiUser();
+    $book = AddressBook::create([
+        'name' => 'Fleet', 'owner_user_id' => $owner->id, 'is_personal' => false,
+        'default_password_enc' => Crypt::encryptString('fleet-default'),
+    ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $reader->id, 'permission' => AddressBookRule::PERM_READ]);
+    $blank = Crypt::encryptString('');
+    $peer = $book->entries()->create(['rustdesk_id' => '111', 'password_enc' => $blank]);
+    $book->entries()->create(['rustdesk_id' => '222', 'password_enc' => 'damaged']);
+
+    $this->postJson("/api/ab/peers?ab={$book->guid}", [], bearerFor($reader))
+        ->assertOk()->assertJsonPath('data.0.password', 'fleet-default')->assertJsonMissingPath('data.1.password');
+    expect($peer->fresh()->password_enc)->toBe($blank);
 });

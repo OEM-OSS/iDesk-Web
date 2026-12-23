@@ -35,7 +35,7 @@ return [
     'sign_in_page_preview' => 'Giriş sayfası önizlemesi',
     'stored_file_is_missing_from' => 'Kayıtlı dosya indirmeler biriminde bulunamadı. Tekrar yükleyin.',
     'that_file_was_rejected_before' => 'Sunucu dosyayı kabul etmedi. Dosya :mb MB sınırının içinde; konsolun önündeki ters proxy’yi (boyut sınırı, zaman aşımı) ve sunucudaki boş disk alanını kontrol edin.',
-    'then_upload_it_here_cortendesk' => '; ardından buraya yükleyin. CortenDesk platformu dosya adından belirler ve giriş sayfasında uygun simgeyi gösterir.',
+    'then_upload_it_here_cortendesk' => '; ardından buraya yükleyin. iDesk platformu dosya adından belirler ve giriş sayfasında uygun simgeyi gösterir.',
     'up_to_mb_mb_platform' => 'En fazla :mb MB. Aşağıdaki platform dosya adından belirlenir; yanlışsa değiştirin.',
     'upload' => 'Yükle',
     'upload_build' => 'Derleme yükle',

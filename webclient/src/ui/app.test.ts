@@ -24,8 +24,15 @@ import {
   type IconName,
   type RdGlobalConfig,
 } from './app';
+import { overlayVersion } from './common';
 import type { DisplayInfo, SessionState } from '../core/contracts';
 import { ViewTransformer } from '../input/view-transform';
+
+it('displays release numbers and candidate tags without changing their channel', () => {
+  expect(overlayVersion({ version: '1.24.2' })).toBe('v1.24.2');
+  expect(overlayVersion({ version: 'test-123456abcdef' })).toBe('test-123456abcdef');
+  expect(overlayVersion({ version: '' })).toBe('dev');
+});
 
 describe('formatDuration', () => {
   it('formats sub-hour as mm:ss', () => {
@@ -134,7 +141,7 @@ describe('buildSessionConfig', () => {
       wsIdUrl: 'wss://s/ws/id',
       wsRelayUrl: 'wss://s/ws/relay',
       myId: 'web-1',
-      myName: 'CortenDesk',
+      myName: 'iDesk',
       workerUrl: '/rdclient/session.worker.js',
     };
     expect(buildSessionConfig(g, '987654321', 'pw')).toEqual({
@@ -144,7 +151,7 @@ describe('buildSessionConfig', () => {
       wsRelayUrl: g.wsRelayUrl,
       password: 'pw',
       myId: 'web-1',
-      myName: 'CortenDesk',
+      myName: 'iDesk',
     });
   });
 });

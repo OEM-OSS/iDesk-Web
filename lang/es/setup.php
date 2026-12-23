@@ -15,11 +15,11 @@ return [
     'first' => 'primero.',
     'first_run_setup' => 'Configuración inicial',
     'hold_new_devices_for_review' => 'Retén los dispositivos nuevos para revisarlos antes de que aparezcan en la flota.',
-    'in_rustdesk_open' => 'En RustDesk, abre',
+    'in_rustdesk_open' => 'En iDesk, abre',
     'one_or_more_of_those' => 'Uno o más de esos valores aún no están definidos.',
     'protect_console_access_with_authenticato' => 'Protege el acceso a la consola con un autenticador y códigos de recuperación.',
     'review_security_settings' => 'Revisar ajustes de seguridad',
-    'set_up_your_first_rustdesk' => 'Configura tu primer dispositivo RustDesk',
+    'set_up_your_first_rustdesk' => 'Configura tu primer dispositivo iDesk',
     'two_steps_configure_client_then' => 'Dos pasos: configura un cliente y luego confirma que se registra.',
     'waiting_for_device_to_check' => 'Esperando a que un dispositivo se registre. Esta página comprueba cada 10 segundos.',
 ];

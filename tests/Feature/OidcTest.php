@@ -24,8 +24,8 @@ use Livewire\Livewire;
 | tests exercise real signature verification rather than a stubbed verifier.
 */
 
-const OIDC_ISSUER = 'https://idp.test/realms/cortendesk';
-const OIDC_CLIENT = 'cortendesk-console';
+const OIDC_ISSUER = 'https://idp.test/realms/idesk';
+const OIDC_CLIENT = 'idesk-console';
 const OIDC_KID = 'test-key-1';
 // php-jwt refuses HMAC keys shorter than the hash output.
 const OIDC_HS_SECRET = 'a-shared-client-secret-long-enough-for-hs256';
@@ -216,7 +216,7 @@ it('ignores disable-local-login when SSO is not configured', function () {
 
 it('lets the env kill switch turn SSO off entirely', function () {
     configureOidc(['oidc_disable_local_login' => '1']);
-    config()->set('cortendesk.oidc_disabled', true);
+    config()->set('idesk.oidc_disabled', true);
 
     expect(app(OidcService::class)->isEnabled())->toBeFalse()
         ->and(app(OidcService::class)->localLoginDisabled())->toBeFalse();
@@ -728,18 +728,18 @@ it('does not treat the discovery base as the issuer', function () {
     // it declares is the browser-facing URL. Verified tokens carry the
     // declared issuer, so validation must follow the document, not the URL.
     Setting::put('oidc_enabled', '1');
-    Setting::put('oidc_discovery_url', 'http://internal-idp:8080/realms/cortendesk');
+    Setting::put('oidc_discovery_url', 'http://internal-idp:8080/realms/idesk');
     Setting::put('oidc_client_id', OIDC_CLIENT);
     Setting::put('oidc_client_secret', Crypt::encryptString('secret'));
 
     Http::fake([
-        'http://internal-idp:8080/realms/cortendesk/.well-known/openid-configuration' => Http::response([
+        'http://internal-idp:8080/realms/idesk/.well-known/openid-configuration' => Http::response([
             'issuer' => OIDC_ISSUER,
             'authorization_endpoint' => OIDC_ISSUER.'/protocol/openid-connect/auth',
-            'token_endpoint' => 'http://internal-idp:8080/realms/cortendesk/protocol/openid-connect/token',
-            'jwks_uri' => 'http://internal-idp:8080/realms/cortendesk/protocol/openid-connect/certs',
+            'token_endpoint' => 'http://internal-idp:8080/realms/idesk/protocol/openid-connect/token',
+            'jwks_uri' => 'http://internal-idp:8080/realms/idesk/protocol/openid-connect/certs',
         ]),
-        'http://internal-idp:8080/realms/cortendesk/protocol/openid-connect/certs' => Http::response(oidcKeys()['jwks']),
+        'http://internal-idp:8080/realms/idesk/protocol/openid-connect/certs' => Http::response(oidcKeys()['jwks']),
     ]);
 
     // A token carrying the DECLARED issuer must verify.
@@ -756,7 +756,7 @@ it('rewrites only browser-facing URLs when a public base URL is set', function (
 
     // Only the origin is swapped — the provider's path (realm included) is kept.
     expect($response->headers->get('Location'))
-        ->toStartWith('https://sso.example.com/realms/cortendesk/protocol/openid-connect/auth');
+        ->toStartWith('https://sso.example.com/realms/idesk/protocol/openid-connect/auth');
 });
 
 it('keeps the client secret encrypted at rest', function () {

@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Adresboek bewerken',
     'edit_entry' => 'Item bewerken',
     'entries' => 'Items',
-    'entries_are_machines_user_keeps' => 'Items zijn de machines die een gebruiker bij de hand houdt — ze worden direct gesynchroniseerd naar de RustDesk-client.',
+    'entries_are_machines_user_keeps' => 'Items zijn de machines die een gebruiker bij de hand houdt — ze worden direct gesynchroniseerd naar de iDesk-client.',
     'everyone' => 'Iedereen',
     'new_shared' => 'Nieuw gedeeld',
     'new_shared_address_book' => 'Nieuw gedeeld adresboek',

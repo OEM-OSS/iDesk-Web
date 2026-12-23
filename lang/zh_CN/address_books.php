@@ -22,7 +22,7 @@ return [
     'edit_address_book' => '编辑地址簿',
     'edit_entry' => '编辑条目',
     'entries' => '条目',
-    'entries_are_machines_user_keeps' => '条目是用户常用的机器——它们会直接同步到 RustDesk 客户端。',
+    'entries_are_machines_user_keeps' => '条目是用户常用的机器——它们会直接同步到 iDesk 客户端。',
     'everyone' => '所有人',
     'new_shared' => '新建共享',
     'new_shared_address_book' => '新建共享地址簿',

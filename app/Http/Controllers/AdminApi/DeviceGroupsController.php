@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class DeviceGroupsController extends AdminApiController
@@ -14,7 +15,9 @@ class DeviceGroupsController extends AdminApiController
     /** GET /api/v1/device-groups. */
     public function index(Request $request): JsonResponse
     {
+        $actor = $this->token($request)->user;
         $groups = DeviceGroup::query()
+            ->when(! $actor->is_admin, fn ($q) => $q->whereIn('id', $actor->accessibleDeviceGroupIds()))
             ->withCount('devices')
             ->when($request->filled('name'), fn ($q) => $q
                 ->where('name', 'like', '%'.$request->query('name').'%'))
@@ -36,7 +39,16 @@ class DeviceGroupsController extends AdminApiController
             'note' => ['nullable', 'string'],
         ]);
 
-        $group = DeviceGroup::create($data);
+        $actor = $this->token($request)->user;
+        $group = DB::transaction(function () use ($actor, $data) {
+            $group = DeviceGroup::create($data);
+            // A delegated creator can manage this new, empty folder only.
+            if (! $actor->is_admin) {
+                $actor->deviceGroups()->attach($group->id);
+            }
+
+            return $group;
+        });
 
         ConsoleAudit::record('group.create', 'Created device group '.$group->name.' (API)', 'group', $group->name);
 
@@ -104,11 +116,12 @@ class DeviceGroupsController extends AdminApiController
 
     private function resolveDevice(Request $request): ?Device
     {
+        $visible = Device::visibleTo($this->token($request)->user);
         if ($request->filled('device_id')) {
-            return Device::find($request->input('device_id'));
+            return $visible->find($request->input('device_id'));
         }
         if ($request->filled('rustdesk_id')) {
-            return Device::where('rustdesk_id', $request->input('rustdesk_id'))->first();
+            return $visible->where('rustdesk_id', $request->input('rustdesk_id'))->first();
         }
 
         return null;

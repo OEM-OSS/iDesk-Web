@@ -7,8 +7,8 @@
 
         <div class="card-header rd-auth-head py-3 text-center d-flex align-items-center justify-content-center">
             <a href="{{ url('/') }}" class="rd-auth-brand mb-0">
-                <img src="{{ asset('assets/images/cortendesk-sm.svg') }}" alt="CortenDesk" width="60" height="60" class="rd-auth-brand-logo">
-                <span class="rd-auth-brand-wordmark">Corten<span>Desk</span></span>
+                <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" width="60" height="60" class="rd-auth-brand-logo">
+                <span class="rd-auth-brand-wordmark">iDesk</span>
             </a>
         </div>
 
@@ -115,7 +115,7 @@
             @php
                 $showDownloads = \App\Models\Setting::get(
                     'downloads_on_login',
-                    config('cortendesk.downloads_on_login') ? '1' : '0'
+                    config('idesk.downloads_on_login') ? '1' : '0'
                 ) === '1' && \App\Models\ClientDownload::published()->exists();
             @endphp
 

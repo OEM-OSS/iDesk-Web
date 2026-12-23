@@ -7,8 +7,8 @@
 
         <div class="card-header rd-auth-head py-3 text-center d-flex align-items-center justify-content-center">
             <a href="{{ url('/') }}" class="rd-auth-brand mb-0">
-                <img src="{{ asset('assets/images/cortendesk-sm.svg') }}" alt="CortenDesk" width="60" height="60" class="rd-auth-brand-logo">
-                <span class="rd-auth-brand-wordmark">Corten<span>Desk</span></span>
+                <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" width="60" height="60" class="rd-auth-brand-logo">
+                <span class="rd-auth-brand-wordmark">iDesk</span>
             </a>
         </div>
 
@@ -18,14 +18,14 @@
             </span>
 
             <h4 class="rd-auth-title">
-                {{ $ok ? __('auth.signed_in_to_rustdesk') : __('auth.sign_in_failed_2') }}
+                {{ $ok ? __('auth.signed_in') : __('auth.sign_in_failed_2') }}
             </h4>
 
             <p class="rd-auth-sub mb-0">{{ $message }}</p>
 
             @unless ($ok)
                 <p class="rd-auth-foot-note mt-3">
-                    {{ __('auth.return_to_rustdesk_client_and') }}
+                    {{ __('auth.return_to_sign_in_client') }}
                 </p>
             @endunless
         </div>

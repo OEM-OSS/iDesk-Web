@@ -20,7 +20,11 @@ class AddressBooksController extends AdminApiController
 
     public function index(Request $request): JsonResponse
     {
-        $books = AddressBook::query()
+        $actor = $this->token($request)->user;
+        $books = AddressBook::visibleTo($actor)
+            ->where(fn ($q) => $q->where('is_personal', false)
+                ->orWhere('owner_user_id', $actor->id)
+                ->when($actor->is_admin, fn ($books) => $books->orWhereDoesntHave('owner')))
             ->with('owner')
             ->withCount(['entries', 'tags', 'rules'])
             ->when($request->filled('name'), fn ($q) => $q
@@ -49,7 +53,11 @@ class AddressBooksController extends AdminApiController
 
         // Books need an owner; default to the token's creator (a shared book the
         // operator owns) when the caller does not name one.
-        $data['owner_user_id'] ??= $request->user()->id;
+        $actor = $this->token($request)->user;
+        $data['owner_user_id'] ??= $actor->id;
+        if ((int) $data['owner_user_id'] !== $actor->id && (! $actor->is_admin || ($data['is_personal'] ?? false))) {
+            return $this->fail('Invalid address book owner.', 403);
+        }
 
         $book = AddressBook::create($data);
 
@@ -66,6 +74,12 @@ class AddressBooksController extends AdminApiController
             'note' => ['nullable', 'string'],
         ]);
 
+        if (array_key_exists('owner_user_id', $data) && (int) $data['owner_user_id'] === (int) $addressBook->owner_user_id) {
+            unset($data['owner_user_id']);
+        }
+        if (array_key_exists('owner_user_id', $data) && ($addressBook->is_personal || ! $this->token($request)->user->is_admin)) {
+            return $this->fail('This address book cannot be transferred.', 403);
+        }
         $addressBook->update($data);
 
         ConsoleAudit::record('address-book.update', 'Updated address book '.$addressBook->name.' (API)', 'address_book', $addressBook->guid);

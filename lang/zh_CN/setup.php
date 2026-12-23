@@ -15,11 +15,11 @@ return [
     'first' => '。',
     'first_run_setup' => '首次运行设置',
     'hold_new_devices_for_review' => '新设备在出现在设备群中之前，先暂扣等待审核。',
-    'in_rustdesk_open' => '在 RustDesk 中打开',
+    'in_rustdesk_open' => '在 iDesk 中打开',
     'one_or_more_of_those' => '其中一项或多项尚未设置。',
     'protect_console_access_with_authenticato' => '使用身份验证器和恢复码保护控制台访问。',
     'review_security_settings' => '检查安全设置',
-    'set_up_your_first_rustdesk' => '设置你的第一台 RustDesk 设备',
+    'set_up_your_first_rustdesk' => '设置你的第一台 iDesk 设备',
     'two_steps_configure_client_then' => '两个步骤：配置客户端，然后确认其已上报。',
     'waiting_for_device_to_check' => '正在等待设备上报。此页面每 10 秒检查一次。',
 ];

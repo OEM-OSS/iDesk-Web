@@ -1,4 +1,4 @@
-// CortenDesk web client — main-thread UI shell: top bar, command dock, side panel, connect overlay.
+// iDesk web client — main-thread UI shell: top bar, command dock, side panel, connect overlay.
 //
 // DOM id contract (the Blade view provides some; each is created here if missing, and
 // #rd-canvas / #rd-side / #rd-overlay are normalized INTO #rd-viewport on mount):
@@ -89,9 +89,10 @@ import {
   type ShareInfo,
 } from './common';
 import { FilePanel } from './file-panel';
+import { PageTickets, withTicket } from './page-tickets';
 import { TerminalPanel } from './terminal-panel';
 import { TerminalApp, terminalModeFromSearch } from './terminal-app';
-import { consumeTwoFactorCode, renderConnectCard, showTwoFactor, type ConnectCardEls } from './connect-card';
+import { consumeTwoFactorCode, logoUrl, renderConnectCard, showTwoFactor, type ConnectCardEls } from './connect-card';
 import { CameraPanel } from './camera-panel';
 import { MseVideoPlayer } from '../media/mse-video';
 import { mseH264Available } from '../media/video';
@@ -195,7 +196,7 @@ type Els = ConnectCardEls & {
   statPlatform: HTMLElement;
 };
 
-const HOME_SCREEN_HINT_KEY = 'cortendesk.rdhomescreenhint.v1';
+const HOME_SCREEN_HINT_KEY = 'idesk.rdhomescreenhint.v1';
 
 /**
  * Offer Add to Home Screen: an iPhone/iPod browser tab (no fullscreen API),
@@ -279,7 +280,7 @@ export class RdApp {
   private connectedWithSavedHash = false; // this attempt used a stored hash
   private connectedWithAddressBook = false; // this attempt signed in with an address-book password
   private addressBookRefused = false; // the device refused it: ask for the password instead
-  private shareEnded = false; // share page: the console ended the link
+  private tickets?: PageTickets;
   private shareWaitTimer: ReturnType<typeof setTimeout> | undefined; // share page: hint after a long wait
   private sessionHashHex: string | undefined; // h1 of the live session — lets the file panel log in silently
   /** Peer-advertised permissions for THIS session; absent means granted. */
@@ -414,6 +415,9 @@ export class RdApp {
 
     this.fixedPeerId =
       normalizePeerId(this.cfg?.peerId ?? '') || peerIdFromSearch(location.search) || '';
+    if (this.cfg && (this.cfg.ticketRefresh || this.share)) {
+      this.tickets = new PageTickets(this.cfg, () => this.endPageAccess());
+    }
     if (this.share) {
       this.applyShareMode(this.share);
     } else if (this.fixedPeerId) {
@@ -446,7 +450,7 @@ export class RdApp {
     } else if (
       this.fixedPeerId &&
       !loggedOutFromSearch(location.search) &&
-      (loadSavedHash(this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
+      (loadSavedHash(this.cfg, this.fixedPeerId) || addressBookReady(this.cfg, this.fixedPeerId))
     ) {
       this.onConnectClick();
     }
@@ -695,9 +699,9 @@ export class RdApp {
         .join('') || '?';
     this.el.toolbar.innerHTML = `
       <div class="rd-tb-brand">
-        <img src="/rdclient/logo.png" alt="" width="30" height="30">
+        <img src="${logoUrl}" alt="" width="30" height="30">
         <span class="rd-tb-brandtext">
-          <span class="rd-tb-name">Corten<span>Desk</span></span>
+          <span class="rd-tb-name">iDesk</span>
           <span class="rd-tb-sub">${htl('rustdesk_remote_console')}</span>
         </span>
       </div>
@@ -776,56 +780,21 @@ export class RdApp {
     this.el.peerLabel.textContent = share.deviceName || share.label;
     this.voiceCallSupported = false;
     this.syncShareCard();
-    this.startSharePing(share);
   }
 
-  /**
-   * Keep the console's viewer slot while the page is open. When the link
-   * ends (revoked, expired) the console answers 410 and the page disconnects.
-   * Each answer carries a fresh hbbs ticket: they live only minutes, so a
-   * reconnect, or a file or terminal panel, uses the latest one.
-   */
-  private startSharePing(share: ShareInfo): void {
-    const post = (url: string, keepalive = false): Promise<Response> =>
-      fetch(url, {
-        method: 'POST',
-        credentials: 'same-origin',
-        keepalive,
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': share.csrfToken },
-        body: JSON.stringify({ token: share.token, session: share.session }),
-      });
-    const timer = setInterval(() => {
-      post(share.pingUrl)
-        .then(async (r) => {
-          if (r.status === 410) {
-            clearInterval(timer);
-            this.endShare();
-            return;
-          }
-          if (!r.ok) return;
-          const body = (await r.json().catch(() => ({}))) as { signal_token?: unknown };
-          if (typeof body.signal_token === 'string' && body.signal_token) this.refreshSignalToken(body.signal_token);
-        })
-        .catch(() => undefined); // a missed ping is retried; the slot lapses on its own
-    }, Math.max(5, share.pingSeconds) * 1000);
-    window.addEventListener('pagehide', () => {
-      if (!this.shareEnded) void post(share.endUrl, true).catch(() => undefined);
-    });
-  }
-
-  private refreshSignalToken(token: string): void {
-    if (this.cfg) this.cfg.signalToken = token;
-    if (this.reconnectConfig) this.reconnectConfig.signalToken = token;
-  }
-
-  private endShare(): void {
-    this.shareEnded = true;
+  private endPageAccess(): void {
+    this.userClosing = true;
+    this.reconnectConfig = undefined;
+    this.sessionHashHex = undefined;
+    this.pendingHashHex = undefined;
     this.clearRestartFlow();
     this.endVoiceCall(true);
     this.releaseRemoteSecurityState();
     this.destroyAdvancedPanels();
     this.post({ c: 'disconnect' });
-    this.setState('closed', tl('share_ended'));
+    if (this.share) this.setState('closed', tl('share_ended'));
+    else this.setState('error', tl('login_failed'));
+    this.el.connectBtn.disabled = true;
   }
 
   /**
@@ -868,6 +837,7 @@ export class RdApp {
       this.terminalPanel = undefined;
       this.removeClipboardSyncOffer();
     }
+    this.syncFileAccess();
     this.toast(this.viewOnly ? tl('view_only_input_is_not') : tl('input_enabled'));
   }
 
@@ -1067,7 +1037,7 @@ export class RdApp {
       return;
     }
     if (tabName === 'files') {
-      if (this.permissions.File === false) {
+      if (!this.canUseFiles()) {
         this.toast(tl('this_device_does_not_permit'));
         return;
       }
@@ -1122,6 +1092,7 @@ export class RdApp {
   // The file panel mounts INSIDE the Files pane. Its FILE_TRANSFER connection
   // reuses this session's h1 credential — no second password prompt.
   private ensureFilePanel(): void {
+    if (!this.canUseFiles()) return;
     if (this.filePanel) {
       this.filePanel.open();
       return;
@@ -1130,9 +1101,11 @@ export class RdApp {
     this.filePanel = new FilePanel({
       viewport: pane,
       workerUrl: this.workerUrl,
+      tickets: this.tickets,
+      allowed: () => this.state === 'streaming' && this.canUseFiles(),
       toast: (msg) => this.toast(msg),
       getConfig: () => {
-        if (!this.cfg || this.state !== 'streaming') return null;
+        if (!this.cfg || this.state !== 'streaming' || !this.canUseFiles()) return null;
         return this.sideConfig('fileTransfer');
       },
     });
@@ -1148,6 +1121,7 @@ export class RdApp {
       this.terminalPanel = new TerminalPanel({
         root: this.el.root,
         workerUrl: this.workerUrl,
+        tickets: this.tickets,
         toast: (message) => this.toast(message),
         getConfig: () => {
           if (!this.cfg || this.state !== 'streaming' || !this.terminalSupported
@@ -1164,6 +1138,7 @@ export class RdApp {
       this.cameraPanel = new CameraPanel({
         root: this.el.root,
         workerUrl: this.workerUrl,
+        tickets: this.tickets,
         toast: (message) => this.toast(message),
         getConfig: () => {
           if (!this.cfg || this.state !== 'streaming' || !this.cameraSupported) return null;
@@ -2323,7 +2298,9 @@ export class RdApp {
     if (!shouldOfferHomeScreen(navigator as Navigator & { standalone?: boolean }, document.fullscreenEnabled === true)) return;
     try {
       if (localStorage.getItem(HOME_SCREEN_HINT_KEY)) return;
+      const alreadyShown = localStorage.getItem('cortendesk.rdhomescreenhint.v1') === '1';
       localStorage.setItem(HOME_SCREEN_HINT_KEY, '1');
+      if (alreadyShown) return;
     } catch {
       return; // storage blocked: better never than on every session
     }
@@ -2454,7 +2431,7 @@ export class RdApp {
       const tiles: [string, IconName, string, boolean, boolean][] = [
         ['monitors', 'monitor', tl('select_monitor'), !this.el.btnMonitors.hidden, false],
         ['clipboard', 'clipboard', tl('send_clipboard'), can('Clipboard') && remoteInputAllowed(this.viewOnly, 'clipboard'), false],
-        ['files', 'folderTransfer', tl('file_transfer_2'), can('File'), false],
+        ['files', 'folderTransfer', tl('file_transfer_2'), this.canUseFiles(), false],
         ['chat', 'chat', tl('chat'), true, false],
         ['details', 'info', tl('session_details'), true, false],
         ['viewonly', 'eye', tl('view_only'), true, this.viewOnly],
@@ -2567,7 +2544,7 @@ export class RdApp {
   // Reflect any stored credential for this device: tick the box and show a saved
   // placeholder instead of an empty field. A real value never leaves storage.
   private hydrateSavedPassword(peerId: string): void {
-    const has = !!peerId && loadSavedHash(peerId) !== null;
+    const has = !!peerId && loadSavedHash(this.cfg, peerId) !== null;
     this.el.saveCheckbox.checked = has;
     this.el.passwordInput.value = '';
     this.el.passwordInput.placeholder = has
@@ -2609,8 +2586,8 @@ export class RdApp {
 
   private onConnectClick(): void {
     if (this.worker && this.state !== 'error' && this.state !== 'closed') return;
-    if (this.shareEnded) {
-      this.setOverlayError(tl('share_ended'));
+    if (this.tickets?.ended) {
+      this.setOverlayError(tl(this.share ? 'share_ended' : 'login_failed'));
       return;
     }
     const peerId = normalizePeerId(this.el.peerIdInput.value || this.fixedPeerId);
@@ -2635,10 +2612,10 @@ export class RdApp {
     // A share viewer always goes through the accept window: the page shares
     // its origin with the console's web client, so a password saved there for
     // this device is neither used nor cleared.
-    const saved = this.share ? null : loadSavedHash(peerId);
+    const saved = this.share ? null : loadSavedHash(this.cfg, peerId);
     // If the user left the field blank and we have a stored hash, reuse it.
     // If the "save" box is off, forget any stored credential for this device.
-    if (!this.share && !this.el.saveCheckbox.checked) clearSavedHash(peerId);
+    if (!this.share && !this.el.saveCheckbox.checked) clearSavedHash(this.cfg, peerId);
     this.pendingHashHex = undefined;
     this.connectedWithSavedHash = false;
     this.connectedWithAddressBook = false;
@@ -2776,6 +2753,7 @@ export class RdApp {
   }
 
   private startSession(config: SessionConfig): void {
+    if (this.tickets?.ended) return;
     this.userClosing = false;
     this.teardown();
     // Retain only the challenge-independent password hash for reconnects. The
@@ -2790,9 +2768,9 @@ export class RdApp {
     this.chatLog = [];
     this.chatUnread = 0;
     this.renderChatBadges();
-    this.viewOnly = false;
-    this.el.btnViewOnly.classList.remove('rd-on');
-    this.el.btnViewOnly.setAttribute('aria-pressed', 'false');
+    if (!this.restartFlow) this.viewOnly = false;
+    this.el.btnViewOnly.classList.toggle('rd-on', this.viewOnly);
+    this.el.btnViewOnly.setAttribute('aria-pressed', String(this.viewOnly));
     this.setLatches(false, false);
     this.clearSecurityState();
     this.peerWho = '';
@@ -2834,7 +2812,9 @@ export class RdApp {
     };
     worker.onerror = (e: ErrorEvent) => this.setState('error', e.message || 'session worker failed');
     const cmd: UiCommand = { c: 'connect', config: { ...config, messages: (window as unknown as { __RD__?: { messages?: Record<string, string> } }).__RD__?.messages }, canvas: offscreen };
-    worker.postMessage(cmd, [offscreen]);
+    withTicket(this.tickets, cmd.config, () => this.worker === worker,
+      () => worker.postMessage(cmd, [offscreen]),
+      () => this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') }));
     this.detach = attachInput(canvas, (c) => this.post(c), () => this.currentRect(), this.inputOptions());
     const shown = this.share ? this.share.deviceName || this.share.label : this.peerId;
     this.el.peerLabel.textContent = shown;
@@ -2909,6 +2889,9 @@ export class RdApp {
 
   /** Returns true when the command reached the worker. */
   private post(cmd: UiCommand): boolean {
+    const fileCommand = cmd.c === 'connectFile' || cmd.c.startsWith('ft')
+      || (cmd.c === 'connect' && cmd.config.connType === 'fileTransfer');
+    if (fileCommand && !this.canUseFiles()) return false;
     // Lock screen is a one-shot control key: the peer handles it whether or
     // not a display is online, and latched Ctrl/Alt must not ride along.
     const lockScreen = cmd.c === 'key' && cmd.keyKind === 'control' && cmd.value === ControlKey.LockScreen;
@@ -3177,7 +3160,7 @@ export class RdApp {
           !!parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
         this.el.btnMonitors.hidden = this.displays.length < 2 && !hasDisplayControls;
         this.syncBar();
-        document.title = `${this.peerId} — CortenDesk`;
+        document.title = `${this.peerId} — iDesk`;
         break;
       }
       case 'switchDisplay': {
@@ -3305,7 +3288,7 @@ export class RdApp {
         this.hideTwoFactor();
         if (this.connectedWithSavedHash) {
           // The stored credential no longer works (password changed) — drop it.
-          clearSavedHash(this.peerId);
+          clearSavedHash(this.cfg, this.peerId);
           this.el.saveCheckbox.checked = false;
           this.el.passwordInput.placeholder = tl('enter_password');
           this.connectedWithSavedHash = false;
@@ -3332,11 +3315,11 @@ export class RdApp {
   private persistCredentialIfWanted(): void {
     if (this.share) return;
     if (!this.el.saveCheckbox.checked) {
-      clearSavedHash(this.peerId);
+      clearSavedHash(this.cfg, this.peerId);
       return;
     }
     // A freshly-typed password emits a new hash; a reused saved hash keeps the stored one.
-    if (this.pendingHashHex) saveSavedHash(this.peerId, this.pendingHashHex);
+    if (this.pendingHashHex) saveSavedHash(this.cfg, this.peerId, this.pendingHashHex);
   }
 
   /** The line under the peer name: state while in flight, identity once live. */
@@ -3590,7 +3573,7 @@ export class RdApp {
    * Apply a peer-advertised permission to the chrome.
    *
    * The peer is the only thing that ENFORCES these — a server policy (a
-   * CortenDesk strategy, or the user's own settings) is applied on the
+   * iDesk strategy, or the user's own settings) is applied on the
    * controlled machine, and it will refuse the capability whatever this client
    * does. Gating here is purely so the operator sees a disabled control instead
    * of clicking one that silently fails.
@@ -3637,17 +3620,7 @@ export class RdApp {
       }
     }
 
-    // A capability withdrawn mid-session has to close what it opened.
-    if (kind === 'File') {
-      this.el.edge
-        .querySelector<HTMLButtonElement>('[data-open="files"]')
-        ?.toggleAttribute('disabled', !enabled);
-      if (!enabled) {
-        this.filePanel?.destroy();
-        this.filePanel = undefined;
-        if (this.sideOpen && this.sideTab === 'files') this.closeSide();
-      }
-    }
+    if (kind === 'File') this.syncFileAccess();
 
     this.toast(tl('peer_toggled', { state: tl(enabled ? 'enabled' : 'disabled'), what: lowerLabel(target.title) }));
   }
@@ -3669,9 +3642,24 @@ export class RdApp {
         el.setAttribute('aria-label', title);
       }
     }
-    this.el.edge
-      .querySelector<HTMLButtonElement>('[data-open="files"]')
-      ?.toggleAttribute('disabled', false);
+    this.syncFileAccess();
+  }
+
+  private canUseFiles(): boolean {
+    return remoteInputAllowed(this.viewOnly, 'files') && this.permissions.File !== false && !this.tickets?.ended;
+  }
+
+  private syncFileAccess(): void {
+    const enabled = this.canUseFiles();
+    const controls = '#rd-btn-files,[data-open="files"],[data-tab="files"],[data-tile="files"]';
+    for (const button of this.el.root?.querySelectorAll<HTMLButtonElement>(controls) ?? []) {
+      button.disabled = !enabled;
+    }
+    if (!enabled) {
+      this.filePanel?.destroy();
+      this.filePanel = undefined;
+      if (this.sideTab === 'files' && this.sideOpen) this.closeSide();
+    }
   }
 
   /**
@@ -3920,6 +3908,7 @@ export class RdApp {
   }
 
   dispose(): void {
+    this.tickets?.dispose();
     this.clearRestartFlow();
     this.teardown();
     this.filePanel?.destroy();
@@ -3933,7 +3922,7 @@ export class RdApp {
 if (typeof document !== 'undefined' && typeof Worker !== 'undefined') {
   // ?mode=terminal opens a terminal straight away, with no remote screen.
   const start = (): void => {
-    if (terminalModeFromSearch(location.search)) new TerminalApp().mount();
+    if (terminalModeFromSearch(location.search) && !(window as RdWindow).__RD__?.share) new TerminalApp().mount();
     else new RdApp().mount();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

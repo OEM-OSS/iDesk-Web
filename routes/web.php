@@ -122,6 +122,8 @@ Route::middleware('auth')->group(function () {
 
     // Native in-browser RustDesk client (full-viewport standalone page; assets in public/rdclient/)
     Route::get('/webclient', [WebClientPageController::class, 'show'])->name('webclient');
+    Route::post('/webclient/ticket', [WebClientPageController::class, 'ticket'])
+        ->middleware('throttle:60,1,webclient-ticket')->name('webclient.ticket');
     // Sign-in with a password from an address book the user can read: the
     // session worker sends the device's salt and gets h1 back, never the
     // password (WebClientAddressBookPassword). POST + CSRF + session only.

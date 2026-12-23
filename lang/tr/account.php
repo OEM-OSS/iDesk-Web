@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => 'Hesabınız iki faktörlü kimlik doğrulama ile korunuyor.',
     'two_factor_authentication_is_required' => 'Hesabınız için iki faktörlü kimlik doğrulama zorunlu.',
     'two_factor_badge_sso' => 'Tek oturum açma',
-    'two_factor_handled_by_sso' => 'Bu hesap tek oturum açma kullanıyor. İkinci faktörü kimlik sağlayıcınız yönettiği için CortenDesk burada kod istemez.',
+    'two_factor_handled_by_sso' => 'Bu hesap tek oturum açma kullanıyor. İkinci faktörü kimlik sağlayıcınız yönettiği için iDesk burada kod istemez.',
     'two_factor_required_for_password' => 'Tek oturum açma ile giriş yaptığınızda gerekli değildir. Parolayla giriş yaptığınızda iki faktörlü kimlik doğrulama zorunludur.',
     'verify_and_enable' => 'Doğrula ve etkinleştir',
     'you_have_count_recovery_code' => ':count kurtarma kodunuz kaldı.',

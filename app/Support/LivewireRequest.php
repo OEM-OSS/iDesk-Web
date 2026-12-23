@@ -10,11 +10,10 @@ use Illuminate\Http\Request;
  * its default route `default-livewire.update`; custom registrations keep the
  * suffix).
  *
- * Middleware that walks a signed-in user to a fix-it screen (2FA enrollment,
- * mail repair, missing email address) MUST let these through: every button on
- * that screen is a wire:click, so redirecting the round-trip turns the screen
- * into a dead end that "flashes" and reloads itself (#18 — a user who switched
- * 2FA enforcement on before enrolling could never reach the QR code).
+ * The transport serves the enrollment wizards too (#18). RequireTwoFactor
+ * and RequireEmailAddress defer their decision until Livewire has verified
+ * each snapshot and resolved its page route. Keep their persistent middleware
+ * registration in AppServiceProvider in sync with this endpoint check.
  *
  * A literal `livewire/*` path check does NOT work and never fired: Livewire 4
  * serves its routes under a per-release hashed prefix (`/livewire-<hash>/…`).

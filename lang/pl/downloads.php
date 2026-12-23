@@ -35,7 +35,7 @@ return [
     'sign_in_page_preview' => 'Podgląd strony logowania',
     'stored_file_is_missing_from' => 'Zapisanego pliku brakuje w wolumenie pobierania. Prześlij go ponownie.',
     'that_file_was_rejected_before' => 'Serwer nie przyjął pliku. Mieści się on w limicie :mb MB, więc sprawdź reverse proxy przed konsolą (limit rozmiaru, limit czasu) i wolne miejsce na dysku serwera.',
-    'then_upload_it_here_cortendesk' => ', a następnie prześlij go tutaj. CortenDesk odczytuje platformę z nazwy pliku i pokazuje odpowiednią ikonę na stronie logowania.',
+    'then_upload_it_here_cortendesk' => ', a następnie prześlij go tutaj. iDesk odczytuje platformę z nazwy pliku i pokazuje odpowiednią ikonę na stronie logowania.',
     'up_to_mb_mb_platform' => 'Do :mb MB. Platforma poniżej jest uzupełniana na podstawie nazwy pliku — zmień ją, jeśli odgadnięto źle.',
     'upload' => 'Prześlij',
     'upload_build' => 'Prześlij kompilację',

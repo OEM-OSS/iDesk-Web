@@ -31,7 +31,7 @@ class Device extends Model
     public static function onlineWindow(): int
     {
         return self::$onlineWindowCache ??= (int) (
-            Setting::get('online_window', (string) config('cortendesk.online_window', self::ONLINE_WINDOW)) ?: self::ONLINE_WINDOW
+            Setting::get('online_window', (string) config('idesk.online_window', self::ONLINE_WINDOW)) ?: self::ONLINE_WINDOW
         );
     }
 
@@ -225,7 +225,7 @@ class Device extends Model
      * sync into address books and match their own icons against. Address-book
      * entries must store this, not platform()'s console-internal slug.
      */
-    public function rustdeskPlatform(): string
+    public function clientPlatform(): string
     {
         return match ($this->platform()) {
             'windows' => 'Windows',

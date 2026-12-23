@@ -8,14 +8,14 @@ it('serves the webclient bootstrap script without auth', function () {
     $this->get('/webclient-config/index.js')
         ->assertOk()
         ->assertHeader('Content-Type', 'application/javascript')
-        ->assertSee("localStorage.setItem('api-server'", false)
-        ->assertSee('http://localhost', false);
+        ->assertSee("localStorage.setItem('api-server', \"http://localhost\");", false)
+        ->assertSee("localStorage.setItem(ws2_prefix + 'api-server', \"http://localhost\");", false);
 });
 
 it('returns server config with the personal book as peer cards', function () {
     config([
-        'cortendesk.id_server' => '198.51.100.7',
-        'cortendesk.public_key' => 'test-public-key=',
+        'idesk.id_server' => '198.51.100.7',
+        'idesk.public_key' => 'test-public-key=',
     ]);
 
     $user = apiUser(['username' => 'webby']);
@@ -60,7 +60,7 @@ it('rejects server-config without a token', function () {
  */
 
 it('derives ws endpoints from a plain-http console on a non-standard port', function () {
-    config(['app.url' => 'http://192.168.7.50:8080', 'cortendesk.ws_id_url' => '', 'cortendesk.ws_relay_url' => '']);
+    config(['app.url' => 'http://192.168.7.50:8080', 'idesk.ws_id_url' => '', 'idesk.ws_relay_url' => '']);
 
     $this->actingAs(User::factory()->create())
         ->get('/webclient')
@@ -70,7 +70,7 @@ it('derives ws endpoints from a plain-http console on a non-standard port', func
 });
 
 it('uses wss and drops the implied port for an https console', function () {
-    config(['app.url' => 'https://console.example.com', 'cortendesk.ws_id_url' => '', 'cortendesk.ws_relay_url' => '']);
+    config(['app.url' => 'https://console.example.com', 'idesk.ws_id_url' => '', 'idesk.ws_relay_url' => '']);
 
     $this->actingAs(User::factory()->create())
         ->get('/webclient')
@@ -79,7 +79,7 @@ it('uses wss and drops the implied port for an https console', function () {
 });
 
 it('keeps a non-default https port', function () {
-    config(['app.url' => 'https://console.example.com:8443', 'cortendesk.ws_id_url' => '', 'cortendesk.ws_relay_url' => '']);
+    config(['app.url' => 'https://console.example.com:8443', 'idesk.ws_id_url' => '', 'idesk.ws_relay_url' => '']);
 
     $this->actingAs(User::factory()->create())
         ->get('/webclient')
@@ -90,9 +90,9 @@ it('keeps a non-default https port', function () {
 it('does not follow the ID server host, which need not be the console host', function () {
     config([
         'app.url' => 'https://console.example.com',
-        'cortendesk.id_server' => '198.51.100.7:21116',
-        'cortendesk.ws_id_url' => '',
-        'cortendesk.ws_relay_url' => '',
+        'idesk.id_server' => '198.51.100.7:21116',
+        'idesk.ws_id_url' => '',
+        'idesk.ws_relay_url' => '',
     ]);
 
     $this->actingAs(User::factory()->create())
@@ -105,8 +105,8 @@ it('does not follow the ID server host, which need not be the console host', fun
 it('lets explicit config win over anything derived', function () {
     config([
         'app.url' => 'http://192.168.7.50:8080',
-        'cortendesk.ws_id_url' => 'wss://edge.example.com/id',
-        'cortendesk.ws_relay_url' => 'wss://edge.example.com/relay',
+        'idesk.ws_id_url' => 'wss://edge.example.com/id',
+        'idesk.ws_relay_url' => 'wss://edge.example.com/relay',
     ]);
 
     $this->actingAs(User::factory()->create())
@@ -120,12 +120,12 @@ it('lets explicit config win over anything derived', function () {
  * The key and ID server the web client uses must be the ones the Settings
  * page shows. Both used to come from config alone, so a key entered on
  * Settings (or the setup wizard) never reached the browser, and an external
- * server with CORTENDESK_PUBLIC_KEY unset made every session fail with
+ * server with IDESK_PUBLIC_KEY unset made every session fail with
  * LICENSE_MISMATCH (#75).
  */
 
 it('hands the web client page the key saved on the Settings page', function () {
-    config(['cortendesk.public_key' => 'env-key=']);
+    config(['idesk.public_key' => 'env-key=']);
     Setting::put('public_key', 'settings-key=');
 
     $this->actingAs(User::factory()->create())
@@ -136,7 +136,7 @@ it('hands the web client page the key saved on the Settings page', function () {
 });
 
 it('falls back to the env key when nothing is saved on Settings', function () {
-    config(['cortendesk.public_key' => 'env-key=']);
+    config(['idesk.public_key' => 'env-key=']);
 
     $this->actingAs(User::factory()->create())
         ->get('/webclient')
@@ -145,7 +145,7 @@ it('falls back to the env key when nothing is saved on Settings', function () {
 });
 
 it('falls back to the env key when Settings saved a blank one', function () {
-    config(['cortendesk.public_key' => 'env-key=']);
+    config(['idesk.public_key' => 'env-key=']);
     Setting::put('public_key', '');
 
     $this->actingAs(User::factory()->create())
@@ -155,7 +155,7 @@ it('falls back to the env key when Settings saved a blank one', function () {
 });
 
 it('serves the Settings-page key and ID server from server-config', function () {
-    config(['cortendesk.id_server' => 'env.example.com:21116', 'cortendesk.public_key' => 'env-key=']);
+    config(['idesk.id_server' => 'env.example.com:21116', 'idesk.public_key' => 'env-key=']);
     Setting::put('id_server', 'hbbs.example.com:21116');
     Setting::put('public_key', " settings-key=\n");
 
@@ -183,7 +183,7 @@ it('hands the web client its WebRTC settings', function () {
 
 // Non-hairpinning NAT networks go to the page with the ICE servers; bad entries are dropped.
 it('hands the web client the non-hairpinning networks', function () {
-    config(['cortendesk.webrtc_hairpin_cidrs' => ' 203.0.113.0/24, nonsense, 198.51.100.7 ,2001:DB8::/33, 10.0.0.0/40']);
+    config(['idesk.webrtc_hairpin_cidrs' => ' 203.0.113.0/24, nonsense, 198.51.100.7 ,2001:DB8::/33, 10.0.0.0/40']);
 
     expect(\App\Support\IceServers::hairpinCidrs())->toBe(['203.0.113.0/24', '198.51.100.7/32', '2001:db8::/33'])
         ->and(\App\Support\IceServers::forWebClient()['hairpinCidrs'])->toBe(['203.0.113.0/24', '198.51.100.7/32', '2001:db8::/33'])
@@ -192,7 +192,7 @@ it('hands the web client the non-hairpinning networks', function () {
     $this->actingAs(User::factory()->create())->get('/webclient')->assertOk()
         ->assertSee('"hairpinCidrs":[', false);
 
-    config(['cortendesk.webrtc_hairpin_cidrs' => '']);
+    config(['idesk.webrtc_hairpin_cidrs' => '']);
     expect(\App\Support\IceServers::forWebClient())->toBe(['iceServers' => '']);
 });
 

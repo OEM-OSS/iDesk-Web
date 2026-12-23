@@ -12,7 +12,9 @@ use Illuminate\Console\Command;
  */
 class ApplyRelayServers extends Command
 {
-    protected $signature = 'cortendesk:relay-servers';
+    protected $aliases = ['cortendesk:relay-servers'];
+
+    protected $signature = 'idesk:relay-servers';
 
     protected $description = 'Give the bundled ID server the relay list saved in Settings';
 
@@ -26,7 +28,7 @@ class ApplyRelayServers extends Command
 
         $relays->apply();
         $saved = $relays->saved();
-        $this->line('[cortendesk] clients are told the relay is at '.(implode(', ', $relays->addresses()) ?: '(none)')
+        $this->line('[idesk] clients are told the relay is at '.(implode(', ', $relays->addresses()) ?: '(none)')
             .($saved === [] ? '' : ' (saved in Settings, Server)'));
 
         return self::SUCCESS;

@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => 'Aplikácia',
     'bounded_probes_and_fleet_signals' => 'Základné kontroly služieb a stavov zariadení. Testovací e-mail sa neodosiela automaticky.',
     'database' => 'Databáza',

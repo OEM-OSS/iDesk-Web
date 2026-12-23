@@ -38,6 +38,16 @@ function enableTwoFactor(User $user): array
 
 // --- Enrollment ------------------------------------------------------------
 
+it('uses the iDesk issuer for new codes without invalidating existing enrollments', function () {
+    $secret = TwoFactor::generateSecret();
+    $legacy = \OTPHP\TOTP::createFromSecret($secret);
+    $legacy->setIssuer('CortenDesk');
+    $now = now()->timestamp;
+
+    expect(TwoFactor::provisioningUri($secret, 'alice'))->toContain('issuer=iDesk')
+        ->and(TwoFactor::verify($secret, $legacy->at($now), $now))->not->toBeNull();
+});
+
 it('enrolls a user through the wizard (happy path)', function () {
     Carbon::setTestNow('2026-07-24 12:00:00');
     $user = User::factory()->create();
@@ -206,7 +216,7 @@ it('lets an admin reset a user\'s 2FA and audits it', function () {
 it('resets 2FA via the break-glass CLI command', function () {
     [$user] = enableTwoFactor(User::factory()->create(['username' => 'lockedout']));
 
-    $this->artisan('cortendesk:2fa-reset lockedout')->assertSuccessful();
+    $this->artisan('idesk:2fa-reset lockedout')->assertSuccessful();
 
     expect($user->fresh()->totp_enabled)->toBeFalse()
         ->and($user->fresh()->recoveryCodes()->count())->toBe(0);
@@ -218,10 +228,10 @@ it('turns the 2FA requirement off via the break-glass CLI command', function () 
     Setting::put('two_factor_required', '1');
     Setting::put('two_factor_required_admins', '1');
 
-    $this->artisan('cortendesk:2fa-requirement status')
+    $this->artisan('idesk:2fa-requirement status')
         ->expectsOutputToContain('yes')->assertSuccessful();
 
-    $this->artisan('cortendesk:2fa-requirement off')->assertSuccessful();
+    $this->artisan('idesk:2fa-requirement off')->assertSuccessful();
 
     expect(Setting::get('two_factor_required'))->toBe('0')
         ->and(Setting::get('two_factor_required_admins'))->toBe('0');
@@ -236,9 +246,9 @@ it('points 2fa-reset at the requirement command when there is nothing to reset',
     Setting::put('two_factor_required', '1');
     User::factory()->create(['username' => 'stuck']);
 
-    $this->artisan('cortendesk:2fa-reset stuck')
+    $this->artisan('idesk:2fa-reset stuck')
         ->expectsOutputToContain('REQUIRES two-factor authentication')
-        ->expectsOutputToContain('cortendesk:2fa-requirement off')
+        ->expectsOutputToContain('idesk:2fa-requirement off')
         ->assertSuccessful();
 });
 

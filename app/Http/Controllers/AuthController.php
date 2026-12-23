@@ -178,6 +178,7 @@ class AuthController extends Controller
         if ($user->hasTwoFactorEnabled()) {
             $request->session()->put('2fa', [
                 'user_id' => $user->id,
+                User::BROWSER_SESSION => $user->browser_session_version,
                 'at' => now()->timestamp,
                 'remember' => $remember,
             ]);
@@ -344,6 +345,7 @@ class AuthController extends Controller
 
         $request->session()->put('email_verify', [
             'user_id' => $user->id,
+            User::BROWSER_SESSION => $user->browser_session_version,
             'at' => now()->timestamp,
             'remember' => $remember,
             // bcrypt, not sha256: a 6-digit sha256 is trivially brute-forced
@@ -372,7 +374,8 @@ class AuthController extends Controller
 
         $user = User::find($pending['user_id']);
 
-        return ($user && $user->is_active) ? $user : null;
+        return ($user && $user->is_active
+            && ($pending[User::BROWSER_SESSION] ?? null) === $user->browser_session_version) ? $user : null;
     }
 
     /** The TOTP / recovery-code challenge screen. */
@@ -483,7 +486,8 @@ class AuthController extends Controller
 
         $user = User::find($pending['user_id']);
 
-        return ($user && $user->is_active && $user->hasTwoFactorEnabled()) ? $user : null;
+        return ($user && $user->is_active && $user->hasTwoFactorEnabled()
+            && ($pending[User::BROWSER_SESSION] ?? null) === $user->browser_session_version) ? $user : null;
     }
 
     /**

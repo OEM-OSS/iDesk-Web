@@ -49,13 +49,13 @@ test('offline delivery waits for the configured grace period before recording th
     Carbon::setTestNow('2026-08-21 12:00:00');
     $device = presenceDevice(['last_online_at' => now()->subMinutes(9)->subSeconds(60)]);
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertNothingSent();
     expect(DevicePresenceNotificationState::query()->where('device_id', $device->id)->exists())->toBeFalse();
 
     Carbon::setTestNow(now()->addMinutes(2));
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertSentCount(1);
     expect(DevicePresenceNotificationState::query()->where('device_id', $device->id)->value('offline_notified_at'))->not->toBeNull();
@@ -67,13 +67,13 @@ test('an active group snooze suppresses presence notifications and expires at it
     $device = presenceDevice(['device_group_id' => $group->id]);
 
     DevicePresenceSnooze::snoozeGroup($group, now()->addHours(2));
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertNothingSent();
     expect(DevicePresenceNotificationState::query()->where('device_id', $device->id)->exists())->toBeFalse();
 
     Carbon::setTestNow(now()->addHours(2)->addSecond());
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertSentCount(1);
 });
@@ -83,14 +83,14 @@ test('recovery is sent only for an outage whose offline delivery succeeded', fun
     $delivered = presenceDevice(['rustdesk_id' => 'delivered-outage']);
     $undelivered = presenceDevice(['rustdesk_id' => 'undelivered-outage']);
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
     expect(DevicePresenceNotificationState::query()->where('device_id', $delivered->id)->value('offline_notified_at'))->not->toBeNull();
 
     DevicePresenceNotificationState::query()->where('device_id', $undelivered->id)->delete();
     $delivered->update(['last_online_at' => now()]);
     $undelivered->update(['last_online_at' => now()]);
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertSentCount(3);
     expect(DevicePresenceNotificationState::query()->whereIn('device_id', [$delivered->id, $undelivered->id])->exists())->toBeFalse();
@@ -140,7 +140,7 @@ test('an offline device with a legacy cache marker is migrated without a duplica
     $device = presenceDevice(['rustdesk_id' => 'legacy-offline']);
     Cache::put('apprise:device-offline:'.sha1($device->rustdesk_id), true, now()->addDays(30));
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertNothingSent();
     expect(DevicePresenceNotificationState::query()->where('device_id', $device->id)->value('offline_notified_at'))->not->toBeNull();
@@ -152,8 +152,8 @@ test('an online device atomically consumes a legacy marker and sends at most one
     $key = 'apprise:device-offline:'.sha1($device->rustdesk_id);
     Cache::put($key, true, now()->addDays(30));
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertSentCount(1);
     expect(Cache::has($key))->toBeFalse();
@@ -166,8 +166,8 @@ test('a stale legacy marker paired with delivered state cannot send a second rec
     DevicePresenceNotificationState::recordLegacyOffline($device);
     Cache::put($key, true, now()->addDays(30));
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     Http::assertSentCount(1);
     expect(Cache::has($key))->toBeFalse()
@@ -190,7 +190,7 @@ test('a legacy marker claim makes a concurrent recovery lose without resurrectin
     CheckDeviceNotifications::reportOnline($device, app(AppriseNotifications::class));
     Http::assertNothingSent();
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     expect(DevicePresenceNotificationState::query()->where('device_id', $device->id)->exists())->toBeFalse()
         ->and(DevicePresenceNotificationState::convertClaimedLegacyMarkerFor($device, $sweepClaim))->toBeTrue();
@@ -230,7 +230,7 @@ test('scheduled sweeps prune expired snoozes and aged orphaned targets', functio
     ]);
     DevicePresenceSnooze::query()->whereKey($orphan->id)->update(['created_at' => now()->subDays(7)->subSecond()]);
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     expect(DevicePresenceSnooze::query()->whereKey($expired->id)->exists())->toBeFalse()
         ->and(DevicePresenceSnooze::query()->whereKey($orphan->id)->exists())->toBeFalse();
@@ -255,7 +255,7 @@ test('a sweep preloads snoozes and notification state instead of querying them p
         $queries[] = $query->sql;
     });
 
-    $this->artisan('cortendesk:check-device-notifications')->assertSuccessful();
+    $this->artisan('idesk:check-device-notifications')->assertSuccessful();
 
     expect(collect($queries)->filter(fn (string $sql) => str_starts_with(strtolower($sql), 'select') && str_contains($sql, 'device_presence_notification_states'))->count())->toBeLessThanOrEqual(1)
         ->and(collect($queries)->filter(fn (string $sql) => str_starts_with(strtolower($sql), 'select') && str_contains($sql, 'device_presence_snoozes'))->count())->toBeLessThanOrEqual(1);

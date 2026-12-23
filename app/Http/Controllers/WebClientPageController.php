@@ -6,6 +6,7 @@ use App\Models\Setting;
 use App\Services\ServerLink;
 use App\Services\WebClientAddressBookPassword;
 use App\Support\IceServers;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -47,7 +48,7 @@ class WebClientPageController extends Controller
             'wsIdUrl' => $wsIdUrl,
             'wsRelayUrl' => $wsRelayUrl,
             'myId' => 'web-'.$user->id,
-            'myName' => $user->name ?: ($user->username ?? 'CortenDesk'),
+            'myName' => $user->name ?: ($user->username ?? config('app.name', 'iDesk')),
             // Lets the ID server tell this page from an unknown device when
             // only approved devices may connect (docs/server-link.md).
             'signalToken' => ServerLink::webTicket($user),
@@ -55,6 +56,16 @@ class WebClientPageController extends Controller
             'webrtc' => IceServers::forWebClient(),
             'addressBook' => $addressBook,
         ]);
+    }
+
+    /** A stale page must never start a connection as a different account. */
+    public function ticket(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->is_active && $request->input('my_id') === 'web-'.$user->id, 403);
+
+        return response()->json(['signal_token' => ServerLink::webTicket($user)])
+            ->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -65,8 +76,8 @@ class WebClientPageController extends Controller
      */
     public static function wsUrls(Request $request): array
     {
-        $wsIdUrl = config('cortendesk.ws_id_url');
-        $wsRelayUrl = config('cortendesk.ws_relay_url');
+        $wsIdUrl = config('idesk.ws_id_url');
+        $wsRelayUrl = config('idesk.ws_relay_url');
 
         if (! $wsIdUrl || ! $wsRelayUrl) {
             $base = self::wsBase($request);

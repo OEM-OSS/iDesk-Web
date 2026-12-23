@@ -5,9 +5,9 @@
     <meta charset="utf-8"/>
     <title>{{ $__env->yieldContent('title', __('common.console')) }} | {{ config('app.name') }}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="CortenDesk — self-hosted RustDesk server console"/>
+    <meta name="description" content="iDesk — self-hosted remote desktop console"/>
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/cortendesk-sm.svg') }}">
+    <link rel="shortcut icon" href="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}">
 
     <!-- Theme + sidebar state before first paint (no flash) -->
     <script src="{{ \App\Support\Asset::url('assets/js/theme-init.js') }}"></script>
@@ -17,7 +17,7 @@
     <link href="{{ \App\Support\Asset::url('assets/fonts/figtree/figtree.css') }}" rel="stylesheet" type="text/css"/>
     <link href="{{ \App\Support\Asset::url('assets/css/spacing.css') }}" rel="stylesheet" type="text/css"/>
     <link href="{{ \App\Support\Asset::url('assets/css/shell.css') }}" rel="stylesheet" type="text/css"/>
-    <link href="{{ \App\Support\Asset::url('assets/css/cortendesk.css') }}" rel="stylesheet" type="text/css"/>
+    <link href="{{ \App\Support\Asset::url('assets/css/idesk.css') }}" rel="stylesheet" type="text/css"/>
 </head>
 
 <body>
@@ -36,7 +36,7 @@
                             <div class="rd-page-head">
                                 <div class="rd-page-crumbs">
                                     <ol class="breadcrumb m-0">
-                                        <li class="breadcrumb-item"><a href="{{ route('overview') }}">CortenDesk</a></li>
+                                        <li class="breadcrumb-item"><a href="{{ route('overview') }}">iDesk</a></li>
                                         @hasSection('subtitle')
                                             <li class="breadcrumb-item"><a href="javascript:void(0);">@yield('subtitle')</a></li>
                                         @endif
@@ -60,7 +60,7 @@
 
     <script src="{{ \App\Support\Asset::url('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ \App\Support\Asset::url('assets/js/shell.js') }}"></script>
-    <script src="{{ \App\Support\Asset::url('assets/js/cortendesk.js') }}"></script>
+    <script src="{{ \App\Support\Asset::url('assets/js/idesk.js') }}"></script>
 
     @stack('scripts')
 </body>

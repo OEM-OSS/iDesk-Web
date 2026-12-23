@@ -29,15 +29,19 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * RefreshDatabase wipes the database, so refuse anything that is not a MySQL/MariaDB test database.
+     * RefreshDatabase wipes the database. Only disposable test databases are safe.
      */
     protected function setUpTraits()
     {
         $connection = config('database.default');
         $database = (string) config("database.connections.{$connection}.database");
 
-        if (! in_array($connection, ['mysql', 'mariadb'], true) || ! str_ends_with($database, '_test')) {
-            throw new RuntimeException("Tests need a MySQL/MariaDB database whose name ends in _test, got {$connection}:{$database}.");
+        $memory = $connection === 'sqlite' && $database === ':memory:';
+        $testDb = in_array($connection, ['mysql', 'mariadb'], true) && str_ends_with($database, '_test');
+        // A connection URL can override both the database name and the driver.
+        $url = (string) config("database.connections.{$connection}.url");
+        if ($url !== '' || (! $memory && ! $testDb)) {
+            throw new RuntimeException('Tests require SQLite :memory: or a MySQL/MariaDB database ending in _test.');
         }
 
         return parent::setUpTraits();

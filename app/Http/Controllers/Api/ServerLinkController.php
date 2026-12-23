@@ -13,7 +13,7 @@ use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Endpoints CortenDesk Server (hbbs and hbbr) calls. Authenticated by the shared
+ * Endpoints iDesk Server (hbbs and hbbr) calls. Authenticated by the shared
  * secret (VerifyServerSecret). Contract: docs/server-link.md.
  */
 class ServerLinkController extends Controller

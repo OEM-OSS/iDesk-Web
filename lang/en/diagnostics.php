@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'app_version' => 'CortenDesk v:version',
+    'app_version' => 'iDesk v:version',
     'application' => 'Application',
     'bounded_probes_and_fleet_signals' => 'Bounded probes and fleet signals. No test email is sent automatically.',
     'database' => 'Database',

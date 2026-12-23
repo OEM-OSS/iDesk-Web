@@ -37,7 +37,7 @@ return [
     'two_factor_authentication_is_protecting' => '双重认证正在保护你的账户。',
     'two_factor_authentication_is_required' => '你的账户必须启用双重认证。',
     'two_factor_badge_sso' => '单点登录',
-    'two_factor_handled_by_sso' => '此账户通过单点登录登录。第二因素由您的身份提供商负责，因此 CortenDesk 在这里从不要求输入验证码。',
+    'two_factor_handled_by_sso' => '此账户使用单点登录。第二因素由您的身份提供商负责，因此 iDesk 在这里从不要求输入验证码。',
     'two_factor_required_for_password' => '使用单点登录时不需要。使用密码登录时必须启用双因素认证。',
     'verify_and_enable' => '验证并启用',
     'you_have_count_recovery_code' => '你还剩 :count 个恢复码。',

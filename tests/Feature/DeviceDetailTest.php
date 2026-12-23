@@ -353,13 +353,13 @@ it('opens the client with the ID in the path, case kept', function () {
 
     $this->actingAs(User::factory()->admin()->create())
         ->get('/devices/'.$device->id)
-        ->assertSee('href="rustdesk://connection/new/FrontDesk01"', false);
+        ->assertSee('href="idesk://connection/new/FrontDesk01"', false);
 });
 
 it('keeps a server suffix readable in the client link', function (string $id, string $link) {
     // Issue #214: the client does not decode the path, so "%40" reached it
     // as text and "id@public" was not found.
-    expect(ClientLink::to($id))->toBe('rustdesk://connection/new/'.$link);
+    expect(ClientLink::to($id))->toBe('idesk://connection/new/'.$link);
 })->with([
     'public server' => ['123456789@public', '123456789@public'],
     'own server and port' => ['123456789@rd.example.com:21116', '123456789@rd.example.com:21116'],
@@ -374,8 +374,18 @@ it('writes the server suffix into the page as typed', function () {
 
     $this->actingAs(User::factory()->admin()->create())
         ->get('/devices/'.$device->id)
-        ->assertSee('href="rustdesk://connection/new/123456789@public"', false);
+        ->assertSee('href="idesk://connection/new/123456789@public"', false);
 });
+
+it('uses the saved client for both the label and the link', function (string $scheme, string $label) {
+    Setting::put('client_url_scheme', $scheme);
+    expect(ClientLink::label())->toBe($label)
+        ->and(ClientLink::to('MixedCase01'))->toBe($scheme.'://connection/new/MixedCase01');
+})->with([
+    ['idesk', 'iDesk'],
+    ['rustdesk', 'Other client'],
+    ['support-tool', 'support-tool'],
+]);
 
 it('uses the scheme an rdgen-built client registers', function () {
     Setting::put('client_url_scheme', 'level1-tech-support');

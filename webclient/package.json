@@ -1,8 +1,8 @@
 {
-  "name": "cortendesk-webclient",
+  "name": "idesk-webclient",
   "version": "0.1.0",
   "private": true,
-  "description": "Fully-native in-browser RustDesk controlling client for CortenDesk (relay-only, WebCodecs video, all-TypeScript protocol). AGPL-3.0.",
+  "description": "iDesk web client for remote desktop sessions over WebRTC or relay, with WebCodecs video and RustDesk protocol compatibility.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {

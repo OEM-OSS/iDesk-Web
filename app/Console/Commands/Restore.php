@@ -7,14 +7,16 @@ use Illuminate\Console\Command;
 use Throwable;
 
 /**
- * Restore an archive written by cortendesk:backup. Replaces every data table
+ * Restore an archive written by idesk:backup or its predecessor. Replaces every data table
  * and stages the server files for the next container start.
  */
 class Restore extends Command
 {
-    protected $signature = 'cortendesk:restore
+    protected $signature = 'idesk:restore
         {backup : A file name in the backup directory, or a path to an archive}
         {--force : Do not ask for confirmation}';
+
+    protected $aliases = ['cortendesk:restore'];
 
     protected $description = 'Restore the database, settings and server files from a backup archive';
 
@@ -37,7 +39,8 @@ class Restore extends Command
             return self::FAILURE;
         }
 
-        $this->line('Backup from '.($manifest['created_at'] ?? '?').', CortenDesk '.($manifest['app_version'] ?? '?').', '.array_sum((array) ($manifest['tables'] ?? [])).' rows.');
+        $source = $manifest['app'] === 'idesk' ? 'iDesk' : 'legacy version';
+        $this->line('Backup from '.($manifest['created_at'] ?? '?').', '.$source.' '.($manifest['app_version'] ?? '?').', '.array_sum($manifest['tables']).' rows.');
 
         if (! $this->option('force') && ! $this->confirm('This replaces every setting, user, device and log in this install. Continue?')) {
             return self::SUCCESS;
@@ -46,7 +49,7 @@ class Restore extends Command
         try {
             $result = $backups->restore($path);
         } catch (Throwable $e) {
-            $this->error('Restore failed, nothing was changed: '.$e->getMessage());
+            $this->error('Restore failed. '.$e->getMessage());
 
             return self::FAILURE;
         }

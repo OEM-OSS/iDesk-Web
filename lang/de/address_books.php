@@ -22,7 +22,7 @@ return [
     'edit_address_book' => 'Adressbuch bearbeiten',
     'edit_entry' => 'Eintrag bearbeiten',
     'entries' => 'Einträge',
-    'entries_are_machines_user_keeps' => 'Einträge sind die Geräte, die ein Benutzer griffbereit hat – sie werden direkt in den RustDesk-Client synchronisiert.',
+    'entries_are_machines_user_keeps' => 'Einträge sind die Geräte, die ein Benutzer griffbereit hat – sie werden direkt in den iDesk-Client synchronisiert.',
     'everyone' => 'Alle',
     'new_shared' => 'Neu (geteilt)',
     'new_shared_address_book' => 'Neues geteiltes Adressbuch',

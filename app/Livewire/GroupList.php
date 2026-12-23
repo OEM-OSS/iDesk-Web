@@ -176,6 +176,8 @@ class GroupList extends Component
             $group->delete();
         } else {
             $group = UserGroup::findOrFail($id);
+            // Deleting the group would also remove all of its memberships.
+            abort_if($this->grantableUserGroupIds([$id]) === [], 403);
             $name = $group->name;
             $group->users()->detach();
             $group->deviceGroups()->detach();

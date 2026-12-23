@@ -48,9 +48,9 @@ beforeEach(function () {
     $this->dir = sys_get_temp_dir().'/cd-relays-'.bin2hex(random_bytes(4));
     mkdir($this->dir);
     config([
-        'cortendesk.embedded_server' => true,
-        'cortendesk.rustdesk_dir' => $this->dir,
-        'cortendesk.relay_server' => 'console.example.com:21117',
+        'idesk.embedded_server' => true,
+        'idesk.server_dir' => $this->dir,
+        'idesk.relay_server' => 'console.example.com:21117',
     ]);
     $this->hbbs = new FakeRelayListConsole;
     app()->instance(IdServerConsole::class, $this->hbbs);
@@ -140,7 +140,7 @@ it('does not save the relay field while it only shows the environment address', 
         ->and(relayEnvFile($this->dir))->toBeNull();
 
     // The environment changes (a new hostname): nothing stale is in the way.
-    config(['cortendesk.relay_server' => 'new.example.com:21117']);
+    config(['idesk.relay_server' => 'new.example.com:21117']);
     expect(app(AdvertisedRelays::class)->addresses())->toBe(['new.example.com:21117']);
 });
 
@@ -164,7 +164,7 @@ it('still writes the list when the ID server is not answering', function () {
 });
 
 it('does nothing when the ID server runs elsewhere', function () {
-    config(['cortendesk.embedded_server' => false]);
+    config(['idesk.embedded_server' => false]);
     Setting::put('relay_servers', json_encode([['address' => 'relay.example.com:21117', 'geo' => '']]));
 
     Livewire::test(SettingsPage::class)
@@ -177,7 +177,7 @@ it('does nothing when the ID server runs elsewhere', function () {
         ->and(relayEnvFile($this->dir))->toBeNull()
         ->and(Setting::get('relay_server'))->toBe('other.example.com:21117');
 
-    $this->artisan('cortendesk:relay-servers')
+    $this->artisan('idesk:relay-servers')
         ->expectsOutputToContain('nothing to do')
         ->assertSuccessful();
 });
@@ -186,7 +186,7 @@ it('applies the saved list when the container starts', function () {
     $this->hbbs->up = false; // hbbs is not running yet at that point
     Setting::put('relay_servers', json_encode([['address' => 'relay.example.com:21117', 'geo' => '']]));
 
-    $this->artisan('cortendesk:relay-servers')
+    $this->artisan('idesk:relay-servers')
         ->expectsOutputToContain('relay.example.com:21117 (saved in Settings, Server)')
         ->assertSuccessful();
 
@@ -198,6 +198,7 @@ it('clears a relay field saved before it had any effect, once, on a bundled inst
     Setting::put('relay_server', 'stale.example.com:21117');
     Setting::put('relay_servers', json_encode([['address' => 'relay.example.com:21117', 'geo' => '']]));
 
+    // This shipped migration still reads the legacy key exposed by config/cortendesk.php.
     config(['cortendesk.embedded_server' => false]);
     $migration->up();
     expect(DB::table('settings')->where('key', 'relay_server')->value('value'))->toBe('stale.example.com:21117');

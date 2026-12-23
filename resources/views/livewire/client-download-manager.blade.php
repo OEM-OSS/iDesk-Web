@@ -1,4 +1,5 @@
 <div>
+    @php($builder = \App\Models\Setting::get('rdgen_url', config('idesk.rdgen_url')) ? __('common.build_installers') : 'iDesk Quick Build')
     <div class="card">
 
         {{-- Toolbar --}}
@@ -6,7 +7,7 @@
             <div>
                 <h4 class="header-title">{{ __('common.client_downloads') }}</h4>
                 <p class="rd-card-sub mb-0">
-                    {{ __('downloads.installers_you_built_with') }} <strong>{{ __('common.build_installers') }}</strong>{{ __('downloads.published_on_sign_in_page') }}
+                    {{ __('downloads.installers_you_built_with') }} <strong>{{ $builder }}</strong>{{ __('downloads.published_on_sign_in_page') }}
                     <a href="{{ route('downloads.index') }}" target="_blank" rel="noopener">{{ route('downloads.index') }}</a>
                     {{ __('downloads.link_anyone_can_open_no') }}
                 </p>
@@ -81,7 +82,7 @@
                                 <div class="rd-empty-icon"><i class="ri-download-cloud-line"></i></div>
                                 <p class="rd-empty-title">{{ __('downloads.no_client_builds_uploaded_yet') }}</p>
                                 <p class="rd-empty-text">
-                                    {{ __('downloads.build_installer_with') }} <strong>{{ __('common.build_installers') }}</strong>{{ __('downloads.then_upload_it_here_cortendesk') }}
+                                    {{ __('downloads.build_installer_with') }} <strong>{{ $builder }}</strong>{{ __('downloads.then_upload_it_here_cortendesk') }}
                                 </p>
                                 <button type="button" class="btn btn-sm btn-outline-light" wire:click="create" @disabled(! $canManage)>{{ __('downloads.upload_build') }}</button>
                             </div>
@@ -293,9 +294,9 @@
                 return;
             }
 
-            const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+            const name = file.name.toLowerCase();
             let message = '';
-            if (! box.dataset.extensions.split(',').includes(extension)) {
+            if (! box.dataset.extensions.split(',').some(ext => name.endsWith('.' + ext))) {
                 message = box.dataset.msgType;
             } else if (file.size > Number(box.dataset.maxBytes)) {
                 message = box.dataset.msgSize;

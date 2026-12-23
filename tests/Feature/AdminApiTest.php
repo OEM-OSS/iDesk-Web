@@ -5,12 +5,14 @@
  * + one denied path per endpoint group. Envelope: {code,data,message}.
  */
 
+use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\AuditConnection;
 use App\Models\Device;
 use App\Models\DeviceGroup;
+use App\Models\Role;
 use App\Models\Tag;
 use App\Models\TrustedDevice;
 use App\Models\User;
@@ -54,6 +56,25 @@ it('rejects admin-api requests with no bearer token', function () {
 it('rejects an unknown bearer token', function () {
     $this->getJson('/api/v1/users', ['Authorization' => 'Bearer cdk_nope'])
         ->assertUnauthorized();
+});
+
+it('accepts the original bearer of a legacy token without replacing its prefix', function () {
+    $legacy = 'cdk_'.\Illuminate\Support\Str::random(40);
+    $token = ApiToken::create([
+        'name' => 'legacy',
+        'user_id' => User::factory()->admin()->create()->id,
+        'token_hash' => hash('sha256', $legacy),
+        'token_prefix' => substr($legacy, 0, 12),
+        'permissions' => ['user' => 'r'],
+        'is_active' => true,
+    ]);
+
+    $this->getJson('/api/v1/users', apiHeaders($legacy))->assertOk();
+    expect($token->refresh()->token_prefix)->toBe(substr($legacy, 0, 12))
+        ->and(ApiToken::findValid('idk_'.substr($legacy, 4)))->toBeNull();
+
+    $token->update(['is_active' => false]);
+    expect(ApiToken::findValid($legacy))->toBeNull();
 });
 
 it('rejects a revoked (inactive) token', function () {
@@ -163,11 +184,14 @@ it('enables, disables, force-logs-out and deletes users', function () {
 
     $this->postJson("/api/v1/users/{$user->id}/disable", [], apiHeaders($rw))->assertOk();
     expect($user->fresh()->is_active)->toBeFalse();
+    $disabledVersion = $user->fresh()->browser_session_version;
+    expect($disabledVersion)->toHaveLength(32);
 
     $this->postJson("/api/v1/users/{$user->id}/enable", [], apiHeaders($rw))->assertOk();
     expect($user->fresh()->is_active)->toBeTrue();
 
     $this->postJson("/api/v1/users/{$user->id}/force-logout", [], apiHeaders($rw))->assertOk();
+    expect($user->fresh()->browser_session_version)->not->toBe($disabledVersion);
 
     $this->deleteJson("/api/v1/users/{$user->id}", [], apiHeaders($rw))->assertOk();
     expect(User::find($user->id))->toBeNull();
@@ -294,6 +318,37 @@ it('creates a user group and manages membership (happy) and denies without rw', 
     $this->postJson('/api/v1/user-groups', ['name' => 'Nope'], apiHeaders($r))->assertForbidden();
 });
 
+it('requires authority over every shared book when a delegate changes group membership', function () {
+    $rights = ['token' => 'rw', 'group' => 'rw', 'address_book' => 'rw'];
+    $role = Role::create(['name' => 'Group manager', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $member = User::factory()->create();
+    $group = UserGroup::create(['name' => 'Project']);
+    $mine = AddressBook::create(['name' => 'Mine', 'owner_user_id' => $actor->id]);
+    $other = AddressBook::create(['name' => 'Other', 'owner_user_id' => $member->id]);
+    foreach ([$mine, $other] as $book) {
+        $book->rules()->create([
+            'subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+        ]);
+    }
+    $grant = $other->rules()->create([
+        'subject_type' => 'user', 'subject_id' => $actor->id, 'permission' => AddressBookRule::PERM_READ_WRITE,
+    ]);
+    $url = "/api/v1/user-groups/{$group->id}/members";
+    $body = ['user_id' => $member->id];
+    $headers = apiHeaders(apiTokenPlain($rights, $actor));
+    $limited = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+
+    $this->postJson($url, $body, $headers)->assertForbidden();
+    $grant->update(['permission' => AddressBookRule::PERM_FULL]);
+    $this->postJson($url, $body, $limited)->assertForbidden();
+    expect($member->userGroupIds())->toBe([]);
+    $this->postJson($url, $body, $headers)->assertOk();
+    $grant->delete();
+    $this->deleteJson($url, $body, $headers)->assertForbidden();
+    expect($member->userGroupIds())->toBe([$group->id]);
+});
+
 // ------------------------------------------------------ device groups -------
 
 it('creates a device group and adds a device member (happy) and denies without rw', function () {
@@ -368,7 +423,8 @@ it('queries audit logs with the audit permission and denies without it', functio
         ->assertOk()
         ->assertJsonPath('data.0.rustdesk_id', '555');
 
-    $this->getJson('/api/v1/audits/console', apiHeaders($r))->assertOk();
+    $this->getJson('/api/v1/audits/console', apiHeaders($r))->assertForbidden();
+    $this->getJson('/api/v1/audits/console', apiHeaders(apiTokenPlain(['audit' => 'rw'])))->assertOk();
 
     // denied: token without audit permission
     $noAudit = apiTokenPlain(['device' => 'rw']);
@@ -410,4 +466,65 @@ it('cannot create a console admin through the users API', function () {
         ->assertStatus(201);
 
     expect(User::where('username', 'sneaky-admin')->first()->is_admin)->toBeFalse();
+});
+
+it('keeps delegated automation inside the current operator scope', function () {
+    $rights = ['audit' => 'r', 'user' => 'rw', 'device' => 'rw', 'address_book' => 'rw', 'token' => 'rw', 'group' => 'rw'];
+    $role = Role::create(['name' => 'Operator', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $admin = User::factory()->admin()->create();
+    $other = User::factory()->create(['role_id' => $role->id]);
+    $headers = apiHeaders(apiTokenPlain($rights, $actor));
+    foreach ([$admin, $other] as $protected) {
+        $url = '/api/v1/users/'.$protected->id;
+        $this->postJson($url.'/disable', [], $headers)->assertForbidden();
+        $this->postJson($url.'/force-logout', [], $headers)->assertForbidden();
+        $this->deleteJson($url, [], $headers)->assertForbidden();
+        expect($protected->fresh()->is_active)->toBeTrue();
+    }
+
+    $book = AddressBook::personalFor($admin);
+    $url = '/api/v1/address-books/'.$book->id;
+    $this->getJson($url.'/peers', $headers)->assertForbidden();
+    $this->putJson($url, ['owner_user_id' => $actor->id], $headers)->assertForbidden();
+    $this->deleteJson($url, [], $headers)->assertForbidden();
+    expect($book->fresh()->owner_user_id)->toBe($admin->id);
+
+    $outside = apiMakeDevice(['user_id' => $admin->id]);
+    $mine = apiMakeDevice(['user_id' => $actor->id]);
+    $this->getJson('/api/v1/devices', $headers)->assertOk()->assertJsonPath('total', 1);
+    $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertOk();
+    $groupId = $this->postJson('/api/v1/device-groups', ['name' => 'New folder'], $headers)
+        ->assertCreated()->json('data.id');
+    $folder = '/api/v1/device-groups/'.$groupId;
+    $this->getJson($folder, $headers)->assertOk();
+    $this->postJson($folder.'/members', ['device_id' => $mine->id], $headers)->assertOk();
+    $this->postJson($folder.'/members', ['device_id' => $outside->id], $headers)->assertNotFound();
+    expect($other->accessibleDeviceGroupIds())->not->toContain($groupId);
+    $this->postJson('/api/v1/devices/'.$mine->id.'/assign', ['user_id' => $actor->id], $headers)->assertOk();
+    $this->postJson('/api/v1/devices/'.$mine->id.'/assign', ['user_id' => $admin->id], $headers)->assertForbidden();
+    $owned = AddressBook::create(['name' => 'Team', 'owner_user_id' => $actor->id, 'is_personal' => false]);
+    $this->putJson('/api/v1/address-books/'.$owned->id, ['name' => 'Team 2', 'owner_user_id' => $actor->id], $headers)->assertOk();
+    foreach ([$mine, $outside] as $device) {
+        AuditConnection::create(['action' => 'new', 'rustdesk_id' => $device->rustdesk_id, 'ip' => '127.0.0.1']);
+    }
+    $this->getJson('/api/v1/audits/conn', $headers)->assertOk()
+        ->assertJsonPath('total', 1)->assertJsonPath('data.0.rustdesk_id', $mine->rustdesk_id);
+    $url = '/api/v1/devices/'.$outside->id;
+    $this->getJson($url, $headers)->assertForbidden();
+    $this->postJson($url.'/assign', ['user_id' => $actor->id], $headers)->assertForbidden();
+    $this->deleteJson($url, [], $headers)->assertForbidden();
+    expect($outside->fresh()->user_id)->toBe($admin->id);
+    $role->update(['permissions' => Role::normalizePermissions(['token' => 'rw'])]);
+    $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertForbidden();
+});
+
+it('lists orphaned personal books for cleanup but not those of other active users', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'r'], $admin));
+    $orphan = AddressBook::create(['name' => 'Orphan', 'owner_user_id' => 999999, 'is_personal' => true]);
+    AddressBook::personalFor(User::factory()->create());
+    $this->getJson('/api/v1/address-books?name=Orphan', $headers)
+        ->assertOk()->assertJsonPath('data.0.id', $orphan->id);
+    $this->getJson('/api/v1/address-books', $headers)->assertOk()->assertJsonPath('total', 1);
 });

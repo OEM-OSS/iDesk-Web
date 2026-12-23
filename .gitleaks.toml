@@ -15,5 +15,7 @@ paths = [
   '''^public/assets/vendor/''',
 ]
 regexes = [
-  '''PREFS_KEY = 'cortendesk\.rdprefs\.v1';''',
+  '''^export const PREFS_KEY = 'idesk\.rdprefs\.v1';$''',
+  '''^export const PREFS_KEY = 'cortendesk\.rdprefs\.v1';$''',
+  '''^const LEGACY_PREFS_KEY = 'cortendesk\.rdprefs\.v1';$''',
 ]
