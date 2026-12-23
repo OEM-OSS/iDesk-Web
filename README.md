@@ -281,12 +281,19 @@ assembling linux/amd64 and linux/arm64 images. The browser bundle comes
 from the locked sources at the same revision. Generated bundles are excluded
 from Git. Keep the license files with the matching artifact.
 
-Publish the Server image first. The Web Dockerfile pins its tag. The manual
-`server_version` input can override that pin for compatibility testing.
-`validate_only=true` skips registry login and publishing. A validation-only
-Server run creates no tag for Web to pull. Manual publication from `test`
-uses `test-<12-character SHA>` and `sha-<7-character SHA>`. Select a released
-Server version before publishing rolling Web tags.
+Publish Server before Web. Manual runs on `test` pull `oemoss/idesk-server:test`
+and replace only `oemoss/idesk:test`. Manual runs on `main` and stable releases
+pull Server `latest` and publish Web `latest` plus the full `X.Y.Z` version.
+Manual builds on `main` use `VERSION` unless a version is specified. Other
+refs, prereleases and `validate_only` runs do not publish images. Standalone
+Dockerfile builds default to Server `test` unless `SERVER_VERSION` is set.
+
+The optional `server_version` input selects an existing Server tag. Stable
+builds accept only `latest` or a full release version. The workflow resolves
+the tag once, verifies both Linux platforms, and uses the same index digest
+for the restore test and the final image. Inspect `IDESK_SERVER_REF` in the
+container to identify the bundled Server. Pull and recreate the container
+when updating a moving tag. Keep the data volume attached.
 
 The About dialog shows the Web build tag, channel and API version.
 Each GitHub build sets `IDESK_BUILD_VERSION`, `IDESK_BUILD_CHANNEL` and

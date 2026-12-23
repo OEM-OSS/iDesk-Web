@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Published Web tag (empty uses this commit's test tag outside main, latest on main)"
+        description: "Published Web tag (empty uses test outside main, latest on main)"
         required: false
         type: string
 
@@ -66,7 +66,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t idesk:scan .
+      - name: Build with the matching Server channel
+        run: |
+          server=test
+          if [ "$GITHUB_REF" = refs/heads/main ]; then server=latest; fi
+          docker build --pull --build-arg SERVER_VERSION="$server" -t idesk:scan .
       - name: Scan the image built from this commit
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
@@ -85,7 +89,7 @@ jobs:
             if [ "$GITHUB_REF" = refs/heads/main ]; then
               TAG=latest
             else
-              TAG="test-${GITHUB_SHA::12}"
+              TAG=test
             fi
           fi
           [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Invalid image tag" >&2; exit 1; }

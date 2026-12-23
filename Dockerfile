@@ -1,7 +1,7 @@
-# iDesk Web. Pin the server tag here for both Release and manual builds.
-# Override SERVER_VERSION to test a different server, including legacy 1.5.1.
-ARG SERVER_VERSION=test-3c9d0e4b73c1
-FROM docker.io/oemoss/idesk-server:${SERVER_VERSION} AS server
+# Standalone builds default to test. CI always passes a channel and tag@digest.
+ARG SERVER_VERSION=test
+ARG SERVER_REF=${SERVER_VERSION}
+FROM docker.io/oemoss/idesk-server:${SERVER_REF} AS server
 
 # The same browser bundle ships on both architectures. Keep it in a clean
 # stage so old JS, source maps and lazy chunks never make it into a new image.
@@ -97,7 +97,9 @@ ENV APP_ENV=production \
 # Carried through so the console can report which server it is running, and so
 # `docker inspect` answers the question without a shell.
 ARG SERVER_VERSION
-ENV IDESK_SERVER_VERSION=${SERVER_VERSION}
+ARG SERVER_REF
+ENV IDESK_SERVER_VERSION=${SERVER_VERSION} \
+    IDESK_SERVER_REF=${SERVER_REF}
 
 # Web build identity is independent of the client-facing API version.
 ARG IDESK_BUILD_SHA

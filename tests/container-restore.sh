@@ -41,6 +41,10 @@ check_headers() {
 }
 
 wait_ready
+if [[ -n ${EXPECTED_SERVER_REF:-} ]]; then
+    test "$(docker exec "$container" printenv IDESK_SERVER_REF)" = "$EXPECTED_SERVER_REF"
+    test "$(docker exec "$container" printenv IDESK_SERVER_VERSION)" = "${EXPECTED_SERVER_REF%@*}"
+fi
 if [[ -n ${GITHUB_SHA:-} ]]; then
     test "$(docker exec "$container" printenv IDESK_BUILD_SHA)" = "$GITHUB_SHA"
     if [[ ${GITHUB_REF:-} == refs/heads/test ]]; then
