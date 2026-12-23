@@ -1,9 +1,7 @@
 <?php
 
 return [
-    'about_copyright' => 'Eredeti projekt · ©:year CortenDesk, készítette: :author',
     'about_cortendesk' => 'Az iDesk névjegye',
-    'about_license' => 'AGPL-3.0 licenc',
     'about_new_version' => 'Új verzió érhető el: v:version',
     'about_released' => 'Megjelent: :date',
     'about_version' => 'Verzió: :version',

@@ -1,9 +1,7 @@
 <?php
 
 return [
-    'about_copyright' => '上游项目 · ©:year CortenDesk，作者 :author',
     'about_cortendesk' => '关于 iDesk',
-    'about_license' => 'AGPL-3.0 许可证',
     'about_new_version' => '有新版本可用：v:version',
     'about_released' => '发布于 :date',
     'about_version' => '版本 :version',

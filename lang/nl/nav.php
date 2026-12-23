@@ -1,9 +1,7 @@
 <?php
 
 return [
-    'about_copyright' => 'Oorspronkelijk project · ©:year CortenDesk door :author',
     'about_cortendesk' => 'Over iDesk',
-    'about_license' => 'AGPL-3.0-licentie',
     'about_new_version' => 'Er is een nieuwe versie beschikbaar: v:version',
     'about_released' => 'Uitgebracht op :date',
     'about_version' => 'Versie :version',

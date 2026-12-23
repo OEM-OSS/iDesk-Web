@@ -1,9 +1,7 @@
 <?php
 
 return [
-    'about_copyright' => 'Özgün proje · ©:year CortenDesk, :author tarafından',
     'about_cortendesk' => 'iDesk hakkında',
-    'about_license' => 'AGPL-3.0 lisansı',
     'about_new_version' => 'Yeni sürüm mevcut: v:version',
     'about_released' => 'Yayımlanma: :date',
     'about_version' => 'Sürüm :version',
