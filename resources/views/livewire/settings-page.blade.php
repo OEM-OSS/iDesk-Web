@@ -109,7 +109,7 @@
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.client_url_scheme') }}</label>
                                     <input type="text" class="form-control @error('clientUrlScheme') is-invalid @enderror"
-                                           wire:model="clientUrlScheme" placeholder="idesk" style="max-width: 280px;">
+                                           wire:model="clientUrlScheme" placeholder="{{ $originalClient ? __('settings.other_client') : 'idesk' }}" style="max-width: 280px;">
                                     @error('clientUrlScheme') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.used_by_links_that_open') }}</div>
                                     @if ($originalClient)

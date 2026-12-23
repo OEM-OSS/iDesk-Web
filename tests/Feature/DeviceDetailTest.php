@@ -383,7 +383,7 @@ it('uses the saved client for both the label and the link', function (string $sc
         ->and(ClientLink::to('MixedCase01'))->toBe($scheme.'://connection/new/MixedCase01');
 })->with([
     ['idesk', 'iDesk'],
-    ['rustdesk', 'RustDesk'],
+    ['rustdesk', 'Other client'],
     ['support-tool', 'support-tool'],
 ]);
 

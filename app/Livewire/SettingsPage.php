@@ -25,6 +25,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -48,6 +49,9 @@ class SettingsPage extends Component
     public string $rdgenUrl = '';
 
     public string $clientUrlScheme = '';
+
+    #[Locked]
+    public bool $originalClient = false;
 
     /** Whether the sign-in page links to the published client downloads. */
     public bool $downloadsOnLogin = true;
@@ -237,7 +241,7 @@ class SettingsPage extends Component
         $this->publicKey = Setting::server('public_key');
         $this->onlineWindow = (int) (Setting::get('online_window', (string) config('idesk.online_window')) ?: 60);
         $this->rdgenUrl = Setting::get('rdgen_url', config('idesk.rdgen_url')) ?? '';
-        $this->clientUrlScheme = ClientLink::scheme();
+        $this->displayClientScheme(ClientLink::scheme());
         $this->downloadsOnLogin = Setting::get('downloads_on_login', config('idesk.downloads_on_login') ? '1' : '0') === '1';
         $this->logRetentionDays = (int) (Setting::get('log_retention_days', (string) config('idesk.log_retention_days')) ?: 0);
         $this->requireDeviceApproval = (bool) Setting::get('require_device_approval', '0');
@@ -303,6 +307,12 @@ class SettingsPage extends Component
             'address' => (string) ($r['address'] ?? ''),
             'geo' => (string) ($r['geo'] ?? ''),
         ], $stored)) : [];
+    }
+
+    private function displayClientScheme(string $scheme): void
+    {
+        $this->originalClient = $scheme === ClientLink::LEGACY;
+        $this->clientUrlScheme = $this->originalClient ? '' : $scheme;
     }
 
     private function loadRelayLimits(): void
@@ -511,8 +521,12 @@ class SettingsPage extends Component
         }
         Setting::put('online_window', (string) $this->onlineWindow);
         Setting::put('rdgen_url', rtrim($this->rdgenUrl, '/'));
-        $this->clientUrlScheme = ClientLink::normalize($this->clientUrlScheme) ?: ClientLink::DEFAULT;
-        Setting::put(ClientLink::SETTING, $this->clientUrlScheme);
+        // A blank legacy field keeps the existing handler when other settings are saved.
+        if (! $this->originalClient || trim($this->clientUrlScheme) !== '') {
+            $scheme = ClientLink::normalize($this->clientUrlScheme) ?: ClientLink::DEFAULT;
+            Setting::put(ClientLink::SETTING, $scheme);
+            $this->displayClientScheme($scheme);
+        }
         Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
         Setting::put('log_retention_days', (string) $this->logRetentionDays);
         Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
@@ -803,7 +817,6 @@ class SettingsPage extends Component
             // Older consoles stored these defaults when any settings tab was saved.
             // Show the operator what is active without silently rewriting either value.
             'legacyInstaller' => strtolower((string) parse_url(trim($this->rdgenUrl), PHP_URL_HOST)) === 'rdgen.crayoneater.org',
-            'originalClient' => ClientLink::normalize($this->clientUrlScheme) === 'rustdesk',
             'relayLimitsAvailable' => RelayLimits::available(),
             'bundledKey' => Setting::bundledServerKey() !== '',
             'userGroups' => UserGroup::query()->orderBy('name')->get(['id', 'name']),

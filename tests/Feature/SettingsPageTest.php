@@ -35,10 +35,28 @@ it('explains saved legacy defaults without replacing either setting on upgrade',
     Livewire::test(SettingsPage::class)
         ->assertSee(__('settings.check_installer_service'))
         ->assertSee(__('settings.check_original_client'))
+        ->assertSee(__('settings.other_client'))
+        ->assertDontSee('RustDesk')
+        ->assertSet('clientUrlScheme', '')
         ->call('save')->assertHasNoErrors();
 
     expect(Setting::get('rdgen_url'))->toBe($url)
         ->and(Setting::get('client_url_scheme'))->toBe('rustdesk');
+});
+
+it('keeps legacy links until the operator explicitly selects iDesk', function () {
+    actingSettingsAdmin();
+    Setting::put('client_url_scheme', 'rustdesk');
+
+    Livewire::test(SettingsPage::class)
+        ->assertSet('originalClient', true)
+        ->set('clientUrlScheme', 'idesk')
+        ->call('save')->assertHasNoErrors()
+        ->assertSet('originalClient', false)
+        ->assertSet('clientUrlScheme', 'idesk')
+        ->assertDontSee(__('settings.check_original_client'));
+
+    expect(Setting::get('client_url_scheme'))->toBe('idesk');
 });
 
 it('leaves custom installers and client schemes alone', function () {

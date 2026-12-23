@@ -39,7 +39,7 @@ class Restore extends Command
             return self::FAILURE;
         }
 
-        $source = $manifest['app'] === 'idesk' ? 'iDesk' : 'CortenDesk';
+        $source = $manifest['app'] === 'idesk' ? 'iDesk' : 'legacy version';
         $this->line('Backup from '.($manifest['created_at'] ?? '?').', '.$source.' '.($manifest['app_version'] ?? '?').', '.array_sum($manifest['tables']).' rows.');
 
         if (! $this->option('force') && ! $this->confirm('This replaces every setting, user, device and log in this install. Continue?')) {

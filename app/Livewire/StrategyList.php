@@ -199,7 +199,7 @@ class StrategyList extends Component
         // up as an "ID whitelist block" alarm.
         'id-whitelist' => [
             'label' => 'ID whitelist',
-            'help' => 'Comma-separated device IDs that may connect; * matches any run of characters. Empty means allow all. Requires iDesk or a compatible RustDesk client (1.5.0 or later) on the device; older clients ignore it. A typo here can lock everyone out of the device.',
+            'help' => 'Comma-separated device IDs that may connect; * matches any run of characters. Empty means allow all. Requires iDesk 1.5.0 or later on the device; older clients ignore it. A typo here can lock everyone out of the device.',
         ],
         'id-whitelist-groups' => [
             'label' => 'ID whitelist: device groups',
@@ -237,7 +237,7 @@ class StrategyList extends Component
         'ice-servers' => [
             'wide' => true,
             'label' => 'WebRTC ICE servers',
-            'help' => 'Comma-separated STUN and TURN servers for WebRTC connections, e.g. stun:stun.example.com:3478, turn://user:password@turn.example.com:3478. Listing a STUN server replaces the client\'s built-in public ones; TURN alone keeps them. Every device in the strategy receives the TURN password. Requires iDesk or a compatible RustDesk client (1.5.0 or later).',
+            'help' => 'Comma-separated STUN and TURN servers for WebRTC connections, e.g. stun:stun.example.com:3478, turn://user:password@turn.example.com:3478. Listing a STUN server replaces the client\'s built-in public ones; TURN alone keeps them. Every device in the strategy receives the TURN password. Requires iDesk 1.5.0 or later.',
         ],
     ];
 

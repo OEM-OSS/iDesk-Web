@@ -18,6 +18,8 @@ class ClientLink
 
     public const DEFAULT = 'idesk';
 
+    public const LEGACY = 'rustdesk';
+
     public static function to(?string $id): string
     {
         return self::scheme().'://connection/new/'.self::encode((string) $id);
@@ -60,8 +62,8 @@ class ClientLink
         $scheme = self::scheme();
 
         return match ($scheme) {
-            'idesk' => 'iDesk',
-            'rustdesk' => 'RustDesk',
+            self::DEFAULT => 'iDesk',
+            self::LEGACY => __('settings.other_client'),
             default => $scheme,
         };
     }
