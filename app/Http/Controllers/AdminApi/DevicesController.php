@@ -91,13 +91,14 @@ class DevicesController extends AdminApiController
     /**
      * DELETE /api/v1/devices/{device}. Permanent. With
      * remove_from_address_books=true (needs address_book:rw on the token too)
-     * the device's entries leave every address book as well (issue #85).
+     * the device's entries leave books writable by the operator (issue #85).
      * Off by default so existing callers see no change.
      */
     public function destroy(Request $request, Device $device): JsonResponse
     {
         $fromBooks = $request->boolean('remove_from_address_books');
-        if ($fromBooks && ! $this->token($request)->allows('address_book', 'rw')) {
+        $token = $this->token($request);
+        if ($fromBooks && (! $token->allows('address_book', 'rw') || ! $token->user->consoleAllows('address_book', 'rw'))) {
             return $this->fail("Token lacks 'rw' permission on 'address_book'.", 403, 403);
         }
 
@@ -110,7 +111,7 @@ class DevicesController extends AdminApiController
             return $this->ok(null, 'Device deleted.');
         }
 
-        $result = DeviceAddressBooks::remove([$id], null, ' (API)');
+        $result = DeviceAddressBooks::remove([$id], $token->user, ' (API)');
 
         return $this->ok(['address_book_entries_removed' => $result['removed']], 'Device deleted.');
     }
@@ -136,7 +137,7 @@ class DevicesController extends AdminApiController
                 return $this->fail('User not found.', 404);
             }
 
-            if (! $this->token($request)->user->is_admin) {
+            if ($user?->id !== $device->user_id && ! $this->token($request)->user->is_admin) {
                 return $this->fail('Only an administrator can change the owner.', 403);
             }
             $changes['user_id'] = $user?->id;
@@ -156,7 +157,7 @@ class DevicesController extends AdminApiController
             }
 
             $actor = $this->token($request)->user;
-            if ($group && ! $actor->is_admin && ! in_array($group->id, $actor->accessibleDeviceGroupIds(), true)) {
+            if ($group && $group->id !== $device->device_group_id && ! $actor->is_admin && ! in_array($group->id, $actor->accessibleDeviceGroupIds(), true)) {
                 return $this->fail('Device group outside your scope.', 403);
             }
             $changes['device_group_id'] = $group?->id;

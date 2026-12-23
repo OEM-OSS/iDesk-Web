@@ -55,6 +55,11 @@ are relative to `/api/v1`.
 | `address_book` | `/address-books`, `/address-books/{addressBook}/peers` | Edit books, peers, tags and rules |
 | `audit` | `/audits/conn`, `/audits/file`, `/audits/alarm`, `/audits/console` | Read only. Console audit requires `rw` |
 
+The owner's current console permissions and record visibility also apply.
+A delegated creator can manage a newly created empty device group. Existing
+groups require a separate grant. With `remove_from_address_books=true`,
+deleting a device removes entries only from books the operator can edit.
+
 An add-only grant can allow `POST /address-books/{addressBook}/peers`
 for selected shared books without granting general read or edit access.
 

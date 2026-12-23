@@ -13,9 +13,12 @@ use App\Models\AddressBookEntry;
 use App\Models\ApiToken;
 use App\Models\Device;
 use App\Models\DeviceGroup;
+use App\Models\Role;
+use App\Models\Setting;
 use App\Models\Strategy;
 use App\Models\Tag;
 use App\Models\User;
+use App\Services\DeviceEnrollment;
 use Illuminate\Support\Facades\Crypt;
 
 function assignToken(array $perms = ['device' => 'rw']): string
@@ -357,4 +360,25 @@ it('rejects a request with no assignment parameters', function () {
     $this->postJson('/api/devices/cli', [
         'id' => $device->rustdesk_id, 'uuid' => $device->uuid,
     ], assignHeaders($token))->assertStatus(400);
+});
+
+it('allows delegated enrollment of matching pending devices and new devices in granted default folders', function () {
+    $rights = ['device' => 'rw', 'token' => 'rw'];
+    $role = Role::create(['name' => 'Deploy', 'permissions' => Role::normalizePermissions($rights)]);
+    $operator = User::factory()->create(['role_id' => $role->id]);
+    [, $plain] = ApiToken::issue($operator, 'enrollment', $rights);
+    $headers = assignHeaders($plain);
+    $pending = existingDevice(['user_id' => $operator->id, 'status' => Device::STATUS_PENDING]);
+    $this->postJson('/api/devices/cli', [
+        'id' => $pending->rustdesk_id, 'uuid' => $pending->uuid, 'note' => 'Approved',
+    ], $headers)->assertOk();
+    expect($pending->fresh()->status)->toBe(Device::STATUS_ACTIVE);
+
+    $group = DeviceGroup::create(['name' => 'Deployment']);
+    Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $group->id);
+    $body = ['id' => '880099881', 'uuid' => 'new-deployment', 'note' => 'New'];
+    $this->postJson('/api/devices/cli', $body, $headers)->assertForbidden();
+    $operator->deviceGroups()->attach($group->id);
+    $this->postJson('/api/devices/cli', $body, $headers)->assertOk();
+    expect(Device::where('rustdesk_id', $body['id'])->sole()->device_group_id)->toBe($group->id);
 });

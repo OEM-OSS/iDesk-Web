@@ -151,18 +151,19 @@ it('admin API delete keeps address books by default', function () {
         ->and(AddressBookEntry::where('rustdesk_id', '700000060')->count())->toBe(1);
 });
 
-it('admin API delete removes from every book when asked and the token allows it', function () {
+it('admin API delete respects personal books even with a write token', function () {
     $creator = User::factory()->admin()->create();
     $other = User::factory()->create();
     [, $plain] = ApiToken::issue($creator, 'del-'.uniqid(), ['device' => 'rw', 'address_book' => 'rw']);
     $device = abDelDevice('700000070');
     abDelBook('Team', $creator)->entries()->create(['rustdesk_id' => '700000070']);
-    abDelBook('Theirs', $other, true)->entries()->create(['rustdesk_id' => '700000070']);
+    $private = abDelBook('Theirs', $other, true);
+    $private->entries()->create(['rustdesk_id' => '700000070']);
 
     $this->deleteJson("/api/v1/devices/{$device->id}", ['remove_from_address_books' => true], ['Authorization' => "Bearer {$plain}"])
-        ->assertOk()->assertJsonPath('data.address_book_entries_removed', 2);
+        ->assertOk()->assertJsonPath('data.address_book_entries_removed', 1);
 
-    expect(AddressBookEntry::where('rustdesk_id', '700000070')->count())->toBe(0);
+    expect(AddressBookEntry::where('rustdesk_id', '700000070')->sole()->address_book_id)->toBe($private->id);
 });
 
 it('admin API delete with removal needs address_book rw and changes nothing without it', function () {

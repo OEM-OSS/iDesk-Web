@@ -22,7 +22,9 @@ class AddressBooksController extends AdminApiController
     {
         $actor = $this->token($request)->user;
         $books = AddressBook::visibleTo($actor)
-            ->where(fn ($q) => $q->where('is_personal', false)->orWhere('owner_user_id', $actor->id))
+            ->where(fn ($q) => $q->where('is_personal', false)
+                ->orWhere('owner_user_id', $actor->id)
+                ->when($actor->is_admin, fn ($books) => $books->orWhereDoesntHave('owner')))
             ->with('owner')
             ->withCount(['entries', 'tags', 'rules'])
             ->when($request->filled('name'), fn ($q) => $q
@@ -72,6 +74,9 @@ class AddressBooksController extends AdminApiController
             'note' => ['nullable', 'string'],
         ]);
 
+        if (array_key_exists('owner_user_id', $data) && (int) $data['owner_user_id'] === (int) $addressBook->owner_user_id) {
+            unset($data['owner_user_id']);
+        }
         if (array_key_exists('owner_user_id', $data) && ($addressBook->is_personal || ! $this->token($request)->user->is_admin)) {
             return $this->fail('This address book cannot be transferred.', 403);
         }

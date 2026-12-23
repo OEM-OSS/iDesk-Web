@@ -168,10 +168,13 @@ class DeviceCliController extends Controller
             return $this->message('Address book outside your scope.', 403);
         }
         $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
+        if (! $device && $groupChange === null) {
+            $groupChange = DeviceEnrollment::defaultGroup()?->id;
+        }
         if (! $actor->is_admin && (
-            ($device && (! Device::visibleTo($actor)->whereKey($device->id)->exists()
+            ($device && (! Device::ownershipVisibleTo($actor)->whereKey($device->id)->exists()
                 || ! DeviceUuid::matches($device->uuid, $uuid)))
-            || ($groupChange !== null && ! in_array($groupChange, $actor->accessibleDeviceGroupIds(), true))
+            || ($groupChange !== null && $groupChange !== $device?->device_group_id && ! in_array($groupChange, $actor->accessibleDeviceGroupIds(), true))
             || ($userChange !== null && $userChange !== ($device?->user_id ?? $actor->id))
             || (! $device && $userChange !== $actor->id && $groupChange === null)
         )) {
@@ -196,8 +199,6 @@ class DeviceCliController extends Controller
         }
         if ($groupChange !== null) {
             $device->device_group_id = $groupChange;
-        } elseif ($isNew && ($default = DeviceEnrollment::defaultGroup()) !== null) {
-            $device->device_group_id = $default->id;
         }
         if ($request->filled('note')) {
             $device->note = (string) $request->input('note');

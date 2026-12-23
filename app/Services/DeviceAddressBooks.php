@@ -86,22 +86,20 @@ class DeviceAddressBooks
     }
 
     /**
-     * Remove entries for these RustDesk ids. With an actor, only books that
-     * actor may write are touched and the rest are counted as kept. Without
-     * one (admin API, where the token's permission is the whole check) every
-     * book is touched. One audit row per book changed.
+     * Remove entries only from books this operator may write.
+     * Count all other entries as kept. One audit row per book changed.
      *
      * @param  array<int, string>  $rustdeskIds
      * @return array{removed: int, kept: int, books: int}
      */
-    public static function remove(array $rustdeskIds, ?User $actor, string $source = ''): array
+    public static function remove(array $rustdeskIds, User $actor, string $source = ''): array
     {
         $result = ['removed' => 0, 'kept' => 0, 'books' => 0];
         if ($rustdeskIds === []) {
             return $result;
         }
 
-        $groupIds = $actor && ! $actor->is_admin ? $actor->userGroupIds() : [];
+        $groupIds = ! $actor->is_admin ? $actor->userGroupIds() : [];
 
         $byBook = AddressBookEntry::whereIn('rustdesk_id', $rustdeskIds)->get()->groupBy('address_book_id');
         $books = AddressBook::with('rules')->whereIn('id', $byBook->keys())->get()->keyBy('id');
@@ -109,7 +107,7 @@ class DeviceAddressBooks
         foreach ($byBook as $bookId => $entries) {
             $book = $books->get($bookId);
 
-            if ($book === null || ($actor !== null && ! self::canWrite($actor, $book, $groupIds))) {
+            if ($book === null || ! self::canWrite($actor, $book, $groupIds)) {
                 $result['kept'] += $entries->count();
 
                 continue;

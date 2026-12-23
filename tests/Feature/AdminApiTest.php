@@ -463,6 +463,17 @@ it('keeps delegated automation inside the current operator scope', function () {
     $mine = apiMakeDevice(['user_id' => $actor->id]);
     $this->getJson('/api/v1/devices', $headers)->assertOk()->assertJsonPath('total', 1);
     $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertOk();
+    $groupId = $this->postJson('/api/v1/device-groups', ['name' => 'New folder'], $headers)
+        ->assertCreated()->json('data.id');
+    $folder = '/api/v1/device-groups/'.$groupId;
+    $this->getJson($folder, $headers)->assertOk();
+    $this->postJson($folder.'/members', ['device_id' => $mine->id], $headers)->assertOk();
+    $this->postJson($folder.'/members', ['device_id' => $outside->id], $headers)->assertNotFound();
+    expect($other->accessibleDeviceGroupIds())->not->toContain($groupId);
+    $this->postJson('/api/v1/devices/'.$mine->id.'/assign', ['user_id' => $actor->id], $headers)->assertOk();
+    $this->postJson('/api/v1/devices/'.$mine->id.'/assign', ['user_id' => $admin->id], $headers)->assertForbidden();
+    $owned = AddressBook::create(['name' => 'Team', 'owner_user_id' => $actor->id, 'is_personal' => false]);
+    $this->putJson('/api/v1/address-books/'.$owned->id, ['name' => 'Team 2', 'owner_user_id' => $actor->id], $headers)->assertOk();
     foreach ([$mine, $outside] as $device) {
         AuditConnection::create(['action' => 'new', 'rustdesk_id' => $device->rustdesk_id, 'ip' => '127.0.0.1']);
     }
@@ -475,4 +486,14 @@ it('keeps delegated automation inside the current operator scope', function () {
     expect($outside->fresh()->user_id)->toBe($admin->id);
     $role->update(['permissions' => Role::normalizePermissions(['token' => 'rw'])]);
     $this->getJson('/api/v1/devices/'.$mine->id, $headers)->assertForbidden();
+});
+
+it('lists orphaned personal books for cleanup but not those of other active users', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'r'], $admin));
+    $orphan = AddressBook::create(['name' => 'Orphan', 'owner_user_id' => 999999, 'is_personal' => true]);
+    AddressBook::personalFor(User::factory()->create());
+    $this->getJson('/api/v1/address-books?name=Orphan', $headers)
+        ->assertOk()->assertJsonPath('data.0.id', $orphan->id);
+    $this->getJson('/api/v1/address-books', $headers)->assertOk()->assertJsonPath('total', 1);
 });

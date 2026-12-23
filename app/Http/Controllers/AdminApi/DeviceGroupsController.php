@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class DeviceGroupsController extends AdminApiController
@@ -38,7 +39,16 @@ class DeviceGroupsController extends AdminApiController
             'note' => ['nullable', 'string'],
         ]);
 
-        $group = DeviceGroup::create($data);
+        $actor = $this->token($request)->user;
+        $group = DB::transaction(function () use ($actor, $data) {
+            $group = DeviceGroup::create($data);
+            // A delegated creator can manage this new, empty folder only.
+            if (! $actor->is_admin) {
+                $actor->deviceGroups()->attach($group->id);
+            }
+
+            return $group;
+        });
 
         ConsoleAudit::record('group.create', 'Created device group '.$group->name.' (API)', 'group', $group->name);
 
