@@ -123,7 +123,9 @@ if ($users->value('name') !== 'Before upgrade' || ! $users->value('browser_sessi
 }
 echo "SQLite fixture upgraded with the original account and public identity.\n";
 $users->update(['name' => 'Before backup']);
+App\Models\Setting::put('server_access_mode', 'approved');
 $backup = $service->create();
+App\Models\Setting::put('server_access_mode', 'open');
 $users->update(['name' => 'After backup']);
 $peer = new PDO('sqlite:/data/idesk-server/db_v2.sqlite3');
 $peer->exec('CREATE TABLE after_backup (marker INTEGER)');
@@ -139,6 +141,8 @@ docker restart "$container" >/dev/null
 wait_ready
 check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
+# PID 1 is supervisord, which passes the approval setting to both daemons.
+docker exec "$container" sh -ec 'tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_POLICY_FAIL_CLOSED=Y"'
 docker exec -i -u www-data "$container" php <<'PHP'
 <?php
     $db = new PDO("sqlite:/data/idesk.sqlite");

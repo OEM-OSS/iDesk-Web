@@ -114,6 +114,19 @@ services reject conflicts. Older Server tools lack this check. The container
 warns in that case, so verify the settings before upgrading.
 Keep secrets out of logs and support requests.
 
+For an external console database, the container checks for existing tables
+before generating keys, including in `auto` mode. If the database already
+exists, mount the original data volume and provide its original credentials.
+If the database cannot be checked, startup stops without generating new keys.
+
+In approved-only mode the bundled server automatically starts with
+`IDESK_POLICY_FAIL_CLOSED=Y`. Devices can register while waiting for the
+console. Without a valid approved-only snapshot, new session requests wait
+for a live policy and must be retried. Open deployments keep the previous
+startup default. When running the server separately, set this option on the
+server for approved-only deployments. Check the server directory for an
+explicit conflicting override before upgrading.
+
 **After signing in**, review Settings → Server. Older versions could save
 the installer builder and client protocol when an unrelated option changed.
 If the builder points to `rdgen.crayoneater.org`, clear the URL to hide
@@ -143,6 +156,21 @@ If startup detects loose `*.restore` files from an older version, keep the
 services stopped, move those files offline and verify the original snapshot.
 Repeat the restore from a known archive. Check the server link secret separately.
 Keep a full offline snapshot for rollback, including files outside the archive.
+
+Online backups export the console tables from one database snapshot. The
+server peer database has its own SQLite snapshot. For an exact common cutoff
+across both databases, pause writes before taking an offline copy. A new
+bundled backup requires a valid identity and peer database. Older archives
+without the peer database can only reuse a valid database belonging to the
+same server identity. Applying server files discards the previous policy
+snapshot so the restored installation can obtain its own approval list.
+
+After rotating `APP_KEY`, keep the required historical keys in
+`APP_PREVIOUS_KEYS` (comma-separated) until old encrypted values are migrated.
+New backups re-encrypt these values with the archived application key and
+do not include the historical keys. Restoring an older archive with mixed
+keys may require providing its old keys in `APP_PREVIOUS_KEYS`. Unreadable
+credentials stop the operation before replacing live data.
 
 ## Manual installation
 

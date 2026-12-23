@@ -69,6 +69,32 @@ idesk_begin_install() {
     fi
 }
 
+# External databases can outlive the data volume. Inspect the same connection
+# that migrations will use, before generating a server identity or APP_KEY.
+idesk_check_database() {
+    _external_existing=0
+    _external_db=0
+    if [ "${DB_CONNECTION:-sqlite}" = sqlite ] && [ -z "${DB_URL:-}" ]; then
+        return 0
+    fi
+    _attempt=0
+    until _state="$(php artisan idesk:inspect-console-database --no-interaction)"; do
+        _attempt=$((_attempt + 1))
+        [ "$_attempt" -lt 30 ] || idesk_error 'Cannot inspect the external console database. Check the connection and permissions.'
+        sleep 5
+    done
+    case "$_state" in
+        existing) _external_existing=1 ;;
+        empty) ;;
+        sqlite)
+            [ "${DB_CONNECTION:-sqlite}" = sqlite ] || idesk_error 'DB_URL conflicts with the configured external database.'
+            return 0 ;;
+        *) idesk_error 'Unexpected console database inspection result.' ;;
+    esac
+    # Laravel also accepts a DB_URL with its own driver.
+    _external_db=1
+}
+
 idesk_select_storage() {
     _root=$1
     case "${IDESK_INSTALL_MODE:-auto}" in
@@ -78,11 +104,11 @@ idesk_select_storage() {
 
     _resume=0
     _new_sqlite=0
-    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
+    if [ "${_external_existing:-0}" = 1 ] || [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
         [ -e "$_root/.server_secret" ] || [ -e "$_root/.idesk-installed" ]; then
         _resume=1
     fi
-    if [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+    if [ "${_external_db:-0}" = 0 ] && [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
         if [ -z "${DB_DATABASE:-}" ]; then
             DB_DATABASE="$_root/idesk.sqlite"
             if [ -e "$_root/cortendesk.sqlite" ]; then
@@ -168,6 +194,9 @@ idesk_select_storage() {
     elif [ "$_resume" = 1 ] || [ -n "${IDESK_PUBLIC_KEY:-}" ] || [ -e "$RD_DIR/id_ed25519.pub" ] ||
         [ -e "$RD_DIR/db_v2.sqlite3" ] || [ -e "$RD_DIR/policy_snapshot.json" ]; then
         idesk_error 'Missing server identity. Restore the previous key or specify IDESK_PRIVATE_KEY_FILE.'
+    fi
+    if [ "${_external_existing:-0}" = 1 ] && [ ! -s "$RD_DIR/id_ed25519" ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ]; then
+        idesk_error 'Existing console database with an empty server volume. Restore the original server directory before starting.'
     fi
     if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ]; then
         idesk_error 'Missing peer database on upgrade. Check the mounted server directory.'

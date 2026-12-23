@@ -102,10 +102,11 @@ case "${IDESK_EMBEDDED_SERVER:-true}" in
 esac
 # Normalised for the console's config, which reads it as a boolean.
 if [ "$EMBEDDED" = 1 ]; then export IDESK_EMBEDDED_SERVER=true; else export IDESK_EMBEDDED_SERVER=false; fi
-idesk_select_storage /data
-idesk_begin_install /data
 # A restarted container may have cached the previous paths or credentials.
 rm -f /app/bootstrap/cache/config.php
+idesk_check_database
+idesk_select_storage /data
+idesk_begin_install /data
 if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
     APP_KEY="$(cat /data/.app_key)"
     export APP_KEY
@@ -397,7 +398,7 @@ if [ -z "${APP_KEY:-}" ]; then
 fi
 
 # --- database ----------------------------------------------------------------
-if [ "${DB_CONNECTION:-sqlite}" = "sqlite" ]; then
+if [ "$_external_db" = 0 ]; then
     [ -f "$DB_DATABASE" ] || touch "$DB_DATABASE"
     # Every boot, not just the first: a database copied into a host folder
     # arrives owned by whoever copied it. The journal files may not exist.
@@ -423,7 +424,15 @@ done
 # Only the committed database row selects a restore batch. Complete the
 # swaps before starting either daemon or caching the advertised public key.
 if [ "$EMBEDDED" = 1 ]; then
-    IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --no-interaction
+    _mode="$(IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --print-policy-mode --no-interaction)" ||
+        idesk_error 'Could not apply the server restore or read the device approval mode. Check the application log.'
+    case "$_mode" in
+        approved)
+            export IDESK_POLICY_FAIL_CLOSED=Y
+            idesk_check_server_config "$RD_DIR" ;;
+        open) ;;
+        *) idesk_error 'Unknown device approval mode. Check the console database.' ;;
+    esac
     IDESK_PUBLIC_KEY="$(tr -d ' \r\n' < "$RD_DIR/id_ed25519.pub")"
     export IDESK_PUBLIC_KEY
 fi

@@ -42,6 +42,36 @@ reject() {
     reject idesk_select_storage "$root"
 )
 (
+    # Inspect before generating a key, including when only DB_URL sets the driver.
+    php() {
+        [ "$1" = artisan ] && [ "$2" = idesk:inspect-console-database ] || exit 1
+        printf '%s\n' "$database_state"
+    }
+    DB_CONNECTION=mysql DB_DATABASE=previous
+    database_state=existing
+    idesk_check_database
+    case_name=existing-external-database-empty-volume
+    reject idesk_select_storage "$root"
+    APP_KEY=original IDESK_SERVER_SECRET=link
+    case_name=existing-external-database-missing-server
+    reject idesk_select_storage "$root"
+    EMBEDDED=0
+    idesk_select_storage "$root"
+    unset APP_KEY IDESK_SERVER_SECRET
+    DB_CONNECTION=sqlite DB_URL=mysql://db/previous
+    idesk_check_database
+    case_name=existing-via-url
+    reject idesk_select_storage "$root"
+    database_state=empty
+    EMBEDDED=1
+    idesk_check_database
+    idesk_select_storage "$root"
+    [ "$DB_DATABASE" = previous ] && [ "$_resume" = 0 ] && [ "$_new_sqlite" = 0 ] || exit 1
+    database_state=unknown
+    case_name=unexpected-database-state
+    reject idesk_check_database
+)
+(
     fresh="$root/fresh"
     mkdir "$fresh"
     idesk_select_storage "$fresh"

@@ -66,8 +66,8 @@ class BackupService
     public const KEEP_ON_RESTORE = ['migrations'];
 
     /**
-     * Columns holding Laravel-encrypted payloads. Re-keyed on restore when the
-     * archive's APP_KEY differs from this install's.
+     * Laravel-encrypted columns. The archive must need only its own APP_KEY
+     * even when the source installation has rotated keys several times.
      *
      * @var array<string, list<string>>
      */
@@ -463,11 +463,7 @@ class BackupService
                 throw new RuntimeException("Cannot write to {$dir}.");
             }
 
-            $tables = [];
-            foreach ($this->tables() as $table) {
-                $tables[$table] = $this->dumpTable($table, "{$pkg}/db/{$table}.ndjson.gz");
-            }
-
+            $tables = $this->dumpDatabase($pkg.'/db');
             $files = $this->collectFiles($pkg.'/files');
 
             $manifest = [
@@ -518,32 +514,72 @@ class BackupService
     public function tables(): array
     {
         $connection = DB::connection();
-        $schema = $connection->getDriverName() === 'sqlite' ? null : $connection->getDatabaseName();
+        $schema = in_array($connection->getDriverName(), ['mysql', 'mariadb'], true) ? $connection->getDatabaseName() : null;
 
-        $names = Schema::getTableListing(schema: $schema, schemaQualified: false);
+        $names = $connection->getSchemaBuilder()->getTableListing(schema: $schema, schemaQualified: false);
         $names = array_filter($names, fn ($n) => ! in_array($n, self::SKIP_TABLES, true) && ! str_starts_with($n, 'sqlite_'));
         sort($names);
 
         return array_values($names);
     }
 
-    private function dumpTable(string $table, string $file): int
+    /** All table reads, including paginated ones, must share one snapshot. */
+    private function dumpDatabase(string $dir): array
+    {
+        $db = DB::connection();
+        $outer = $db->transactionLevel() === 0;
+        $driver = $db->getDriverName();
+        // MySQL and MariaDB set the isolation of the next transaction.
+        // PostgreSQL sets it inside BEGIN. SQLite pins its snapshot on read.
+        if ($outer && in_array($driver, ['mysql', 'mariadb'], true)) {
+            $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+
+        return $db->transaction(function () use ($db, $driver, $outer, $dir) {
+            if ($outer && $driver === 'pgsql') {
+                $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            }
+            $schema = $db->getSchemaBuilder();
+            $tables = [];
+            foreach ($this->tables() as $table) {
+                $rows = $schema->hasColumn($table, 'id')
+                    ? $db->table($table)->orderBy('id')->lazyById(1000)
+                    : $db->table($table)->cursor();
+                $tables[$table] = $this->writeRows($table, $rows, "{$dir}/{$table}.ndjson.gz", Crypt::getFacadeRoot());
+            }
+
+            return $tables;
+        });
+    }
+
+    /** Stream rows under the current key. Never export the historical keys. */
+    private function writeRows(string $table, iterable $rows, string $file, Encrypter $source): int
     {
         $gz = gzopen($file, 'wb6');
         if ($gz === false) {
             throw new RuntimeException("Cannot write {$file}.");
         }
-
-        $rows = Schema::hasColumn($table, 'id')
-            ? DB::table($table)->orderBy('id')->lazyById(1000)
-            : DB::table($table)->cursor();
-
         $count = 0;
-        foreach ($rows as $row) {
-            gzwrite($gz, json_encode((array) $row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\n");
-            $count++;
+        try {
+            foreach ($rows as $row) {
+                $row = (array) $row;
+                foreach (self::ENCRYPTED_COLUMNS[$table] ?? [] as $column) {
+                    if (isset($row[$column])) {
+                        $row[$column] = $this->rekey($source, $row[$column]);
+                    }
+                }
+                $line = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)."\n";
+                if (gzwrite($gz, $line) !== strlen($line)) {
+                    throw new RuntimeException("Incomplete backup of {$table}.");
+                }
+                $count++;
+            }
+        } finally {
+            $closed = gzclose($gz);
         }
-        gzclose($gz);
+        if (! $closed) {
+            throw new RuntimeException("Could not finish backup of {$table}.");
+        }
 
         return $count;
     }
@@ -555,7 +591,10 @@ class BackupService
     {
         $files = [];
 
-        file_put_contents($dir.'/app_key', (string) config('app.key'));
+        $key = (string) config('app.key');
+        if ($key === '' || file_put_contents($dir.'/app_key', $key) !== strlen($key)) {
+            throw new RuntimeException('Could not save the application key in the backup.');
+        }
         $files[] = 'app_key';
 
         $secret = (string) config('idesk.server_secret');
@@ -565,21 +604,33 @@ class BackupService
         }
 
         $server = (string) config('idesk.server_dir');
-        if ($server !== '' && is_dir($server)) {
-            foreach (self::SERVER_FILES as $name) {
-                $source = $server.'/'.$name;
-                if (! is_file($source)) {
-                    continue;
-                }
-                if (! is_readable($source)) {
-                    throw new RuntimeException("Cannot read server file {$name} for backup.");
-                }
-                $relative = self::SERVER_DIRS[self::APP].'/'.$name;
-                $name === 'db_v2.sqlite3'
-                    ? $this->snapshotSqlite($source, $dir.'/'.$relative)
-                    : copy($source, $dir.'/'.$relative);
-                $files[] = $relative;
+        if ($server === '' && ! config('idesk.embedded_server')) {
+            return $files;
+        }
+        if ($server === '' || ! is_dir($server)) {
+            throw new RuntimeException('The server directory is unavailable for backup.');
+        }
+        $prefix = self::SERVER_DIRS[self::APP].'/';
+        foreach (self::SERVER_FILES as $name) {
+            $source = $server.'/'.$name;
+            if ($name === 'id_ed25519.pub' && ! file_exists($source)) {
+                continue; // Derived from the private key on restore.
             }
+            if (! is_file($source) || ! is_readable($source)) {
+                throw new RuntimeException("Cannot read server file {$name} for backup.");
+            }
+            $relative = $prefix.$name;
+            if ($name === 'db_v2.sqlite3') {
+                $this->snapshotSqlite($source, $dir.'/'.$relative);
+            } elseif (! copy($source, $dir.'/'.$relative)) {
+                throw new RuntimeException("Cannot copy server file {$name} for backup.");
+            }
+            $files[] = $relative;
+        }
+        $public = ServerRestore::validateIdentity($dir.'/'.$prefix.'id_ed25519');
+        $pubFile = $dir.'/'.$prefix.'id_ed25519.pub';
+        if (is_file($pubFile) && trim((string) file_get_contents($pubFile)) !== $public) {
+            throw new RuntimeException('The backup server keys do not match.');
         }
 
         return $files;
@@ -716,15 +767,26 @@ class BackupService
             if ($oldKey === '') {
                 throw new RuntimeException('The backup has no application key.');
             }
-            $rekey = $oldKey !== (string) config('app.key')
-                ? new Encrypter($this->keyBytes($oldKey), (string) config('app.cipher'))
-                : null;
+            $source = new Encrypter($this->keyBytes($oldKey), (string) config('app.cipher'));
+            // Older archives may contain values from before a rotation.
+            // Accept only extra keys explicitly provided by the operator.
+            $source->previousKeys(array_map($this->keyBytes(...), config('app.previous_keys', [])));
 
-            $result = ['tables' => 0, 'rows' => 0, 'rekeyed' => $rekey !== null, 'files' => [], 'restart_needed' => false, 'dropped_columns' => [], 'app_version' => (string) ($manifest['app_version'] ?? '')];
+            $result = ['tables' => 0, 'rows' => 0, 'rekeyed' => $oldKey !== (string) config('app.key'), 'files' => [], 'restart_needed' => false, 'dropped_columns' => [], 'app_version' => (string) ($manifest['app_version'] ?? '')];
 
-            // Validate each stream with bounded memory before locking the live tables.
+            // Resolve every encrypted field before staging files or deleting rows.
+            // The temporary copies contain only current-key ciphertext.
+            $sources = [];
             foreach ($restore as $table) {
-                if (iterator_count($this->readRows("{$work}/db/{$table}.ndjson.gz")) !== $manifest['tables'][$table]) {
+                $file = "{$work}/db/{$table}.ndjson.gz";
+                if (isset(self::ENCRYPTED_COLUMNS[$table])) {
+                    $sources[$table] = $file.'.ready';
+                    $count = $this->writeRows($table, $this->readRows($file), $sources[$table], $source);
+                } else {
+                    $sources[$table] = $file;
+                    $count = iterator_count($this->readRows($file));
+                }
+                if ($count !== $manifest['tables'][$table]) {
                     throw new RuntimeException('The restored row count does not match the backup manifest.');
                 }
             }
@@ -741,13 +803,12 @@ class BackupService
             }
 
             try {
-                $connection->transaction(function () use ($live, $restore, $manifest, $work, $rekey, $staged, &$result) {
+                $connection->transaction(function () use ($live, $sources, $manifest, $staged, &$result) {
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
                         DB::table($table)->delete();
                     }
 
-                    foreach ($restore as $table) {
-                        $file = "{$work}/db/{$table}.ndjson.gz";
+                    foreach ($sources as $table => $file) {
                         if (! is_file($file)) {
                             throw new RuntimeException('The backup is missing a table.');
                         }
@@ -764,14 +825,6 @@ class BackupService
                                     unset($row[$column]);
                                 }
                             }
-                            if ($rekey !== null && isset(self::ENCRYPTED_COLUMNS[$table])) {
-                                foreach (self::ENCRYPTED_COLUMNS[$table] as $column) {
-                                    if (array_key_exists($column, $row)) {
-                                        $row[$column] = $this->rekey($rekey, $row[$column]);
-                                    }
-                                }
-                            }
-
                             $batch[] = $row;
                             if (count($batch) >= self::CHUNK) {
                                 DB::table($table)->insert($batch);
@@ -842,8 +895,8 @@ class BackupService
     }
 
     /**
-     * Re-encrypt one value from the archive's key to this install's. Anything
-     * that is not a Laravel payload (plain settings, NULLs) passes through.
+     * Re-encrypt a Laravel payload under the current key without changing
+     * its serialization. Settings also contain ordinary plain values.
      */
     private function rekey(Encrypter $old, mixed $value): mixed
     {
@@ -861,8 +914,7 @@ class BackupService
             // encrypting and encryptString does not, and this keeps either.
             return Crypt::encrypt($old->decrypt($value, false), false);
         } catch (Throwable) {
-            // Roll back the transaction. Never log the old key or payload.
-            throw new RuntimeException('An encrypted backup value could not be restored.');
+            throw new RuntimeException('An encrypted backup value could not be decrypted. Check APP_KEY and APP_PREVIOUS_KEYS.');
         }
     }
 

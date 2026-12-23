@@ -1,6 +1,6 @@
 # iDesk Web. Pin the server tag here for both Release and manual builds.
 # Override SERVER_VERSION to test a different server, including legacy 1.5.1.
-ARG SERVER_VERSION=test-45f79ff05b84
+ARG SERVER_VERSION=test-a2408b12c846
 FROM docker.io/oemoss/idesk-server:${SERVER_VERSION} AS server
 
 # The same browser bundle ships on both architectures. Keep it in a clean

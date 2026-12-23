@@ -3,11 +3,12 @@
 namespace App\Console\Commands;
 
 use App\Services\Backups\ServerRestore;
+use App\Services\ServerLink;
 use Illuminate\Console\Command;
 
 class ApplyServerRestore extends Command
 {
-    protected $signature = 'idesk:apply-server-restore';
+    protected $signature = 'idesk:apply-server-restore {--print-policy-mode}';
 
     protected $description = 'Apply a committed restore before starting the stopped ID and relay servers';
 
@@ -22,6 +23,9 @@ class ApplyServerRestore extends Command
         }
 
         ServerRestore::adopt();
+        if ($this->option('print-policy-mode')) {
+            $this->line(ServerLink::mode());
+        }
 
         return self::SUCCESS;
     }

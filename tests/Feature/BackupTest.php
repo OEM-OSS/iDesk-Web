@@ -9,6 +9,7 @@ use App\Services\Backups\BackupService;
 use App\Services\Backups\FtpTarget;
 use App\Services\Backups\S3Target;
 use App\Services\Backups\ServerRestore;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -120,6 +121,43 @@ it('writes one archive holding the database, the app key and the server files', 
         ->and($manifest['files'])->toContain('idesk-server/id_ed25519.pub');
 });
 
+it('keeps the console snapshot consistent when another connection commits between tables', function () {
+    $path = $this->dir.'/console.sqlite';
+    $writer = new PDO('sqlite:'.$path);
+    $writer->exec('PRAGMA journal_mode=WAL');
+    $writer->exec('CREATE TABLE pending_server_restores (id INTEGER PRIMARY KEY)');
+    foreach (['settings', 'users'] as $table) {
+        $writer->exec("CREATE TABLE {$table} (id INTEGER PRIMARY KEY, revision INTEGER)");
+        $writer->exec("INSERT INTO {$table} VALUES (1, 1)");
+    }
+    $default = DB::getDefaultConnection();
+    config(['database.connections.backup_snapshot' => ['driver' => 'sqlite', 'database' => $path]]);
+    DB::setDefaultConnection('backup_snapshot');
+    try {
+        $changed = false;
+        DB::listen(function (QueryExecuted $query) use (&$writer, &$changed) {
+            if ($changed || $query->connectionName !== 'backup_snapshot' || ! str_contains($query->sql, 'from "settings"')) {
+                return;
+            }
+            $changed = true;
+            $writer->exec('BEGIN; UPDATE settings SET revision = 2; UPDATE users SET revision = 2; COMMIT');
+        });
+
+        $backup = app(BackupService::class)->create();
+        $archive = new PharData($backup['path']);
+        expect($changed)->toBeTrue();
+        foreach (['settings', 'users'] as $table) {
+            $row = json_decode(gzdecode($archive["db/{$table}.ndjson.gz"]->getContent()), true, flags: JSON_THROW_ON_ERROR);
+            expect((int) $row['revision'])->toBe(1)
+                ->and((int) $writer->query("SELECT revision FROM {$table}")->fetchColumn())->toBe(2);
+        }
+    } finally {
+        DB::setDefaultConnection($default);
+        DB::purge('backup_snapshot');
+        $writer = null;
+    }
+});
+
 it('includes committed peer rows still in the WAL in the standalone snapshot', function () {
     $live = new PDO('sqlite:'.$this->dir.'/server-state/db_v2.sqlite3');
     expect($live->query('PRAGMA journal_mode=WAL')->fetchColumn())->toBe('wal');
@@ -140,6 +178,13 @@ it('does not publish an archive if the peer database cannot be snapshotted', fun
     expect($service->list())->toBeEmpty()
         ->and(glob($this->dir.'/backups/.work-*'))->toBe([]);
 });
+
+it('does not silently create a partial server archive', function (string $name) {
+    unlink($this->dir.'/server-state/'.$name);
+    $service = app(BackupService::class);
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, "Cannot read server file {$name}")
+        ->and($service->list())->toBeEmpty();
+})->with(['id_ed25519', 'db_v2.sqlite3']);
 
 it('writes and reads archives under a dotted path without moving the working directory', function () {
     // PR #106: PharData probes dotted components such as a domain-named
@@ -200,6 +245,43 @@ it('restores a console-only archive without a server directory or pending batch'
     expect($service->restore($backup['path'])['restart_needed'])->toBeFalse()
         ->and(Setting::get('rdgen_url'))->toBe('saved')
         ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+});
+
+it('only accepts legacy key-only archives with a matching existing server and peer database', function () {
+    $service = app(BackupService::class);
+    Setting::put('rdgen_url', 'archived');
+    $backup = $service->create();
+    $archive = new PharData($backup['path']);
+    $manifest = $backup['manifest'];
+    foreach (['id_ed25519.pub', 'db_v2.sqlite3'] as $name) {
+        $archive->delete('files/idesk-server/'.$name);
+        $manifest['files'] = array_values(array_diff($manifest['files'], ['idesk-server/'.$name]));
+    }
+    $archive->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    unset($archive);
+
+    $server = $this->dir.'/server-state';
+    $other = sodium_crypto_sign_keypair();
+    file_put_contents($server.'/id_ed25519', base64_encode(sodium_crypto_sign_secretkey($other)));
+    file_put_contents($server.'/id_ed25519.pub', base64_encode(sodium_crypto_sign_publickey($other)));
+    Setting::put('rdgen_url', 'live');
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'same server identity')
+        ->and(Setting::get('rdgen_url'))->toBe('live')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+
+    file_put_contents($server.'/id_ed25519', $this->privateKey);
+    file_put_contents($server.'/id_ed25519.pub', $this->publicKey);
+    rename($server.'/db_v2.sqlite3', $server.'/offline.sqlite3');
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'same server identity')
+        ->and(Setting::get('rdgen_url'))->toBe('live')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+    rename($server.'/offline.sqlite3', $server.'/db_v2.sqlite3');
+    $before = hash_file('sha256', $server.'/db_v2.sqlite3');
+    $service->restore($backup['path']);
+    ServerRestore::adopt();
+    expect(Setting::get('rdgen_url'))->toBe('archived')
+        ->and(hash_file('sha256', $server.'/db_v2.sqlite3'))->toBe($before)
+        ->and(file_get_contents($server.'/id_ed25519.pub'))->toBe($this->publicKey);
 });
 
 it('preflights the archive and deployment before changing console or server data', function (string $case, string $error) {
@@ -279,6 +361,7 @@ it('ignores orphan batches and verifies the entire committed batch before the fi
     config(['idesk.private_key_file' => $this->dir.'/unreadable', 'idesk.mounted_public_key' => $this->publicKey]);
     $service->restore($backup['path']);
     $dir = $server.'/.idesk-restore-'.DB::table('pending_server_restores')->sole()->batch;
+    file_put_contents($server.'/policy_snapshot.json', 'stale');
     $db = $dir.'/db_v2.sqlite3';
     $bytes = file_get_contents($db);
     config(['idesk.public_key' => 'new-deployment-pin']);
@@ -301,6 +384,7 @@ it('ignores orphan batches and verifies the entire committed batch before the fi
     ServerRestore::adopt();
     ServerRestore::adopt();
     expect(DB::table('pending_server_restores')->exists())->toBeFalse()
+        ->and($server.'/policy_snapshot.json')->not->toBeFile()
         ->and(is_dir($dir))->toBeFalse()
         ->and(file_get_contents($server.'/db_v2.sqlite3'))->toBe($bytes)
         ->and(glob($server.'/db_v2.sqlite3-*'))->toBe([]);
@@ -329,29 +413,79 @@ it('re-keys encrypted values when the archive came from another app key', functi
         ->and(User::find($user->id)->totp_secret)->toBe('JBSWY3DPEHPK3PXP');
 });
 
-it('rolls back the database and leaves server files alone if a credential cannot be re-keyed', function () {
+it('exports rotated credentials under the archive key without modifying the source database', function () {
+    $first = (string) config('app.key');
+    $second = 'base64:'.base64_encode(random_bytes(32));
+    $current = 'base64:'.base64_encode(random_bytes(32));
+    $ciphertext = Crypt::encryptString('mail-secret');
+    Setting::put('smtp_password', $ciphertext);
+    swapAppKey($second);
+    Setting::put('backup_ftp_password', Crypt::encryptString('ftp-secret'));
+    config(['app.previous_keys' => [$second, $first]]);
+    swapAppKey($current);
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    expect(Setting::get('smtp_password'))->toBe($ciphertext)
+        ->and($backup['manifest']['files'])->not->toContain('previous_keys');
+
+    config(['app.previous_keys' => []]);
+    swapAppKey('base64:'.base64_encode(random_bytes(32)));
+    $service->restore($backup['path']);
+    expect(Crypt::decryptString(Setting::get('smtp_password')))->toBe('mail-secret')
+        ->and(Crypt::decryptString(Setting::get('backup_ftp_password')))->toBe('ftp-secret');
+});
+
+it('preflights old mixed-key archives even when the recorded key matches this install', function () {
+    $service = app(BackupService::class);
+    $old = (string) config('app.key');
+    Setting::put('smtp_password', Crypt::encryptString('old-secret'));
+    $backup = $service->create();
+    $current = 'base64:'.base64_encode(random_bytes(32));
+    $archive = new PharData($backup['path']);
+    $archive->addFromString('files/app_key', $current);
+    unset($archive);
+    swapAppKey($current);
+    Setting::put('smtp_password', Crypt::encryptString('live-secret'));
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'APP_PREVIOUS_KEYS')
+        ->and(Crypt::decryptString(Setting::get('smtp_password')))->toBe('live-secret')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+
+    config(['app.previous_keys' => [$old]]);
+    $service->restore($backup['path']);
+    config(['app.previous_keys' => []]);
+    swapAppKey($current);
+    expect(Crypt::decryptString(Setting::get('smtp_password')))->toBe('old-secret');
+});
+
+it('rejects unreadable credentials before publishing a backup or replacing live data', function () {
     $service = app(BackupService::class);
     $original = (string) config('app.key');
     $user = User::create(['username' => 'owner', 'password' => 'x']);
     $book = AddressBook::personalFor($user);
     $book->update(['default_password_enc' => Crypt::encryptString('book-default')]);
-    // Simulate an archive made after an operator replaced the source key.
-    swapAppKey('base64:'.base64_encode(random_bytes(32)));
+    $other = 'base64:'.base64_encode(random_bytes(32));
+    swapAppKey($other);
     try {
-        $backup = $service->create();
+        expect(fn () => $service->create())->toThrow(RuntimeException::class, 'APP_PREVIOUS_KEYS')
+            ->and($service->list())->toBeEmpty();
     } finally {
         swapAppKey($original);
     }
 
+    // Simulate a legacy archive made after the operator replaced the source key.
+    $backup = $service->create();
+    $archive = new PharData($backup['path']);
+    $archive->addFromString('files/app_key', $other);
+    unset($archive);
     Setting::put('rdgen_url', 'keep-after-rollback');
     expect(fn () => $service->restore($backup['path']))
-        ->toThrow(RuntimeException::class, 'An encrypted backup value could not be restored.')
+        ->toThrow(RuntimeException::class, 'APP_PREVIOUS_KEYS')
         ->and(Crypt::decryptString($book->fresh()->default_password_enc))->toBe('book-default')
         ->and(DB::table('pending_server_restores')->exists())->toBeFalse()
         ->and(glob($this->dir.'/server-state/.idesk-restore-*'))->toBe([])
         ->and($this->dir.'/server-state/id_ed25519.restore')->not->toBeFile();
     $this->assertDatabaseHas('settings', ['key' => 'rdgen_url', 'value' => 'keep-after-rollback']);
-    // The failed transaction also released the backup lock.
+    // Failed preflight also released the backup lock.
     expect($service->create()['path'])->toBeFile();
 });
 

@@ -46,6 +46,8 @@ final class ServerRestore
         }
         if (is_file($source.'/db_v2.sqlite3')) {
             self::validatePeers($source.'/db_v2.sqlite3');
+        } else {
+            self::requireMatchingPeers($server, $public);
         }
 
         $batch = bin2hex(random_bytes(16));
@@ -101,7 +103,19 @@ final class ServerRestore
         return $server;
     }
 
-    private static function validateIdentity(string $file): string
+    // Older identity-only archives cannot replace the owner of an unrelated
+    // peer database. Check again at adoption in case the volume was changed.
+    private static function requireMatchingPeers(string $server, string $public): void
+    {
+        $key = $server.'/id_ed25519';
+        $peers = $server.'/db_v2.sqlite3';
+        if (! is_file($key) || ! is_file($peers) || ! hash_equals(self::validateIdentity($key), $public)) {
+            throw new RuntimeException('A backup without a peer database requires the same server identity and its original peer database.');
+        }
+        self::validatePeers($peers);
+    }
+
+    public static function validateIdentity(string $file): string
     {
         $encoded = trim((string) file_get_contents($file));
         $secret = base64_decode($encoded, true);
@@ -214,7 +228,16 @@ final class ServerRestore
                 }
                 $paths[$name] = $path;
             }
-            self::validateIdentity($paths['id_ed25519']);
+            $public = self::validateIdentity($paths['id_ed25519']);
+            if (! isset($paths['db_v2.sqlite3'])) {
+                self::requireMatchingPeers($server, $public);
+            }
+            // A snapshot belongs to the previous console and peer database.
+            // Remove it before swapping files and consuming the pending row.
+            $policy = $server.'/policy_snapshot.json';
+            if ((file_exists($policy) || is_link($policy)) && ! @unlink($policy)) {
+                throw new RuntimeException('Cannot remove the previous server policy snapshot.');
+            }
             foreach ($paths as $name => $path) {
                 $destination = $server.'/'.$name;
                 if ($path !== $destination && ! rename($path, $destination)) {
