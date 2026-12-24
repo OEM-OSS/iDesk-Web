@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Full version for main (defaults to VERSION). The test branch always uses test."
+        description: "Optional check on main: must match VERSION. The test branch always uses test."
         required: false
         default: ""
         type: string
@@ -63,6 +63,7 @@ jobs:
           # Retain the exact build identity inside Web, independently of the public tag.
           version="test-${GITHUB_SHA::12}"
           channel=test
+          source_version="$(cat VERSION)"
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             version="${RELEASE_TAG#v}"
             channel=release
@@ -71,7 +72,7 @@ jobs:
             channel=main
             version="${REQUESTED_VERSION#v}"
             if [[ -z "$REQUESTED_VERSION" ]]; then
-              version="$(tr -d '[:space:]' < VERSION)"
+              version="$source_version"
             fi
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/test ]]; then
             tags="$image:test"
@@ -81,6 +82,10 @@ jobs:
           if [[ "$channel" == main || "$channel" == release ]]; then
             if [[ ! "$version" =~ $full || ${#version} -gt 128 ]]; then
               echo "::error::Expected a full release version, e.g. 1.24.2"
+              exit 1
+            fi
+            if [[ "$version" != "$source_version" ]]; then
+              echo "::error::The Web image version must match VERSION ($source_version). Select the Server tag separately."
               exit 1
             fi
             tags="$image:latest,$image:$version"

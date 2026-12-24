@@ -10,6 +10,7 @@ use App\Services\Backups\BackupService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
@@ -223,6 +224,7 @@ class BackupManager extends Component
         $this->authorizeConsole('setting', 'rw');
         $this->saved = false;
 
+        $this->allowArchiveTime();
         $code = Artisan::call('idesk:backup');
         $output = trim(Artisan::output());
 
@@ -275,6 +277,7 @@ class BackupManager extends Component
             return;
         }
 
+        $this->allowArchiveTime();
         $this->runRestore($backups, $path, $name);
     }
 
@@ -289,6 +292,7 @@ class BackupManager extends Component
 
         $backups = app(BackupService::class);
 
+        $this->allowArchiveTime();
         try {
             $name = $backups->import($this->upload->getRealPath(), $this->upload->getClientOriginalName());
         } catch (Throwable $e) {
@@ -311,21 +315,45 @@ class BackupManager extends Component
             }
         }
 
-        $this->runRestore($backups, $backups->directory().'/'.$name, $name);
+        $this->runRestore($backups, $backups->directory().'/'.$name, $name, uploaded: true);
     }
 
-    private function runRestore(BackupService $backups, string $path, string $name): void
+    private function allowArchiveTime(): void
     {
+        // Installer copies and checksums can exceed PHP's default 30s CPU budget.
+        if (PHP_SAPI !== 'cli' && function_exists('set_time_limit')) {
+            set_time_limit(3600);
+        }
+    }
+
+    private function runRestore(BackupService $backups, string $path, string $name, bool $uploaded = false): void
+    {
+        // The old user ID can disappear or belong to somebody else after restore.
+        $audit = [
+            'username' => auth()->user()->username,
+            'ip' => request()->ip(),
+            'action' => 'backup.restore',
+            'target_type' => 'backup',
+            'target_id' => $name,
+        ];
         try {
             $result = $backups->restore($path);
         } catch (Throwable $e) {
-            ConsoleAudit::record('backup.restore', 'Restore of '.$name.' failed: '.$e->getMessage(), 'backup', $name);
+            if ($uploaded) {
+                // Only the separate copy created for this request, never a listed backup.
+                try {
+                    $backups->delete($name);
+                } catch (Throwable $cleanupError) {
+                    report($cleanupError);
+                }
+            }
+            $this->auditRestore($audit, 'Restore of '.$name.' failed: '.$e->getMessage());
             $this->notice = ['tone' => 'danger', 'text' => __('messages.restore_failed', ['error' => $e->getMessage()])];
 
             return;
         }
 
-        ConsoleAudit::record('backup.restore', 'Restored backup '.$name, 'backup', $name);
+        $this->auditRestore($audit, 'Restored backup '.$name);
 
         $text = __('messages.restored', ['name' => $name, 'rows' => $result['rows'], 'tables' => $result['tables']]);
         if ($result['rekeyed']) {
@@ -333,6 +361,9 @@ class BackupManager extends Component
         }
         foreach ($result['dropped_columns'] as $table => $columns) {
             $text .= ' '.__('messages.restore_ignored', ['table' => $table, 'columns' => implode(', ', $columns)]);
+        }
+        if ($result['missing_downloads'] > 0) {
+            $text .= ' '.__('downloads.downloads').' ('.$result['missing_downloads'].') — '.__('downloads.stored_file_is_missing_from');
         }
         if ($result['restart_needed']) {
             $text .= ' '.__('messages.restore_server_files', ['files' => implode(', ', $result['files'])]);
@@ -343,6 +374,16 @@ class BackupManager extends Component
 
         // The restored rows are the truth now, including these settings.
         $this->mount();
+    }
+
+    private function auditRestore(array $snapshot, string $summary): void
+    {
+        try {
+            ConsoleAudit::create($snapshot + ['user_id' => null, 'summary' => Str::limit($summary, 250)]);
+        } catch (Throwable $e) {
+            // A logging failure must not hide a committed restore or its restart notice.
+            report($e);
+        }
     }
 
     public function render()

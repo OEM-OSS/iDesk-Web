@@ -61,6 +61,9 @@ class Restore extends Command
         foreach ($result['dropped_columns'] as $table => $columns) {
             $this->warn("{$table}: ignored columns this version does not have (".implode(', ', $columns).')');
         }
+        if ($result['missing_downloads'] > 0) {
+            $this->warn("{$result['missing_downloads']} client installer(s) unavailable. Re-upload them before publishing.");
+        }
         if ($result['restart_needed']) {
             $this->warn('Server files staged ('.implode(', ', $result['files']).'). Restart the container to adopt them.');
         }

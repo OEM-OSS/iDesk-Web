@@ -40,6 +40,7 @@ use Throwable;
  *   files/server_secret            when the console-server link is on
  *   files/idesk-server/            embedded server keys and peer database
  *                                  from IDESK_SERVER_DIR
+ *   downloads/<id>                 optional client installers, indexed by digest
  * Legacy format 1 archives store these three files under files/rustdesk/.
  */
 class BackupService
@@ -434,12 +435,35 @@ class BackupService
             }
         }
 
-        if (! @copy($sourcePath, $dir.'/'.$name)) {
+        $path = $dir.'/'.$name;
+        $target = @fopen($path, 'xb');
+        if (! $target) {
             throw new RuntimeException('Could not store the uploaded backup.');
         }
-        file_put_contents($dir.'/'.$name.'.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-        @chmod($dir.'/'.$name, 0600);
-        @chmod($dir.'/'.$name.'.json', 0600);
+        try {
+            try {
+                @chmod($path, 0600);
+                $input = fopen($sourcePath, 'rb');
+                try {
+                    if (stream_copy_to_stream($input, $target) !== filesize($sourcePath) || ! fflush($target)) {
+                        throw new RuntimeException('Could not store the uploaded backup.');
+                    }
+                } finally {
+                    fclose($input);
+                }
+            } finally {
+                fclose($target);
+            }
+            $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (file_put_contents($path.'.json', $json) !== strlen($json)) {
+                throw new RuntimeException('Could not store the uploaded backup manifest.');
+            }
+            @chmod($path.'.json', 0600);
+        } catch (Throwable $e) {
+            @unlink($path.'.json');
+            @unlink($path);
+            throw $e;
+        }
 
         return $name;
     }
@@ -465,6 +489,13 @@ class BackupService
 
             $tables = $this->dumpDatabase($pkg.'/db');
             $files = $this->collectFiles($pkg.'/files');
+            // Follow the snapshot, never a second live query or a directory listing.
+            $downloads = isset($tables['client_downloads'])
+                ? DownloadArchive::collect($this->readRows($pkg.'/db/client_downloads.ndjson.gz'), $pkg)
+                : [];
+            if (count($downloads) !== ($tables['client_downloads'] ?? 0)) {
+                throw new RuntimeException('Incomplete client installer snapshot.');
+            }
 
             $manifest = [
                 'format' => self::FORMAT,
@@ -476,8 +507,12 @@ class BackupService
                 'db_driver' => DB::connection()->getDriverName(),
                 'tables' => $tables,
                 'files' => $files,
+                'downloads' => $downloads,
             ];
-            file_put_contents($pkg.'/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (file_put_contents($pkg.'/manifest.json', $json) !== strlen($json)) {
+                throw new RuntimeException('Could not write the backup manifest.');
+            }
 
             $name = self::PREFIX.now()->format('Ymd-His').'.tar';
             $path = $dir.'/'.$name;
@@ -490,13 +525,18 @@ class BackupService
             // the listing never shows a half-written archive.
             $tar = $this->openTar($work.'/archive.tar');
             $tar->buildFromDirectory($pkg);
+            foreach ($downloads as $id => $digest) {
+                if ($digest !== null && ! isset($tar['downloads/'.$id])) {
+                    throw new RuntimeException("Could not archive client installer {$id}.");
+                }
+            }
             unset($tar);
 
             if (! rename($work.'/archive.tar', $path)) {
                 throw new RuntimeException("Could not write {$path}.");
             }
             @chmod($path, 0600);
-            file_put_contents($path.'.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            file_put_contents($path.'.json', $json);
             @chmod($path.'.json', 0600);
 
             return ['name' => $name, 'path' => $path, 'size' => (int) filesize($path), 'manifest' => $manifest];
@@ -698,6 +738,10 @@ class BackupService
                 throw new RuntimeException('The backup has an invalid or missing file.');
             }
         }
+        if (array_key_exists('downloads', $manifest)
+            && (! is_array($manifest['downloads']) || count($manifest['downloads']) !== ($manifest['tables']['client_downloads'] ?? 0))) {
+            throw new RuntimeException('The backup has an incomplete installer list.');
+        }
 
         return $manifest;
     }
@@ -708,7 +752,7 @@ class BackupService
      * @return array{
      *   tables: int, rows: int, rekeyed: bool, files: list<string>,
      *   restart_needed: bool, dropped_columns: array<string, list<string>>,
-     *   app_version: string
+     *   app_version: string, missing_downloads: int
      * }
      */
     public function restore(string $path): array
@@ -717,6 +761,7 @@ class BackupService
         $dir = $this->directory();
         $work = $dir.'/.restore-'.bin2hex(random_bytes(4));
         $staged = null;
+        $downloads = new DownloadArchive;
 
         try {
             ServerRestore::ensureNonePending();
@@ -790,6 +835,10 @@ class BackupService
                     throw new RuntimeException('The restored row count does not match the backup manifest.');
                 }
             }
+            if (isset($sources['client_downloads'])) {
+                $downloads->prepare($archive, $this->readRows($sources['client_downloads']), $manifest['downloads'] ?? null);
+            }
+            $result['missing_downloads'] = $downloads->missing;
             $staged = ServerRestore::prepare($work.'/'.$serverPath);
             $result['files'] = $staged?->names() ?? [];
             $result['restart_needed'] = $staged !== null;
@@ -803,7 +852,12 @@ class BackupService
             }
 
             try {
-                $connection->transaction(function () use ($live, $sources, $manifest, $staged, &$result) {
+                $connection->transaction(function () use ($live, $sources, $manifest, $staged, $downloads, &$result) {
+                    // These tables are excluded from both the dump and replacement.
+                    // Their previous user IDs might now identify different people.
+                    foreach (['password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
+                        DB::table($table)->delete();
+                    }
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
                         DB::table($table)->delete();
                     }
@@ -819,6 +873,9 @@ class BackupService
                         $inserted = 0;
 
                         foreach ($this->readRows($file) as $row) {
+                            if ($table === 'client_downloads') {
+                                $row = $downloads->restoredRow($row);
+                            }
                             foreach ($row as $column => $value) {
                                 if (! isset($columns[$column])) {
                                     $dropped[$column] = true;
@@ -850,6 +907,7 @@ class BackupService
                     $staged?->record();
                 });
                 $staged = null; // The committed batch now belongs to the startup process.
+                $downloads = null;
             } finally {
                 Schema::enableForeignKeyConstraints();
             }
@@ -863,6 +921,7 @@ class BackupService
             // A lost acknowledgement during COMMIT leaves its outcome
             // uncertain. Never erase a batch that may already be committed.
             $staged?->discardIfUncommitted();
+            $downloads?->discardIfUncommitted();
             $this->removeTree($work);
             $lock->release();
         }

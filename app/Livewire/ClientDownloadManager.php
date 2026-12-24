@@ -161,6 +161,12 @@ class ClientDownloadManager extends Component
 
         $download = $this->editing ? ClientDownload::findOrFail($this->editing) : new ClientDownload;
 
+        if (! $this->file && $this->isPublished && ! $download->fileExists()) {
+            $this->addError('file', __('downloads.stored_file_is_missing_from'));
+
+            return;
+        }
+
         // Replacing a file: drop the old bytes only once the new ones are
         // safely written, and never before (a failed store would otherwise
         // leave the row pointing at nothing).
@@ -233,6 +239,12 @@ class ClientDownloadManager extends Component
         $this->authorizeConsole('setting', 'rw');
 
         $download = ClientDownload::findOrFail($id);
+        if (! $download->is_published && ! $download->fileExists()) {
+            $this->edit($id);
+            $this->addError('file', __('downloads.stored_file_is_missing_from'));
+
+            return;
+        }
         $download->is_published = ! $download->is_published;
         $download->save();
 
