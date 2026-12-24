@@ -1,7 +1,12 @@
 <?php
 
 use App\Livewire\BackupManager;
+use App\Livewire\ClientDownloadManager;
 use App\Models\AddressBook;
+use App\Models\ClientDownload;
+use App\Models\ConsoleAudit;
+use App\Models\OidcAuthRequest;
+use App\Models\PasswordReset;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
@@ -19,6 +24,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 function removeBackupTestTree(string $dir): void
@@ -52,6 +58,20 @@ function backupViewer(): User
     ]);
 
     return User::factory()->create(['role_id' => $role->id]);
+}
+
+function backupInstaller(): ClientDownload
+{
+    Storage::fake(ClientDownload::DISK);
+    $bytes = 'installer-content';
+    $name = 'idesk-Build001.exe';
+    Storage::disk(ClientDownload::DISK)->put($name, $bytes);
+
+    return ClientDownload::create([
+        'label' => 'Windows client', 'platform' => 'windows', 'filename' => $name,
+        'original_name' => 'idesk.exe', 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes),
+        'is_published' => true,
+    ]);
 }
 
 /** Point the app at another APP_KEY the way a different install would have one. */
@@ -234,6 +254,131 @@ it('restores every data table and stages the server files', function () {
     expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
 });
+
+it('expires previous login handoffs only when the restored users commit', function () {
+    $service = app(BackupService::class);
+    $user = User::factory()->create();
+    $backup = $service->create();
+    [, $old] = PasswordReset::issue($user);
+    DB::table('password_reset_tokens')->insert(['email' => 'local@example.com', 'token' => 'previous']);
+    OidcAuthRequest::start(['id' => '1234']);
+
+    // Duplicate primary key after preflight, forcing a rollback inside the transaction.
+    $bad = $this->dir.'/duplicate.tar';
+    copy($backup['path'], $bad);
+    $tar = new PharData($bad);
+    $rows = gzdecode($tar['db/users.ndjson.gz']->getContent());
+    $tar->addFromString('db/users.ndjson.gz', gzencode($rows.$rows));
+    $manifest = $backup['manifest'];
+    $manifest['tables']['users'] *= 2;
+    $tar->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    unset($tar);
+    expect(fn () => $service->restore($bad))->toThrow(\Illuminate\Database\QueryException::class)
+        ->and(PasswordReset::findValid($old))->not->toBeNull()
+        ->and(OidcAuthRequest::count())->toBe(1);
+
+    $service->restore($backup['path']);
+    expect(PasswordReset::findValid($old))->toBeNull()
+        ->and(DB::table('password_reset_tokens')->exists())->toBeFalse()
+        ->and(OidcAuthRequest::count())->toBe(0);
+    [, $new] = PasswordReset::issue($user->fresh());
+    expect(PasswordReset::findValid($new))->not->toBeNull();
+});
+
+it('restores installer bytes without overwriting another install or copying unlisted files', function (bool $collision) {
+    $download = backupInstaller();
+    $disk = Storage::disk(ClientDownload::DISK);
+    $disk->put('unrelated.exe', 'private');
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    expect($backup['manifest']['downloads'])->toBe([$download->id => $download->sha256]);
+    $download->delete();
+    $disk->delete('unrelated.exe');
+    if ($collision) {
+        $disk->put($download->filename, 'another installer');
+    } else {
+        $root = dirname($disk->path($download->filename));
+        rmdir($root);
+        expect(is_dir($root))->toBeFalse();
+    }
+    $result = $service->restore($backup['path']);
+    $restored = ClientDownload::sole();
+    expect($result['missing_downloads'])->toBe(0)
+        ->and($restored->is_published)->toBeTrue()
+        ->and($disk->get($restored->filename))->toBe('installer-content')
+        ->and($disk->exists('unrelated.exe'))->toBeFalse();
+    if ($collision) {
+        expect($disk->get($download->filename))->toBe('another installer');
+    }
+})->with([false, true]);
+
+it('checks installer contents and size before changing live data', function (string $bytes) {
+    $download = backupInstaller();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $tar = new PharData($backup['path']);
+    $tar->addFromString('downloads/'.$download->id, $bytes);
+    unset($tar);
+    $download->delete();
+    Setting::put('rdgen_url', 'keep');
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class)
+        ->and(Storage::disk(ClientDownload::DISK)->allFiles())->toBeEmpty()
+        ->and(Setting::get('rdgen_url'))->toBe('keep')
+        ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+})->with(['short', 'installer-CONTENT']);
+
+it('rejects paths in client installer metadata before archiving any bytes', function () {
+    backupInstaller()->update(['filename' => '../installer.exe']);
+    $service = app(BackupService::class);
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Invalid client installer metadata')
+        ->and($service->list())->toBeEmpty();
+});
+
+it('discards staged downloads on later failure and preserves unpublished builds on retry', function () {
+    $download = backupInstaller();
+    $download->update(['is_published' => false, 'sha256' => null]);
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $download->delete();
+
+    config(['idesk.server_dir' => $this->dir.'/offline']);
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'writable server directory')
+        ->and(Storage::disk(ClientDownload::DISK)->allFiles())->toBeEmpty()
+        ->and(ClientDownload::count())->toBe(0);
+
+    config(['idesk.server_dir' => $this->dir.'/server-state']);
+    $service->restore($backup['path']);
+    $restored = ClientDownload::sole();
+    expect($restored->sha256)->toBe(hash('sha256', 'installer-content'))
+        ->and($restored->is_published)->toBeFalse()
+        ->and($restored->fileExists())->toBeTrue();
+});
+
+it('only publishes a legacy installer with matching local bytes', function (bool $available) {
+    $download = backupInstaller();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $manifest = $backup['manifest'];
+    unset($manifest['downloads']);
+    $tar = new PharData($backup['path']);
+    unset($tar['downloads/'.$download->id]);
+    $tar->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    unset($tar);
+    if (! $available) {
+        Storage::disk(ClientDownload::DISK)->delete($download->filename);
+    }
+
+    $result = $service->restore($backup['path']);
+    expect($result['missing_downloads'])->toBe($available ? 0 : 1)
+        ->and($download->fresh()->is_published)->toBe($available);
+    if (! $available) {
+        Livewire::actingAs(User::factory()->admin()->create())
+            ->test(ClientDownloadManager::class)
+            ->call('togglePublished', $download->id)->assertHasErrors('file')
+            ->set('isPublished', true)->call('save')->assertHasErrors('file');
+        expect($download->fresh()->is_published)->toBeFalse();
+    }
+})->with([true, false]);
 
 it('restores a console-only archive without a server directory or pending batch', function () {
     config(['idesk.server_dir' => '']);
@@ -974,6 +1119,45 @@ it('backs up and restores from the Backups tab', function () {
     Auth::login($admin->fresh());
     Livewire::test(BackupManager::class)->call('delete', $name);
     expect(app(BackupService::class)->list())->toBeEmpty();
+});
+
+it('audits a restore using the pre-restore operator without assuming the ID still belongs to them', function (bool $reuse) {
+    $user = User::factory()->create(['username' => 'archived-user', 'is_admin' => false]);
+    $backup = app(BackupService::class)->create();
+    if ($reuse) {
+        $user->update(['username' => 'backup-admin', 'is_admin' => true]);
+        $this->actingAs($user);
+    } else {
+        backupAdmin();
+    }
+
+    Livewire::test(BackupManager::class)->call('restore', $backup['name'])
+        ->assertSet('notice.tone', 'success');
+    $entry = ConsoleAudit::where('action', 'backup.restore')->sole();
+    expect($entry->user_id)->toBeNull()
+        ->and($entry->username)->toBe('backup-admin')
+        ->and($entry->ip)->not->toBeEmpty()
+        ->and($entry->target_id)->toBe($backup['name'])
+        ->and($user->fresh()->username)->toBe('archived-user');
+})->with([true, false]);
+
+it('removes only the new upload when a valid manifest hides a broken dump', function () {
+    backupAdmin();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $bad = $this->dir.'/bad.tar';
+    copy($backup['path'], $bad);
+    $tar = new PharData($bad);
+    $manifest = $backup['manifest'];
+    $manifest['tables']['users']++;
+    $tar->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    unset($tar);
+
+    Livewire::test(BackupManager::class)
+        ->set('upload', UploadedFile::fake()->createWithContent($backup['name'], file_get_contents($bad)))
+        ->call('restoreUpload')->assertSet('notice.tone', 'danger');
+    expect(array_column($service->list(), 'name'))->toBe([$backup['name']])
+        ->and(glob($service->directory().'/*.tar.json'))->toBe([$backup['path'].'.json']);
 });
 
 it('refuses every backup action to a view-only settings role', function () {

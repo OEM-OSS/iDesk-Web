@@ -165,6 +165,15 @@ without the peer database can only reuse a valid database belonging to the
 same server identity. Applying server files discards the previous policy
 snapshot so the restored installation can obtain its own approval list.
 
+New backups also contain the uploaded client installers, including unpublished
+builds. Budget disk space and remote storage for their full size in each archive.
+On restore, the console checks sizes and SHA-256 digests before committing the
+download list and never overwrites existing files. For older archives, copy the
+original downloads volume first. Builds without verifiable files remain hidden
+until you upload a replacement. If a backup exceeds the web upload limit, use
+the restore command with a trusted archive on disk. After restoring, sign in
+again and request fresh password reset links or restart any pending SSO login.
+
 After rotating `APP_KEY`, keep the required historical keys in
 `APP_PREVIOUS_KEYS` (comma-separated) until old encrypted values are migrated.
 New backups re-encrypt these values with the archived application key and
@@ -284,8 +293,9 @@ from Git. Keep the license files with the matching artifact.
 Publish Server before Web. Manual runs on `test` pull `oemoss/idesk-server:test`
 and replace only `oemoss/idesk:test`. Manual runs on `main` and stable releases
 pull Server `latest` and publish Web `latest` plus the full `X.Y.Z` version.
-Manual builds on `main` use `VERSION` unless a version is specified. Other
-refs, prereleases and `validate_only` runs do not publish images. Standalone
+The optional Web version on `main` and stable release tags must match
+`VERSION` (a leading `v` is accepted). Other refs, prereleases and
+`validate_only` runs do not publish images. Standalone
 Dockerfile builds default to Server `test` unless `SERVER_VERSION` is set.
 
 The optional `server_version` input selects an existing Server tag. Stable
