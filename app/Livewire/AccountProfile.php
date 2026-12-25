@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\ConsoleAudit;
 use App\Models\User;
+use App\Support\ConsoleLocale;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
@@ -50,7 +51,8 @@ class AccountProfile extends Component
         $this->name = (string) ($user->name ?? '');
         $this->email = (string) ($user->email ?? '');
         $this->theme = $user->themePreference();
-        $this->locale = (string) $user->locale;
+        // A saved language from an older installation now follows the browser.
+        $this->locale = ConsoleLocale::fromTag($user->locale) ?? '';
     }
 
     public function saveProfile(): void

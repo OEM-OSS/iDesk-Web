@@ -13,11 +13,29 @@
     </div>
 
     @php
+        $servers = [];
+        foreach (['id_server' => __('diagnostics.id_server'), 'relay_server' => __('diagnostics.relay_server')] as $key => $label) {
+            $targets = $report['services'][$key]['targets'];
+            if (!$targets) {
+                $servers[] = ['label' => $label, 'ok' => null, 'detail' => __('diagnostics.not_configured')];
+            }
+            foreach ($targets as $index => $target) {
+                $name = count($targets) > 1 ? $label.' #'.($index + 1) : $label;
+                $detail = $target['bundled']
+                    ? __('diagnostics.local_listener', ['port' => $target['port']])
+                    : __('diagnostics.host_on_port', ['host' => \App\Support\Label::text($target['host_label']), 'port' => $target['port']]);
+                if ($target['bundled']) {
+                    $detail .= ' '.($target['advertised_ok']
+                        ? __('diagnostics.advertised_ok', ['port' => $target['advertised_port']])
+                        : __('diagnostics.advertised_unconfirmed', ['port' => $target['advertised_port']]));
+                }
+                $servers[] = ['label' => $name, 'ok' => $target['ok'], 'detail' => $detail];
+            }
+        }
         $checks = [
             ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'], 'detail' => \App\Support\BuildInfo::comparable() ? __('diagnostics.app_version', ['version' => $report['application']['version']]) : 'iDesk '.$report['application']['version']],
             ['label' => __('diagnostics.database'), 'ok' => $report['database']['ok'], 'detail' => $report['database']['ok'] ? __('diagnostics.query_completed') : __('diagnostics.query_failed')],
-            ['label' => __('diagnostics.id_server'), 'ok' => $report['services']['id_server']['ok'], 'detail' => $report['services']['id_server']['configured'] ? __('diagnostics.host_on_port', ['host' => \App\Support\Label::text($report['services']['id_server']['host_label']), 'port' => $report['services']['id_server']['port']]) : __('diagnostics.not_configured')],
-            ['label' => __('diagnostics.relay_server'), 'ok' => $report['services']['relay_server']['ok'], 'detail' => $report['services']['relay_server']['configured'] ? __('diagnostics.host_on_port', ['host' => \App\Support\Label::text($report['services']['relay_server']['host_label']), 'port' => $report['services']['relay_server']['port']]) : __('diagnostics.not_configured')],
+            ...$servers,
             ['label' => __('diagnostics.public_api'), 'ok' => $report['services']['api']['ok'], 'detail' => __('diagnostics.route_registered', ['route' => $report['services']['api']['version_route']])],
             ['label' => __('diagnostics.websocket_bridge'), 'ok' => $report['services']['websocket_bridge']['ok'], 'detail' => \App\Support\Label::text($report['services']['websocket_bridge']['note'])],
             ['label' => __('diagnostics.scheduler'), 'ok' => $report['scheduler']['ok'], 'detail' => $report['scheduler']['ok'] ? __('diagnostics.heartbeat_is_fresh') : __('diagnostics.no_fresh_scheduler_heartbeat')],

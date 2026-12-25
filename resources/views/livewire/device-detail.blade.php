@@ -500,13 +500,15 @@
                             <div class="rd-def"><dt>{{ __('devices.first_seen_2') }}</dt><dd>{{ $device->created_at?->diffForHumans() ?? '—' }}</dd></div>
                             <div class="rd-def"><dt>{{ __('devices.last_seen') }}</dt>@if (! $device->last_online_at && ! $device->canBeControlled())<dd title="{{ __('devices.ios_no_presence') }}">—</dd>@else<dd>{{ $device->last_online_at?->diffForHumans() ?? __('common.never') }}</dd>@endif</div>
                             <div class="rd-def"><dt>{{ __('common.group') }}</dt><dd>{{ $device->group?->name ?: '—' }}</dd></div>
-                            <div class="rd-def"><dt>{{ __('devices.owner') }}</dt>
-                                <dd>
-                                    @if ($device->user)
-                                        <span class="badge bg-info-subtle text-info">{{ $device->user->username }}</span>
-                                    @else — @endif
-                                </dd>
-                            </div>
+                            @if (auth()->user()?->is_admin)
+                                <div class="rd-def"><dt>{{ __('devices.owner') }}</dt>
+                                    <dd>
+                                        @if ($device->user)
+                                            <span class="badge bg-info-subtle text-info">{{ $device->user->username }}</span>
+                                        @else — @endif
+                                    </dd>
+                                </div>
+                            @endif
                             <div class="rd-def"><dt>{{ __('devices.strategy') }}</dt><dd>{{ $device->resolvedStrategy?->name ?: '—' }}</dd></div>
                         </dl>
                     </div>

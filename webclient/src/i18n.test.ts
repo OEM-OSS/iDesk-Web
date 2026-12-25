@@ -1,36 +1,27 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { hasText, htl, pluralIndex, setCatalog, tl, tn } from './i18n';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { hasText, htl, lowerLabel, pageLang, pluralIndex, setCatalog, tl, tn } from './i18n';
 
-afterEach(() => setCatalog(undefined));
+afterEach(() => {
+  setCatalog(undefined);
+  vi.unstubAllGlobals();
+});
 
-describe('pluralIndex', () => {
-  it('one/other for English-like languages', () => {
+describe('page language', () => {
+  it('uses English in a worker or with an unsupported page language', () => {
+    expect(pageLang()).toBe('en');
+    vi.stubGlobal('document', { documentElement: { lang: 'fr' } });
+    expect(pageLang()).toBe('en');
+    expect(lowerLabel('Audio')).toBe('audio');
     expect([0, 1, 2, 5].map((n) => pluralIndex('en', n))).toEqual([1, 0, 1, 1]);
-    expect(pluralIndex('pt-BR', 1)).toBe(0);
   });
 
-  it('French counts 0 and 1 as one', () => {
-    expect([0, 1, 2].map((n) => pluralIndex('fr', n))).toEqual([0, 0, 1]);
-  });
-
-  it('Russian picks one, few and many', () => {
-    expect([1, 2, 4, 5, 11, 12, 21, 22, 25, 111].map((n) => pluralIndex('ru', n)))
-      .toEqual([0, 1, 1, 2, 2, 2, 0, 1, 2, 2]);
-  });
-
-  it('Polish picks one, few and many', () => {
-    expect([1, 2, 4, 5, 12, 21, 22, 25].map((n) => pluralIndex('pl', n)))
-      .toEqual([0, 1, 1, 2, 2, 2, 1, 2]);
-  });
-
-  it('Turkish has a single form, including regional tags', () => {
-    for (const lang of ['tr', 'tr-TR']) {
-      expect([0, 1, 2, 5, 21, 100].map((n) => pluralIndex(lang, n))).toEqual([0, 0, 0, 0, 0, 0]);
-    }
-  });
-
-  it('Chinese has a single form', () => {
-    expect([0, 1, 7].map((n) => pluralIndex('zh-CN', n))).toEqual([0, 0, 0]);
+  it.each(['zh', 'zh_CN', 'zh-CN', 'zh-Hans'])('uses the Chinese catalog for %s', (lang) => {
+    vi.stubGlobal('document', { documentElement: { lang } });
+    expect(pageLang()).toBe('zh');
+    expect(lowerLabel('TCP 连接')).toBe('TCP 连接');
+    expect([0, 1, 7].map((n) => pluralIndex(lang, n))).toEqual([0, 0, 0]);
+    setCatalog({ n_files: ':count 个文件' });
+    expect(tn('n_files', 2)).toBe('2 个文件');
   });
 });
 
@@ -43,9 +34,9 @@ describe('lookup', () => {
   });
 
   it('prefers the loaded catalog and fills placeholders', () => {
-    setCatalog({ view_only: 'Nur ansehen', greet: 'Hallo :name' });
-    expect(tl('view_only')).toBe('Nur ansehen');
-    expect(tl('greet', { name: 'Ada' })).toBe('Hallo Ada');
+    setCatalog({ view_only: '仅查看', greet: '你好，:name' });
+    expect(tl('view_only')).toBe('仅查看');
+    expect(tl('greet', { name: 'Ada' })).toBe('你好，Ada');
     expect(tl('input_enabled')).toBe('Input enabled'); // gap filled from English
   });
 

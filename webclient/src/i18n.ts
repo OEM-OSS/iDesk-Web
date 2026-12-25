@@ -51,42 +51,24 @@ export function tl(key: string, params?: Params): string {
   return fill(text(key), params);
 }
 
-function pageLang(): string {
-  return (typeof document !== 'undefined' && document.documentElement.lang) || 'en';
+/** Keep date and time formatting in sync with the page, even on a third-language browser. */
+export function pageLang(): 'en' | 'zh' {
+  const tag = typeof document !== 'undefined' ? document.documentElement?.lang : undefined;
+  return isChinese(tag ?? '') ? 'zh' : 'en';
 }
 
-/**
- * Lower-case a label for use mid-sentence ("Peer enabled audio"). German
- * capitalizes nouns, and Chinese, Japanese and Korean have no case (lowering
- * would only mangle Latin acronyms such as TCP), so those are left alone.
- */
+function isChinese(tag: string): boolean {
+  return /^zh(?:[-_]|$)/i.test(tag);
+}
+
+/** Keep Latin acronyms such as TCP intact in Chinese sentences. */
 export function lowerLabel(label: string): string {
-  return /^(de|zh|ja|ko)\b/i.test(pageLang()) ? label : label.toLowerCase();
+  return pageLang() === 'zh' ? label : label.toLowerCase();
 }
 
-/**
- * Which "|" form a count takes, the same rule Laravel's trans_choice applies,
- * so one catalog string works on both sides: one form (Chinese, Japanese,
- * Korean, Turkish), one/other (most European languages), 0 and 1 as "one"
- * (French), and three forms for Slavic languages.
- */
+/** Match the Chinese single form and the English singular/plural catalogs. */
 export function pluralIndex(lang: string, n: number): number {
-  n = Math.abs(n);
-  const base = lang.toLowerCase().split(/[-_]/)[0];
-  switch (base) {
-    case 'zh': case 'ja': case 'ko': case 'tr': case 'id': case 'vi': case 'th':
-      return 0;
-    case 'fr':
-      return n === 0 || n === 1 ? 0 : 1;
-    case 'ru': case 'uk': case 'be': case 'sr': case 'hr': case 'bs':
-      return n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 1 : 2;
-    case 'cs': case 'sk':
-      return n === 1 ? 0 : n >= 2 && n <= 4 ? 1 : 2;
-    case 'pl':
-      return n === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 1 : 2;
-    default:
-      return n === 1 ? 0 : 1;
-  }
+  return isChinese(lang) || Math.abs(n) === 1 ? 0 : 1;
 }
 
 /**

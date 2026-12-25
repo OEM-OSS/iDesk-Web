@@ -688,7 +688,7 @@ class DeviceList extends Component
             'colspan' => 4 + count(array_filter($cols)),
             'books' => $this->abPickerOpen ? $this->writableBooks() : collect(),
             'groups' => $groups,
-            'users' => User::orderBy('username')->get(['id', 'username']),
+            'users' => $user->is_admin ? User::orderBy('username')->get(['id', 'username']) : collect(),
             'deleteState' => $this->deleteConfirmState(),
             'totalCount' => Device::visibleTo($user)->count(),
             'newCount' => Device::visibleTo($user)->newlyRegistered()->count(),
@@ -710,7 +710,8 @@ class DeviceList extends Component
             ->when($this->trashed,
                 fn ($q) => $q->visibleWithTrashed($user)->onlyTrashed(),
                 fn ($q) => $q->visibleTo($user))
-            ->with(['group', 'user', 'resolvedStrategy'])
+            ->with(['group', 'resolvedStrategy'])
+            ->when($user->is_admin, fn ($q) => $q->with('user'))
             ->when($this->search !== '', function ($q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function ($q) use ($s) {
@@ -727,8 +728,8 @@ class DeviceList extends Component
             ->when(! $this->trashed && $this->newOnly, fn ($q) => $q->newlyRegistered())
             ->when($this->group === -1, fn ($q) => $q->whereNull('device_group_id'))
             ->when($this->group > 0, fn ($q) => $q->where('device_group_id', $this->group))
-            ->when($this->owner === -1, fn ($q) => $q->whereNull('user_id'))
-            ->when($this->owner > 0, fn ($q) => $q->where('user_id', $this->owner));
+            ->when($user->is_admin && $this->owner === -1, fn ($q) => $q->whereNull('user_id'))
+            ->when($user->is_admin && $this->owner > 0, fn ($q) => $q->where('user_id', $this->owner));
 
         // Possible duplicates: twins sit together, the chosen sort applies
         // within each set.
@@ -844,11 +845,13 @@ class DeviceList extends Component
     {
         $this->authorizeConsole('device', 'r');
 
-        $rows = $this->filteredQuery(auth()->user())->get();
+        $viewer = auth()->user();
+        $rows = $this->filteredQuery($viewer)->get();
+        $includeOwner = (bool) $viewer->is_admin;
 
         ConsoleAudit::record('device.export', 'Exported '.$rows->count().' devices to CSV', 'device', '');
 
-        return response()->streamDownload(function () use ($rows) {
+        return response()->streamDownload(function () use ($rows, $includeOwner) {
             $out = fopen('php://output', 'w');
             fputcsv($out, Csv::row([
                 'row_id', 'id', 'cpu', 'hostname', 'memory', 'os', 'username', 'uuid',
@@ -875,7 +878,8 @@ class DeviceList extends Component
                     $d->created_at?->toDateTimeString(),
                     $d->updated_at?->toDateTimeString(),
                     $d->group?->name,
-                    $d->user?->username,
+                    // Keep the CSV positions stable, including the separate device username.
+                    $includeOwner ? $d->user?->username : null,
                     $d->trashed() ? 'disabled' : ($d->isPending() ? 'pending' : 'active'),
                     $d->note,
                     $d->registered_ip,

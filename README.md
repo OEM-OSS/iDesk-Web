@@ -8,7 +8,7 @@ a [browser remote desktop](webclient/) at `/webclient`. The all-in-one
 for ID registration and relay. You can also run the server separately.
 
 - Manage users, device groups, roles, address books, access policies, audit
-  logs, notifications, backups and client installers in 14 languages.
+  logs, notifications, backups and client installers in English or Simplified Chinese.
 - Filter devices by first registration in the past 24 hours or by missing group.
   Connection, transfer and alarm logs show the current device alias alongside its ID.
 - In Logs, use the connection report to compare session durations and time
@@ -78,8 +78,14 @@ when changing ports. They take priority over the generated defaults.
 
 In the native client's network settings enter the ID server, relay, public
 key and console URL as the API server. Check the values against Settings in
-the console. `/health/live` probes the app. `/health/ready` checks dependencies.
-Test a permitted direct connection and a forced relay session after deployment.
+the console. `/health/live` probes the app. `/health/ready` checks the database,
+ID service and every configured relay. Diagnostics lists relays in pool order.
+For bundled services it shows the local TCP listener and a separate connection
+to the advertised address from Web. Lack of NAT loopback can prevent the latter
+without affecting readiness. For several relays on the same host, set
+`IDESK_RELAY_SERVER` to the bundled relay's advertised host and port.
+Verify public access from a different network with a permitted direct connection
+and a forced relay session after deployment.
 
 ## Upgrade, migration and rollback
 

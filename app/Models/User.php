@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\ConsoleLocale;
 use App\Support\Permissions;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -40,22 +41,7 @@ class User extends Authenticatable
     public const THEMES = ['dark', 'light', 'system'];
 
     /** Console languages, by code, with the name each is shown under (always its own). */
-    public const LOCALES = [
-        'en' => 'English',
-        'de' => 'Deutsch',
-        'es' => 'Español',
-        'fr' => 'Français',
-        'it' => 'Italiano',
-        'hu' => 'Magyar',
-        'nl' => 'Nederlands',
-        'pl' => 'Polski',
-        'pt_BR' => 'Português (Brasil)',
-        'ru' => 'Русский',
-        'sk' => 'Slovenčina',
-        'tr' => 'Türkçe',
-        'uk' => 'Українська',
-        'zh_CN' => '简体中文',
-    ];
+    public const LOCALES = ConsoleLocale::NAMES;
 
     /** The saved theme, or dark when none is saved. */
     public function themePreference(): string

@@ -1,8 +1,7 @@
 <?php
 
-// Password managers read a search box whose placeholder says "username" or
-// "usuario" as a sign-in field and offer credentials in it (#125, iCloud
-// Passwords in Brave, Spanish). Every search input opts out.
+// Password managers may read a search box as a sign-in field (#125).
+// Every search input opts out.
 it('marks every search box as not a sign-in field', function () {
     $missing = [];
     $searched = 0;
@@ -26,11 +25,12 @@ it('marks every search box as not a sign-in field', function () {
 
 // iCloud Passwords ignores those opt-outs and matches the placeholder text.
 it('hides sign-in words in search placeholders without changing the text', function () {
-    foreach (['en' => 'users.search_username_name_email', 'es' => 'devices.search_id_alias_hostname_user'] as $locale => $key) {
+    foreach (['en' => 'users.search_username_name_email', 'zh' => 'devices.search_id_alias_hostname_user'] as $locale => $key) {
         $text = trans($key, [], $locale);
         $hint = App\Support\SearchHint::placeholder($text);
 
-        expect(mb_strtolower($hint))->not->toContain('username')->not->toContain('usuario')
+        expect($text)->not->toBe($key)
+            ->and(mb_strtolower($hint))->not->toContain('username')->not->toContain('用户')
             ->and(str_replace(App\Support\SearchHint::JOINER, '', $hint))->toBe($text);
     }
 });

@@ -127,11 +127,7 @@ class LangCheck extends Command
      */
     public static function pluralForms(string $locale): int
     {
-        return match (strtolower(strtok($locale, '_-'))) {
-            'zh', 'ja', 'ko', 'tr', 'id', 'vi', 'th' => 1,
-            'ru', 'uk', 'be', 'sr', 'hr', 'bs', 'cs', 'sk', 'pl' => 3,
-            default => 2,
-        };
+        return $locale === 'zh' ? 1 : 2;
     }
 
     /** @return array<string, string> "file.key" => text, for one locale. */

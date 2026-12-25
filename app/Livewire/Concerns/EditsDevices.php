@@ -52,7 +52,7 @@ trait EditsDevices
         $this->formAlias = (string) $device->alias;
         $this->formNote = (string) $device->note;
         $this->formGroupId = (int) $device->device_group_id;
-        $this->formUserId = (int) $device->user_id;
+        $this->formUserId = auth()->user()?->is_admin ? (int) $device->user_id : 0;
         $this->formCanInitiate = ! $device->isIncomingOnly();
         // Only admins may see or set strategies; for everyone else the field
         // stays 0 and save() ignores it, so it cannot be posted from a form
@@ -101,9 +101,12 @@ trait EditsDevices
             'alias' => $data['formAlias'] ?: null,
             'note' => $data['formNote'] ?: null,
             'device_group_id' => $data['formGroupId'] ?: null,
-            'user_id' => $data['formUserId'] ?: null,
             'can_initiate' => (bool) $data['formCanInitiate'],
         ];
+        // Never clear an existing owner when a delegated editor saves other fields.
+        if (auth()->user()?->is_admin) {
+            $attributes['user_id'] = $data['formUserId'] ?: null;
+        }
 
         if ($this->editingId === 0) {
             // withTrashed: the DB unique index also covers rejected/removed rows,
@@ -203,7 +206,7 @@ trait EditsDevices
 
         return [
             'editorGroups' => $open ? $this->accessibleDeviceGroups() : collect(),
-            'editorUsers' => $open ? User::orderBy('username')->get(['id', 'username']) : collect(),
+            'editorUsers' => $open && auth()->user()?->is_admin ? User::orderBy('username')->get(['id', 'username']) : collect(),
             'strategies' => $this->editorStrategies(),
             'strategyExplain' => $this->editorStrategyExplain(),
         ];

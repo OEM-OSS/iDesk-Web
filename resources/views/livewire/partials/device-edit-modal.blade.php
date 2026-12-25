@@ -26,7 +26,7 @@
                             <input type="text" class="form-control" wire:model="formAlias" placeholder="{{ __('devices.friendly_name') }}">
                         </div>
                         <div class="row">
-                            <div class="col-md-6 mb-3">
+                            <div class="col mb-3">
                                 <label class="form-label">{{ __('common.group') }}</label>
                                 <select class="form-select @error('formGroupId') is-invalid @enderror" wire:model="formGroupId">
                                     <option value="0">{{ __('devices.no_group') }}</option>
@@ -36,15 +36,17 @@
                                 </select>
                                 @error('formGroupId') <div class="invalid-feedback">{{ $message }}</div> @enderror
                             </div>
-                            <div class="col-md-6 mb-3">
-                                <label class="form-label">{{ __('devices.owner') }}</label>
-                                <select class="form-select" wire:model="formUserId">
-                                    <option value="0">{{ __('devices.unassigned') }}</option>
-                                    @foreach ($editorUsers as $u)
-                                        <option value="{{ $u->id }}">{{ $u->username }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
+                            @if (auth()->user()?->is_admin)
+                                <div class="col-md-6 mb-3">
+                                    <label class="form-label">{{ __('devices.owner') }}</label>
+                                    <select class="form-select" wire:model="formUserId">
+                                        <option value="0">{{ __('devices.unassigned') }}</option>
+                                        @foreach ($editorUsers as $u)
+                                            <option value="{{ $u->id }}">{{ $u->username }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            @endif
                         </div>
                         <div class="mb-3">
                             <label class="form-label">{{ __('common.note') }}</label>

@@ -105,7 +105,8 @@ class DeviceDetail extends Component
     {
         return $this->visibleDevices()
             ->withTrashed()
-            ->with(['group', 'user', 'resolvedStrategy'])
+            ->with(['group', 'resolvedStrategy'])
+            ->when(auth()->user()?->is_admin, fn ($q) => $q->with('user'))
             ->findOrFail($this->deviceId);
     }
 

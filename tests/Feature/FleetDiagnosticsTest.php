@@ -120,7 +120,64 @@ it('checks the bundled server over loopback, and other relays as configured (#11
 
     $report = app(FleetDiagnostics::class)->report();
     expect($report['services']['id_server']['host_label'])->toBe('bundled server over loopback')
-        ->and($report['services']['id_server']['port'])->toBe(21116);
+        ->and($report['services']['id_server']['port'])->toBe(21116)
+        ->and($report['services']['id_server']['targets'][0])->toMatchArray([
+            'ok' => true, 'advertised_port' => 31116, 'advertised_ok' => false,
+        ])
+        ->and($report['services']['relay_server']['targets'][0])->toMatchArray([
+            'ok' => true, 'advertised_port' => 31117, 'advertised_ok' => false,
+        ]);
+    $this->actingAs(User::factory()->admin()->create(['locale' => 'zh']))->get('/diagnostics')
+        ->assertOk()->assertSee('容器内 TCP 监听端口为 21116')
+        ->assertSee('Web 未连通对外公告的 31117 端口')->assertSee('公网可达性需在外部网络验证');
+});
+
+it('checks every relay port and never treats the ID or console hostname as a relay mapping', function () {
+    config([
+        'idesk.embedded_server' => true,
+        'idesk.hbbr_port' => 22317,
+        'idesk.id_server' => 'id.example.test:21116',
+        'idesk.relay_server' => 'relay.example.test:31317',
+        'app.url' => 'https://desk.example.test',
+    ]);
+    Setting::put('relay_servers', json_encode([
+        ['address' => 'RELAY.example.test:31317'],
+        ['address' => 'relay.example.test:31318'],
+        ['address' => 'id.example.test:32317'],
+        ['address' => 'desk.example.test:33317'],
+    ]));
+    $fake = new class implements TcpProbe
+    {
+        public array $calls = [];
+
+        public function check(string $host, int $port, float $timeout): array
+        {
+            $this->calls[] = [$host, $port];
+
+            return ['ok' => $port !== 31318, 'latency_ms' => 1, 'error' => 'private probe message'];
+        }
+    };
+    $this->app->instance(TcpProbe::class, $fake);
+    $diagnostics = app(FleetDiagnostics::class);
+    expect($diagnostics->readiness())->toBe([
+        'ready' => false, 'database' => true, 'id_server' => true, 'relay_server' => false,
+    ])->and($fake->calls)->toBe([['127.0.0.1', 21116], ['127.0.0.1', 22317], ['relay.example.test', 31318]]);
+
+    $fake->calls = [];
+    $report = $diagnostics->sanitized();
+    $relay = $report['services']['relay_server'];
+    expect($fake->calls)->toBe([
+        ['127.0.0.1', 21116], ['id.example.test', 21116],
+        ['127.0.0.1', 22317], ['relay.example.test', 31317],
+        ['relay.example.test', 31318], ['id.example.test', 32317], ['desk.example.test', 33317],
+    ])->and($relay['ok'])->toBeFalse()
+        ->and(array_column($relay['targets'], 'ok'))->toBe([true, false, true, true])
+        ->and(array_column($relay['targets'], 'bundled'))->toBe([true, false, false, false])
+        ->and(json_encode($report))->not->toContain('example.test', '127.0.0.1', 'private probe message', 'host_label');
+
+    $this->actingAs(User::factory()->admin()->create())->get('/diagnostics')
+        ->assertOk()->assertSee('Relay server #2')->assertSee('31318')->assertSee('33317')
+        ->assertSee('Web reached the advertised address on port 31317');
 });
 
 it('probes custom local listeners independently of advertised ports', function () {
