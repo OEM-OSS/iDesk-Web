@@ -16,7 +16,7 @@ class FleetDiagnostics
     public function readiness(): array
     {
         $database = $this->databaseIsAvailable();
-        $idServer = $database && $this->configuredServerIsAvailable('id_server', 21116);
+        $idServer = $database && $this->configuredServerIsAvailable('id_server', 21116, (int) config('idesk.hbbs_port'));
         $relayServer = $database && $this->relayPoolIsAvailable();
 
         return [
@@ -66,8 +66,8 @@ class FleetDiagnostics
             ],
             'database' => ['ok' => $database],
             'services' => [
-                'id_server' => $this->serverProbe('id_server', 21116),
-                'relay_server' => $this->serverProbe('relay_server', 21117),
+                'id_server' => $this->serverProbe('id_server', 21116, (int) config('idesk.hbbs_port')),
+                'relay_server' => $this->serverProbe('relay_server', 21117, (int) config('idesk.hbbr_port')),
                 'api' => ['ok' => true, 'mode' => 'local route', 'version_route' => '/api/version'],
                 'websocket_bridge' => [
                     'ok' => (bool) config('idesk.native_webclient') && $websocketIdConfigured && $websocketRelayConfigured,
@@ -135,9 +135,9 @@ class FleetDiagnostics
         }
     }
 
-    private function configuredServerIsAvailable(string $key, int $defaultPort): bool
+    private function configuredServerIsAvailable(string $key, int $defaultPort, int $bundledPort): bool
     {
-        $server = $this->serverProbe($key, $defaultPort);
+        $server = $this->serverProbe($key, $defaultPort, $bundledPort);
 
         return ! $server['configured'] || $server['ok'];
     }
@@ -150,7 +150,7 @@ class FleetDiagnostics
     {
         foreach (Setting::relayServers() as $relay) {
             [$host, $port] = $this->parseServer($relay['address'], 21117);
-            [$host, $port] = $this->probeTarget($host, $port, 21117);
+            [$host, $port] = $this->probeTarget($host, $port, (int) config('idesk.hbbr_port'));
 
             if ($host !== '' && ! $this->tcp->check($host, $port, 1.0)['ok']) {
                 return false;
@@ -160,7 +160,7 @@ class FleetDiagnostics
         return true;
     }
 
-    private function serverProbe(string $key, int $defaultPort): array
+    private function serverProbe(string $key, int $defaultPort, int $bundledPort): array
     {
         // Setting::server(), not Setting::get(): Settings saves a blank relay
         // when the field equals the environment's address, and a blank row
@@ -170,7 +170,7 @@ class FleetDiagnostics
             return ['configured' => false, 'port' => $defaultPort, 'ok' => false, 'latency_ms' => null, 'error' => 'Not configured.'];
         }
 
-        [$probeHost, $probePort] = $this->probeTarget($host, $port, $defaultPort);
+        [$probeHost, $probePort] = $this->probeTarget($host, $port, $bundledPort);
         $label = $probeHost === $host ? $this->hostLabel($host) : 'bundled server over loopback';
 
         return ['configured' => true, 'port' => $probePort, 'host_label' => $label]

@@ -8,7 +8,7 @@ idesk_error() {
 # Restrict aliases to the settings used by the container. Laravel resolves
 # its own remaining settings in IDeskEnvironment, including non-Docker installs.
 idesk_import_settings() {
-    for _suffix in HTTP_PORT LOG_LEVEL INSTALL_MODE EMBEDDED_SERVER PRIVATE_KEY_FILE \
+    for _suffix in HTTP_PORT HBBS_PORT HBBR_PORT LOG_LEVEL INSTALL_MODE EMBEDDED_SERVER PRIVATE_KEY_FILE \
         SERVER_SECRET CONSOLE_URL POLICY_INTERVAL ID_SERVER RELAY_SERVER PUBLIC_KEY \
         WS_TRUSTED_PROXIES BACKUPS_PATH DOWNLOADS_PATH DOWNLOADS_MAX_MB \
         DOWNLOADS_MAX_KB FPM_MAX_CHILDREN NGINX_WORKER_CONNECTIONS SERVER_DIR WS_HOST
@@ -36,6 +36,47 @@ idesk_import_settings() {
         fi
     done
     unset _new _old _prior _current _suffix
+}
+
+_is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+
+# Check the whole port layout before touching /data. The ID server and
+# relay each listen for WebSocket connections two ports above their base.
+# The ID server also uses the preceding port for NAT tests and its console.
+idesk_configure_ports() {
+    IDESK_HBBS_PORT="${IDESK_HBBS_PORT:-21116}"
+    IDESK_HBBR_PORT="${IDESK_HBBR_PORT:-21117}"
+    IDESK_HTTP_PORT="${IDESK_HTTP_PORT:-8080}"
+    for _p in "$IDESK_HBBS_PORT" "$IDESK_HBBR_PORT"; do
+        # Shell arithmetic treats a leading zero as octal.
+        if ! _is_uint "$_p" || [ "${#_p}" -gt 5 ] || [ "${_p#0}" != "$_p" ]; then
+            idesk_error 'IDESK_HBBS_PORT and IDESK_HBBR_PORT must be decimal ports without leading zeros.'
+        fi
+    done
+    [ "$IDESK_HBBS_PORT" -ge 3 ] && [ "$IDESK_HBBS_PORT" -le 65533 ] ||
+        idesk_error 'IDESK_HBBS_PORT must be in 3-65533.'
+    [ "$IDESK_HBBR_PORT" -ge 1 ] && [ "$IDESK_HBBR_PORT" -le 65533 ] ||
+        idesk_error 'IDESK_HBBR_PORT must be in 1-65533.'
+    _is_uint "$IDESK_HTTP_PORT" && [ "$IDESK_HTTP_PORT" -ge 1 ] && [ "$IDESK_HTTP_PORT" -le 65535 ] ||
+        idesk_error 'IDESK_HTTP_PORT must be in 1-65535.'
+
+    IDESK_HBBS_WS_PORT=$((IDESK_HBBS_PORT + 2))
+    IDESK_HBBR_WS_PORT=$((IDESK_HBBR_PORT + 2))
+    # Include php-fpm on 9000. Keep comparing HTTP numerically for older
+    # deployments that used leading zeros in the console port.
+    _ports=' '
+    for _p in 9000 "$((IDESK_HBBS_PORT - 1))" "$IDESK_HBBS_PORT" "$IDESK_HBBR_PORT" \
+        "$IDESK_HBBS_WS_PORT" "$IDESK_HBBR_WS_PORT"; do
+        if [ "$IDESK_HTTP_PORT" -eq "$_p" ]; then
+            idesk_error "IDESK_HTTP_PORT conflicts with a reserved port ($_p)."
+        fi
+        case "$_ports" in
+            *" $_p "*) idesk_error "IDESK_HBBS_PORT and IDESK_HBBR_PORT must not overlap each other or php-fpm on port 9000 (conflict on $_p)." ;;
+        esac
+        _ports="$_ports$_p "
+    done
+    unset _p _ports
+    export IDESK_HTTP_PORT IDESK_HBBS_PORT IDESK_HBBR_PORT IDESK_HBBS_WS_PORT IDESK_HBBR_WS_PORT
 }
 
 # Let the server's INI parser validate the exact directory used by Supervisor.

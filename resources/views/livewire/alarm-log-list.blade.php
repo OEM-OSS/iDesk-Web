@@ -53,9 +53,10 @@
                             @if ($alarm->rustdesk_id === \App\Models\AlarmLog::CONSOLE_SOURCE)
                                 <span class="badge bg-secondary-subtle text-secondary"><i class="ri-terminal-box-line me-1"></i>{{ __('common.console') }}</span>
                             @else
-                                <span class="fw-semibold">
-                                {{ $alarm->rustdesk_id === \App\Models\AlarmLog::CONSOLE_SOURCE ? __('common.console') : $alarm->rustdesk_id }}
-                            </span>
+                                <span class="fw-semibold">{{ $alarm->rustdesk_id }}</span>
+                                @if (filled($alarm->controlledDevice?->alias))
+                                    <span class="rd-cell-sub">{{ $alarm->controlledDevice->alias }}</span>
+                                @endif
                             @endif
                         </td>
                         <td>
@@ -99,7 +100,12 @@
             @forelse ($alarms as $alarm)
                 <div class="rd-mini" wire:key="ma{{ $alarm->id }}">
                     <div class="rd-mini-head">
-                        <span class="rd-mini-title">{{ $alarm->rustdesk_id }}</span>
+                        <div class="min-width-0">
+                            <span class="rd-mini-title">{{ $alarm->rustdesk_id }}</span>
+                            @if ($alarm->rustdesk_id !== \App\Models\AlarmLog::CONSOLE_SOURCE && filled($alarm->controlledDevice?->alias))
+                                <span class="rd-cell-sub">{{ $alarm->controlledDevice->alias }}</span>
+                            @endif
+                        </div>
                         <span class="badge bg-{{ $alarm->typeSeverity() }}-subtle text-{{ $alarm->typeSeverity() }}">
                             {{ $alarm->typeLabel() }}
                         </span>

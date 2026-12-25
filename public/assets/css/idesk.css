@@ -1588,6 +1588,17 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     }
 }
 
+/* Keep the four connection report totals in one row on wide screens. */
+@media (min-width: 992px) {
+    .rd-stat-grid.rd-stat-grid-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.rd-stat-grid-4 .rd-stat-label {
+    white-space: normal;
+}
+
 .rd-stat-grid > .card {
     margin-bottom: 0;
     height: 100%;

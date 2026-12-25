@@ -30,8 +30,13 @@ check_headers() {
     headers=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 \
         -D - -o /dev/null "http://127.0.0.1:8080/$path" | tr -d '\r')
     grep -Eq '^HTTP/[^ ]+ 200 ' <<<"$headers"
+    if grep -Eiq '^Server: nginx/' <<<"$headers"; then
+        echo "nginx version is visible on /$path" >&2
+        return 1
+    fi
     for expected in "X-Frame-Options: $frame" "X-Content-Type-Options: nosniff" \
         "Referrer-Policy: $referrer" \
+        "Permissions-Policy: accelerometer=(), bluetooth=(), camera=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), midi=(), payment=(), serial=(), usb=()" \
         "Content-Security-Policy: frame-ancestors '$ancestors'; object-src 'none'; base-uri 'self'"; do
         if [[ $(grep -Ficx "$expected" <<<"$headers") != 1 ]]; then
             echo "Unexpected header for /$path. Expected one $expected" >&2
@@ -161,3 +166,30 @@ docker exec -i -u www-data "$container" php <<'PHP'
     }
 PHP
 echo "Container ready after restore with the same public identity."
+
+# Exercise the same image with non-adjacent ID and relay ports. Reuse neither
+# the database nor the server settings of the restore test.
+(
+    export IDESK_ADMIN_PASSWORD
+    IDESK_ADMIN_PASSWORD=$(openssl rand -hex 24)
+    container=$(docker run -d --network none -e IDESK_ADMIN_PASSWORD \
+        -e APP_URL=http://127.0.0.1:8080 -e IDESK_HBBS_PORT=22116 -e IDESK_HBBR_PORT=23117 \
+        idesk-local:restore-test)
+    trap 'docker rm -fv "$container" >/dev/null' EXIT
+    unset IDESK_ADMIN_PASSWORD
+    wait_ready
+    check_bridges
+    docker exec -i -u www-data "$container" php <<'PHP'
+<?php
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+if (config('idesk.id_server') !== '127.0.0.1:22116'
+    || config('idesk.relay_server') !== '127.0.0.1:23117'
+    || ! in_array('127.0.0.1:23117', app(App\Services\AdvertisedRelays::class)->live() ?? [], true)
+    || ! str_contains((string) app(App\Contracts\RelayConsole::class)->command('sb'), 'Mb/s')) {
+    throw new RuntimeException('Custom ID or relay port did not reach the running services.');
+}
+PHP
+    echo "Custom ports, readiness, console commands, relay announcement and both WebSocket bridges verified."
+)

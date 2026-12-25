@@ -30,6 +30,9 @@ return [
     // Diagnostics then checks them over loopback: their public address often
     // does not loop back from inside the container (#114).
     'embedded_server' => filter_var(\App\Support\IDeskEnvironment::get('EMBEDDED_SERVER', false), FILTER_VALIDATE_BOOL),
+    // Internal listeners are independent of the addresses advertised to clients.
+    'hbbs_port' => (int) \App\Support\IDeskEnvironment::get('HBBS_PORT', 21116),
+    'hbbr_port' => (int) \App\Support\IDeskEnvironment::get('HBBR_PORT', 21117),
     // Trimmed: id_ed25519.pub is written without a trailing newline, so a key
     // that arrives with surrounding whitespace picked it up in transit (an
     // editor, a copy-paste, a heredoc in a compose file). The comparison is

@@ -123,8 +123,42 @@ it('checks the bundled server over loopback, and other relays as configured (#11
         ->and($report['services']['id_server']['port'])->toBe(21116);
 });
 
+it('probes custom local listeners independently of advertised ports', function () {
+    config([
+        'idesk.embedded_server' => true,
+        'idesk.hbbs_port' => 22116,
+        'idesk.hbbr_port' => 22317,
+        'idesk.id_server' => 'desk.example.com:31116',
+        'idesk.relay_server' => 'desk.example.com:31317',
+    ]);
+    Setting::put('relay_servers', json_encode([
+        ['address' => 'desk.example.com:31317'],
+        ['address' => 'other.example.com:32317'],
+    ]));
+
+    $fake = new class implements TcpProbe
+    {
+        public array $calls = [];
+
+        public function check(string $host, int $port, float $timeout): array
+        {
+            $this->calls[] = [$host, $port];
+
+            return ['ok' => true, 'latency_ms' => 0, 'error' => null];
+        }
+    };
+    $this->app->instance(TcpProbe::class, $fake);
+
+    expect(app(FleetDiagnostics::class)->readiness()['ready'])->toBeTrue()
+        ->and($fake->calls)->toBe([['127.0.0.1', 22116], ['127.0.0.1', 22317], ['other.example.com', 32317]]);
+
+    $report = app(FleetDiagnostics::class)->report();
+    expect($report['services']['id_server']['port'])->toBe(22116)
+        ->and($report['services']['relay_server']['port'])->toBe(22317);
+});
+
 it('probes the configured address when the server is not bundled', function () {
-    config(['idesk.embedded_server' => false, 'idesk.id_server' => 'relay.example.com:21116']);
+    config(['idesk.embedded_server' => false, 'idesk.hbbs_port' => 22116, 'idesk.id_server' => 'relay.example.com:21116']);
     Setting::put('id_server', 'relay.example.com:21116');
 
     $fake = new class implements TcpProbe
