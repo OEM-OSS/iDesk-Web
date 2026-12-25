@@ -1037,6 +1037,33 @@ it('keeps a removal queued when the local scan predates a manual deletion', func
         ->and($service->syncRemote($target)['deleted'])->toBe([$name]);
 });
 
+it('stops a stale scan if the missing archive has no matching deletion record or was just created', function (string $scenario) {
+    $name = 'idesk-backup-20201012-000000.tar';
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    $path = $service->directory().'/'.$name;
+    touch($path);
+    Http::fake(function (Request $request) use ($scenario, $name, $service, $target, $path) {
+        if ($request->method() === 'GET') {
+            if ($scenario === 'missing') {
+                unlink($path);
+            } else {
+                if ($scenario === 'changed') {
+                    file_put_contents($path, 'changed');
+                    clearstatcache(true, $path);
+                }
+                $service->delete($name, $target);
+            }
+        }
+
+        return Http::response("<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>");
+    });
+
+    $created = $scenario === 'new' ? $name : null;
+    expect(fn () => $service->syncRemote($target, $created))->toThrow(RuntimeException::class, 'Cannot inspect');
+    Http::assertSentCount(1);
+})->with(['missing', 'changed', 'new']);
+
 it('keeps a queued copy until its remote size is both known and equal', function () {
     $name = 'idesk-backup-20201012-000000.tar';
     $listing = fn (string $size) => "<ListBucketResult><Contents><Key>{$name}</Key>{$size}</Contents></ListBucketResult>";

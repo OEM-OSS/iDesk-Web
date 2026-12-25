@@ -473,7 +473,7 @@ class BackupService
     {
         $local = [];
         foreach ($this->checkedList($created) as $row) {
-            $local[$row['name']] = $row['path'];
+            $local[$row['name']] = ['path' => $row['path'], 'size' => $row['size']];
         }
 
         $remote = [];
@@ -486,17 +486,27 @@ class BackupService
         $result = ['uploaded' => [], 'deleted' => []];
 
         $uploads = $this->markerPrefix($target, 'upload');
+        $prefix = $this->markerPrefix($target, 'delete');
         $conflicts = [];
-        foreach (array_reverse($local, true) as $name => $path) {
+        foreach (array_reverse($local, true) as $name => $entry) {
+            $path = $entry['path'];
             $marker = $uploads.$name;
             $present = array_key_exists($name, $remote);
-            if ($present && $remote[$name] === null) {
-                continue;
-            }
             clearstatcache(true, $path);
             $size = @filesize($path);
             if ($size === false || is_link($path) || ! is_file($path)) {
+                // A manual deletion may have finished while listing the target.
+                // Defer that exact removal until a fresh local and remote scan.
+                $removal = $prefix.$name;
+                if ($name !== $created && ! file_exists($path) && ! is_link($path)
+                    && is_file($removal) && ! is_link($removal)
+                    && @file_get_contents($removal) === (string) $entry['size']) {
+                    continue;
+                }
                 throw new RuntimeException("Cannot inspect backup {$name}.");
+            }
+            if ($present && $remote[$name] === null) {
+                continue;
             }
             if ($present && $remote[$name] === $size) {
                 @unlink($marker);
@@ -545,7 +555,6 @@ class BackupService
 
         // Never infer a deletion from a missing file, even if this scan
         // found the new backup. A partial listing can still look healthy.
-        $prefix = $this->markerPrefix($target, 'delete');
         $base = basename($prefix);
         $files = @scandir(dirname($prefix), SCANDIR_SORT_NONE);
         if ($files === false) {
@@ -563,8 +572,9 @@ class BackupService
             if (isset($local[$name])) {
                 // A manual removal may have raced the directory scan.
                 // Only cancel a retry if the archive is actually back.
-                clearstatcache(true, $local[$name]);
-                if (is_file($local[$name]) && ! is_link($local[$name])) {
+                $path = $local[$name]['path'];
+                clearstatcache(true, $path);
+                if (is_file($path) && ! is_link($path)) {
                     @unlink($prefix.$name);
                 }
                 continue;
