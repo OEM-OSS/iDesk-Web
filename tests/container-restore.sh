@@ -25,6 +25,18 @@ wait_ready() {
     return 1
 }
 
+# Laravel's CLI exception handler can print an error and return status 0
+# when PHP reads a script from stdin. Require proof it reached the last line.
+laravel_check() {
+    local output
+    output=$(docker exec -i -u www-data "$container" php) || {
+        printf '%s\n' "$output" >&2
+        return 1
+    }
+    printf '%s\n' "$output"
+    [[ "${output##*$'\n'}" == "$1" ]]
+}
+
 check_headers() {
     local path=$1 frame=$2 referrer=$3 ancestors=$4 headers expected
     headers=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 \
@@ -136,32 +148,44 @@ SH
 docker start "$container" >/dev/null
 wait_ready
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
-docker exec -i -u www-data "$container" php <<'PHP'
+laravel_check 'Restore staged and verified.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 $service = app(App\Services\Backups\BackupService::class);
-$users = Illuminate\Support\Facades\DB::table('users');
-if ($users->value('name') !== 'Before upgrade' || ! $users->value('browser_session_version')
+// value() sets a limit. Reusing that builder for an SQLite update can
+// change its selected columns to rowid and invalidate the next read.
+$users = static fn () => Illuminate\Support\Facades\DB::table('users');
+if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version')
     || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
     throw new RuntimeException('Upgrade did not preserve the account and initialize both migrations.');
 }
 echo "SQLite fixture upgraded with the original account and public identity.\n";
-$users->update(['name' => 'Before backup']);
+$users()->update(['name' => 'Before backup']);
 App\Models\Setting::put('server_access_mode', 'approved');
 $backup = $service->create();
 App\Models\Setting::put('server_access_mode', 'open');
-$users->update(['name' => 'After backup']);
+$users()->update(['name' => 'After backup']);
+if ($users()->value('name') !== 'After backup') {
+    throw new RuntimeException('Could not prepare the modified account.');
+}
 $peer = new PDO('sqlite:/data/idesk-server/db_v2.sqlite3');
 $peer->exec('CREATE TABLE after_backup (marker INTEGER)');
 $result = $service->restore($backup['path']);
-if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)
-    || $users->value('name') !== 'Before backup'
-    || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 1
-    || $peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
-    throw new RuntimeException('Expected restored console rows and pending server files.');
+if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)) {
+    throw new RuntimeException('Restore did not report a staged peer database.');
 }
+if ($users()->value('name') !== 'Before backup') {
+    throw new RuntimeException('The original user was not restored before restart.');
+}
+if (Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 1) {
+    throw new RuntimeException('Expected exactly one pending restore.');
+}
+if ($peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
+    throw new RuntimeException('The running peer database changed before restart.');
+}
+echo "Restore staged and verified.\n";
 PHP
 docker stop "$container" >/dev/null
 # A committed, complete restore is allowed to replace a missing live file.
@@ -199,7 +223,7 @@ echo "Container ready after restore with the same public identity."
     unset IDESK_ADMIN_PASSWORD
     wait_ready
     check_bridges
-    docker exec -i -u www-data "$container" php <<'PHP'
+    laravel_check 'Custom ports verified.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
@@ -210,6 +234,7 @@ if (config('idesk.id_server') !== '127.0.0.1:22116'
     || ! str_contains((string) app(App\Contracts\RelayConsole::class)->command('sb'), 'Mb/s')) {
     throw new RuntimeException('Custom ID or relay port did not reach the running services.');
 }
+echo "Custom ports verified.\n";
 PHP
     echo "Custom ports, readiness, console commands, relay announcement and both WebSocket bridges verified."
 )
