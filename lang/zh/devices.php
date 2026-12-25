@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'lan_seen_hint' => '最近一次连接时记录的局域网地址',
     'add_count_device_to_address' => '将 :count 台设备添加到地址簿',
     'add_device' => '添加设备',
     'add_note' => '添加备注',

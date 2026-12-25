@@ -17,7 +17,7 @@ wait_ready() {
         if docker exec "$container" curl -fs --noproxy '*' --max-time 4 \
             -w '\n%{http_code}' http://127.0.0.1:8080/health/ready |
             jq -es 'length == 2 and .[1] == 200 and .[0].ready == true' >/dev/null; then
-            docker exec "$container" test -s /data/idesk-server/db_v2.sqlite3 && return 0
+            docker exec "$container" sh -ec 'test -s /data/idesk-server/db_v2.sqlite3 && test -f /data/.idesk-installed && test ! -e /data/.idesk-initializing' && return 0
         fi
         sleep 3
     done
@@ -100,6 +100,23 @@ before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 # Construct a pre-session-version SQLite fixture in the anonymous volume
 # while the daemons are stopped. Only the two named migrations may roll back.
 docker stop "$container" >/dev/null
+fixture_files() {
+    docker run --rm --network none --volumes-from "$container" -u www-data \
+        --entrypoint /bin/sh idesk-local:restore-test -ec "cd /data/idesk-server && $1"
+}
+fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.saved'
+for peer_state in missing empty; do
+    if [[ $peer_state == empty ]]; then fixture_files 'touch db_v2.sqlite3'; fi
+    (
+        probe=$(docker run -d --network none --volumes-from "$container" idesk-local:restore-test)
+        trap 'docker rm -f "$probe" >/dev/null' EXIT
+        [[ "$(timeout 45s docker wait "$probe")" == 1 ]]
+        docker logs "$probe" 2>&1 | grep -F 'Missing or empty peer database' >/dev/null
+    )
+    fixture_files 'test ! -s db_v2.sqlite3'
+done
+fixture_files 'mv -f db_v2.sqlite3.saved db_v2.sqlite3'
+echo "An installed volume refused missing and empty peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
@@ -146,7 +163,10 @@ if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'],
     throw new RuntimeException('Expected restored console rows and pending server files.');
 }
 PHP
-docker restart "$container" >/dev/null
+docker stop "$container" >/dev/null
+# A committed, complete restore is allowed to replace a missing live file.
+fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
+docker start "$container" >/dev/null
 wait_ready
 check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]

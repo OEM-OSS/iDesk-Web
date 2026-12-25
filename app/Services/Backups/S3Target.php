@@ -45,6 +45,11 @@ final class S3Target implements RemoteTarget
         return 'S3 bucket '.$this->bucket.($this->prefix !== '' ? '/'.rtrim($this->prefix, '/') : '');
     }
 
+    public function location(): array
+    {
+        return [$this->endpoint, $this->pathStyle, $this->bucket, $this->prefix];
+    }
+
     public function put(string $localPath, string $name): void
     {
         $this->request('PUT', $this->prefix.$name, [], $localPath);

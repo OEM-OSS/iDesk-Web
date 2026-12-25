@@ -61,6 +61,12 @@ final class FtpTarget implements RemoteTarget
         return ($this->tls ? 'FTPS ' : 'FTP ').$this->where().($this->path !== '' ? '/'.$this->path : '');
     }
 
+    public function location(): array
+    {
+        // FTP paths are relative to the login's home directory.
+        return [$this->host, $this->port, $this->tls, $this->username, $this->path];
+    }
+
     /**
      * Lists first. That proves the data connection before any of the archive
      * goes out: if PHP and the server disagree about encrypting it, the

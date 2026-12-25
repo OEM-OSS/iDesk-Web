@@ -8,7 +8,7 @@ use Illuminate\Console\Command;
 
 class ApplyServerRestore extends Command
 {
-    protected $signature = 'idesk:apply-server-restore {--print-policy-mode}';
+    protected $signature = 'idesk:apply-server-restore {--print-policy-mode} {--check-peer-restore}';
 
     protected $description = 'Apply a committed restore before starting the stopped ID and relay servers';
 
@@ -16,6 +16,10 @@ class ApplyServerRestore extends Command
 
     public function handle(): int
     {
+        if ($this->option('check-peer-restore')) {
+            return ServerRestore::hasStagedPeers() ? self::SUCCESS : self::FAILURE;
+        }
+
         if (config('idesk.embedded_server') && getenv('IDESK_RESTORE_AT_BOOT') !== '1') {
             $this->error('Restart the container to apply the restore before the embedded server starts.');
 

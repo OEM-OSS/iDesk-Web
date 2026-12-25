@@ -165,6 +165,60 @@ it('does not match a relay session of another kind or another device', function 
     expect(connRow(1)->relay_session_id)->toBeNull();
 });
 
+it('keeps nearby relay sessions on distinct logins across late closes and retries', function (bool $reverse) {
+    $t = now()->timestamp;
+    $this->travel(1)->second();
+    connNew(11, 'cd1/punch');
+    connAuthorized(11);
+    $this->travel(1)->second();
+    connNew(12, 'cd1/punch');
+    connAuthorized(12);
+
+    $reports = [
+        ['uuid' => 'first', 'started_at' => $t],
+        ['uuid' => 'second', 'started_at' => $t + 1],
+    ];
+    foreach ($reverse ? array_reverse($reports) : $reports as $report) {
+        relayReport($report)->assertOk();
+    }
+    $this->travel(2)->minutes();
+    foreach (array_reverse($reports) as $report) {
+        relayReport($report + ['ended_at' => now()->timestamp, 'bytes' => 2000000])->assertOk();
+        relayReport($report)->assertOk();
+    }
+    ConnectionPath::refresh(connRow(12));
+    expect(connRow(11)->relaySession->uuid)->toBe('first')
+        ->and(connRow(12)->relaySession->uuid)->toBe('second');
+})->with([true, false]);
+
+it('reassigns a nearby login when it is the only match for another relay', function () {
+    $t = now()->timestamp;
+    connNew(31, 'cd1/punch');
+    connAuthorized(31);
+    $this->travel(26)->seconds();
+    connNew(32, 'cd1/punch');
+    connAuthorized(32);
+    $this->travel(19)->seconds();
+
+    relayReport(['uuid' => 'earlier', 'started_at' => $t + 25])->assertOk();
+    relayReport(['uuid' => 'later', 'started_at' => $t + 45])->assertOk();
+    expect(connRow(31)->relaySession->uuid)->toBe('earlier')
+        ->and(connRow(32)->relaySession->uuid)->toBe('later');
+});
+
+it('uses matching controller addresses to separate otherwise identical reports', function () {
+    connNew(21, 'cd1/punch');
+    connAuthorized(21);
+    connNew(22, 'cd1/punch');
+    connAuthorized(22);
+    connRow(22)->forceFill(['ip' => '203.0.113.8'])->saveQuietly();
+
+    relayReport(['uuid' => 'a', 'controller_ip' => '203.0.113.8'])->assertOk();
+    relayReport(['uuid' => 'b'])->assertOk();
+    expect(connRow(21)->relaySession->uuid)->toBe('b')
+        ->and(connRow(22)->relaySession->uuid)->toBe('a');
+});
+
 it('filters and exports the connection log by path', function () {
     connNew(1, 'cd1/punch');
     connAuthorized(1);

@@ -298,6 +298,21 @@ describe('WebRTC race and handshake', () => {
     expect(h.transports()).toEqual(['relay']);
   });
 
+  it.each([true, false])('drops a paired relay that closed during the wait (TURN ready: %s)', async ready => {
+    const h = harness();
+    startRacing(h);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    if (ready) h.session.onWebRtcOpen(true);
+    expect(h.session.onRelayClosed()).toBe(false);
+    await h.session.onRelayBytes(signedId(h.ed, h.box)); // queued just before close
+    vi.advanceTimersByTime(RELAY_FALLBACK_DELAY_MS);
+    if (!ready) h.session.onWebRtcOpen(true);
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    expect(h.transports()).toEqual(['webrtc-turn']);
+    expect(h.calls).not.toContain('select:relay');
+    expect(h.calls).not.toContain('webrtcClose');
+  });
+
   it('losing the relay is not fatal while WebRTC can win', () => {
     const h = harness();
     startRacing(h);

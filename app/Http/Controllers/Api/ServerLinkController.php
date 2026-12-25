@@ -31,7 +31,7 @@ class ServerLinkController extends Controller
     public function policy(Request $request, ServerLink $link): Response
     {
         $response = response()->json($link->policy());
-        ServerLink::recordPull((string) $request->userAgent());
+        ServerLink::recordPull((string) $request->userAgent(), $request->header('X-IDesk-Policy-Interval'));
         $response->setEtag(hash('sha256', (string) $response->getContent()));
         $response->isNotModified($request);
 
@@ -60,18 +60,12 @@ class ServerLinkController extends Controller
                 $seen = $now;
             }
 
-            $device = Device::query()->where('rustdesk_id', $addr['id'])->first();
-            if ($device === null) {
-                continue;
-            }
-
-            // Out-of-order batches must not roll the address back.
-            if ($device->lan_ip_seen_at !== null && $device->lan_ip_seen_at->gt($seen)) {
-                continue;
-            }
-
-            $device->forceFill(['lan_ip' => $addr['ip'], 'lan_ip_seen_at' => $seen])->saveQuietly();
-            $updated++;
+            // Check the timestamp in the write itself. A slower request must
+            // not overwrite a newer observation committed by another worker.
+            $updated += Device::query()
+                ->where('rustdesk_id', $addr['id'])
+                ->where(fn ($q) => $q->whereNull('lan_ip_seen_at')->orWhere('lan_ip_seen_at', '<=', $seen))
+                ->update(['lan_ip' => $addr['ip'], 'lan_ip_seen_at' => $seen]);
         }
 
         return response()->json(['updated' => $updated]);

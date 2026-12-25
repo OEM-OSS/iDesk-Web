@@ -344,7 +344,7 @@ export class Session {
 
   async onRelayBytes(b: Uint8Array): Promise<void> {
     if (this.state === 'error' || this.state === 'closed') return;
-    if (this.transport === 'webrtc') return; // the raced relay, kept only as a fallback
+    if (this.relayGone || this.transport === 'webrtc') return; // ignore queued bytes after close
     if (!this.cipher) {
       if (this.rtc && !this.rtc.done) {
         this.holdRelay(b);
@@ -462,6 +462,10 @@ export class Session {
       this.commitWebRtc('webrtc');
       return;
     }
+    if (this.relayGone) {
+      this.commitWebRtc('webrtc-turn');
+      return;
+    }
     this.heldTurnAt = ++this.heldSeq;
     this.armRaceTimer();
   }
@@ -487,8 +491,13 @@ export class Session {
   /** The relay socket closed. True when that ends the session. */
   onRelayClosed(): boolean {
     this.relayGone = true;
+    // A cached SignedId cannot make a closed socket usable again.
+    this.heldRelayFrame = undefined;
     if (this.transport === 'webrtc') return false;
-    if (this.transport === undefined && this.rtc && !this.rtc.done) return false;
+    if (this.transport === undefined && this.rtc && !this.rtc.done) {
+      if (this.heldTurnAt) this.commitWebRtc('webrtc-turn');
+      return false;
+    }
     return true;
   }
 

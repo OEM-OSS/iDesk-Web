@@ -8,6 +8,9 @@ use Illuminate\Database\Eloquent\Model;
 #[Fillable(['key', 'value'])]
 class Setting extends Model
 {
+    /** Bound to the data volume, independent of restored console settings. */
+    public const INSTALLATION_ID = 'idesk_installation_id';
+
     public $incrementing = false;
 
     protected $primaryKey = 'key';

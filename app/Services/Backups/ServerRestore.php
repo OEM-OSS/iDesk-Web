@@ -25,6 +25,26 @@ final class ServerRestore
         }
     }
 
+    /** Read-only preflight for a missing live database. Adoption rechecks the whole batch. */
+    public static function hasStagedPeers(): bool
+    {
+        $db = DB::connection();
+        if (! $db->getSchemaBuilder()->hasTable('pending_server_restores')) {
+            return false;
+        }
+        $row = $db->table('pending_server_restores')->where('id', 1)->first();
+        if (! $row || ! preg_match('/\A[a-f0-9]{32}\z/', $row->batch)) {
+            return false;
+        }
+        $hashes = json_decode($row->hashes, true, flags: JSON_THROW_ON_ERROR);
+        $dir = config('idesk.server_dir').'/.idesk-restore-'.$row->batch;
+        $path = $dir.'/db_v2.sqlite3';
+
+        return isset($hashes['db_v2.sqlite3']) && is_string($hashes['db_v2.sqlite3'])
+            && ! is_link($dir) && ! is_link($path) && is_file($path) && filesize($path) > 0
+            && hash_file('sha256', $path) === $hashes['db_v2.sqlite3'];
+    }
+
     public static function prepare(string $source): ?self
     {
         if (! is_dir($source)) {

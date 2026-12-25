@@ -224,11 +224,13 @@ it('restores every data table and stages the server files', function () {
     $service = app(BackupService::class);
 
     Setting::put('rdgen_url', 'before');
+    Setting::put(Setting::INSTALLATION_ID, str_repeat('a', 64));
     $kept = User::create(['username' => 'kept', 'password' => 'x']);
     $kept->forceFill(['remember_token' => 'previous-login', 'browser_session_version' => str_repeat('a', 32)])->save();
     $backup = $service->create();
 
     Setting::put('rdgen_url', 'after');
+    Setting::put(Setting::INSTALLATION_ID, str_repeat('b', 64));
     Setting::put('brand_new_key', 'added later');
     $kept->delete();
     User::create(['username' => 'later', 'password' => 'x']);
@@ -238,6 +240,7 @@ it('restores every data table and stages the server files', function () {
     $batch = DB::table('pending_server_restores')->sole()->batch;
 
     expect(Setting::get('rdgen_url'))->toBe('before')
+        ->and(Setting::get(Setting::INSTALLATION_ID))->toBe(str_repeat('b', 64))
         ->and(Setting::get('brand_new_key'))->toBeNull()
         ->and(User::where('username', 'kept')->exists())->toBeTrue()
         ->and($restored->remember_token)->toBeNull()
@@ -253,6 +256,20 @@ it('restores every data table and stages the server files', function () {
         ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($this->privateKey);
     expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
+});
+
+it('accepts only committed and intact staged peers when the live database is missing', function () {
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $this->artisan('idesk:apply-server-restore --check-peer-restore')->assertFailed();
+    $service->restore($backup['path']);
+    $batch = DB::table('pending_server_restores')->sole()->batch;
+    unlink($this->dir.'/server-state/db_v2.sqlite3');
+    $this->artisan('idesk:apply-server-restore --check-peer-restore')->assertSuccessful();
+    expect($this->dir.'/server-state/db_v2.sqlite3')->not->toBeFile();
+    file_put_contents($this->dir.'/server-state/.idesk-restore-'.$batch.'/db_v2.sqlite3', 'damaged');
+    $this->artisan('idesk:apply-server-restore --check-peer-restore')->assertFailed();
+    expect(DB::table('pending_server_restores')->count())->toBe(1);
 });
 
 it('expires previous login handoffs only when the restored users commit', function () {
@@ -869,7 +886,7 @@ it('applies retention after a scheduled run', function () {
         ->and($names)->not->toContain('cortendesk-backup-20260102-000000.tar');
 });
 
-it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what is gone', function () {
+it('uploads new archives to S3 and deletes only locally pruned or explicitly removed copies', function () {
     Http::fake(function (Request $request) {
         if ($request->method() === 'GET') {
             return Http::response('<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>'
@@ -887,7 +904,7 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
     });
 
     // Locally: 0102 still kept, 0101 pruned by retention (daily 2 with the new
-    // one), 0103 was deleted on the tab earlier and is only in the bucket.
+    // one), 0103 was explicitly removed, 0104 has no local deletion record.
     $dir = app(BackupService::class)->directory();
     touch("{$dir}/cortendesk-backup-20200101-000000.tar");
     touch("{$dir}/cortendesk-backup-20200102-000000.tar");
@@ -902,6 +919,9 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
     Setting::put('backup_keep_weekly', '0');
     Setting::put('backup_keep_monthly', '0');
 
+    $manual = 'cortendesk-backup-20200103-000000.tar';
+    touch($dir.'/'.$manual);
+    app(BackupService::class)->delete($manual, BackupService::target());
     $code = Artisan::call('idesk:backup');
 
     expect($code)->toBe(0)->and(Artisan::output())->toContain('to S3 bucket cd-backups/cd');
@@ -920,13 +940,108 @@ it('mirrors the local list to S3: SigV4 PUT for what is missing, DELETE for what
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200101-000000.tar'));
     Http::assertSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200103-000000.tar'));
-    Http::assertSent(fn (Request $r) => $r->method() === 'DELETE'
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/idesk-backup-20200104-000000.tar'));
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE'
         && (str_contains($r->url(), 'unrelated-backup') || str_ends_with($r->url(), '.bak')));
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/cd/cortendesk-backup-20200102-000000.tar'));
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), 'not-ours'));
+});
+
+it('lists a literal bracketed directory and leaves remote history alone after an empty remount', function () {
+    $history = 'idesk-backup-20201012-000000.tar';
+    Http::fake(function (Request $request) use ($history) {
+        return Http::response($request->method() === 'GET'
+            ? "<ListBucketResult><Contents><Key>{$history}</Key></Contents></ListBucketResult>"
+            : '', 200);
+    });
+    config(['idesk.backups_path' => $this->dir.'/backups[1]']);
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    $dir = $service->directory();
+    touch($dir.'/'.$history);
+    expect(array_column($service->list(), 'name'))->toBe([$history]);
+    $service->delete($history, $target);
+    rename($dir, $dir.'.offline');
+
+    expect($service->syncRemote($target)['deleted'])->toBe([]);
+    $backup = $service->create();
+    expect($service->syncRemote($target, $backup['name']))->toBe(['uploaded' => [$backup['name']], 'deleted' => []]);
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
+});
+
+it('stops before retention and mirroring if the new backup is missing or the directory cannot be listed', function () {
+    Http::fake();
+    $service = app(BackupService::class);
+    $dir = $service->directory();
+    $old = 'idesk-backup-20201012-000000.tar';
+    $new = 'idesk-backup-20201013-000000.tar';
+    touch($dir.'/'.$old);
+    touch($dir.'/idesk-backup-20201011-000000.tar');
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $service->applyRetention(['daily' => 1, 'weekly' => 0, 'monthly' => 0], $target, $new))
+        ->toThrow(RuntimeException::class, 'missing from the local listing')
+        ->and($service->list())->toHaveCount(2);
+    expect(fn () => $service->syncRemote($target, $new))->toThrow(RuntimeException::class, 'missing from the local listing');
+
+    $unavailable = new class extends BackupService
+    {
+        public function directory(): string
+        {
+            return (string) config('idesk.backups_path').'/unmounted';
+        }
+    };
+    expect(fn () => $unavailable->syncRemote($target))->toThrow(RuntimeException::class, 'Cannot list');
+    Http::assertNothingSent();
+});
+
+it('keeps a removal queued when the local scan predates a manual deletion', function () {
+    $name = 'idesk-backup-20201012-000000.tar';
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    $path = $service->directory().'/'.$name;
+    touch($path);
+    Http::fake(function (Request $request) use ($name, $service, $target, $path) {
+        if ($request->method() === 'GET') {
+            if (is_file($path)) {
+                $service->delete($name, $target);
+            }
+
+            return Http::response("<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>");
+        }
+
+        return Http::response('', 200);
+    });
+
+    expect($service->syncRemote($target)['deleted'])->toBe([])
+        ->and($service->syncRemote($target)['deleted'])->toBe([$name]);
+});
+
+it('retries a failed deletion only for the same directory, installation and destination', function () {
+    $name = 'cortendesk-backup-20201012-000000.tar';
+    $listing = "<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>";
+    Http::fakeSequence()
+        ->push($listing)->push('failed', 503)
+        ->push($listing)->push($listing)->push($listing)
+        ->push($listing)->push('', 200)->push($listing);
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    $dir = $service->directory();
+    touch($dir.'/'.$name);
+    $service->delete($name, $target);
+    expect(fn () => $service->deleteRemote($target, $name))->toThrow(RuntimeException::class);
+    expect($service->syncRemote(new S3Target('cd-backups', 'us-east-1', 'ak', 'sk', 'https://other.invalid'))['deleted'])->toBe([]);
+    $original = config('app.key');
+    config(['app.key' => 'another-installation']);
+    expect($service->syncRemote($target)['deleted'])->toBe([]);
+    config(['app.key' => $original, 'idesk.backups_path' => $dir.'.new']);
+    rename($dir, $dir.'.new');
+    expect($service->syncRemote($target)['deleted'])->toBe([]);
+    rename($dir.'.new', $dir);
+    config(['idesk.backups_path' => $dir]);
+    expect($service->syncRemote($target)['deleted'])->toBe([$name])
+        ->and($service->syncRemote($target)['deleted'])->toBe([]);
 });
 
 it('uploads again when the off-site copy is a different size, as one cut short would be', function () {
@@ -1125,6 +1240,17 @@ it('needs a host or bucket before copies can be turned on', function () {
 
     Livewire::test(BackupManager::class)->set('target', 'ftp')->call('save')->assertHasErrors('ftpHost');
     Livewire::test(BackupManager::class)->set('target', 's3')->call('save')->assertHasErrors('s3Bucket');
+});
+
+it('localizes the manual backup and the saved result without exposing raw CLI output', function () {
+    $user = backupAdmin();
+    $user->forceFill(['locale' => 'zh'])->save();
+    app()->setLocale('zh');
+    Livewire::test(BackupManager::class)
+        ->call('backupNow')
+        ->assertSet('notice.text', '备份已完成。')
+        ->assertSee('已创建 idesk-backup-')
+        ->assertDontSee('Wrote idesk-backup-');
 });
 
 it('backs up and restores from the Backups tab', function () {

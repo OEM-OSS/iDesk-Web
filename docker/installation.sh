@@ -117,10 +117,17 @@ idesk_check_marker() {
     fi
 }
 
+idesk_check_id() {
+    [ "${#1}" = 64 ] || idesk_error 'Missing console database identifier.'
+    case "$1" in *[!0-9a-f]*) idesk_error 'Invalid console database identifier.' ;; esac
+}
+
 # External databases can outlive the data volume. Inspect the same connection
 # that migrations will use, before generating a server identity or APP_KEY.
 idesk_check_database() {
     _external_existing=0
+    _external_partial=0
+    _console_id=
     _external_db=0
     if [ "${DB_CONNECTION:-sqlite}" = sqlite ] && [ -z "${DB_URL:-}" ]; then
         return 0
@@ -133,6 +140,8 @@ idesk_check_database() {
     done
     case "$_state" in
         existing:*) _external_existing=1 ;;
+        partial:*) _external_existing=1; _external_partial=1 ;;
+        foreign:*) idesk_error 'External database does not contain the expected console tables and migration history. Check the database before starting.' ;;
         empty:*) ;;
         sqlite)
             [ "${DB_CONNECTION:-sqlite}" = sqlite ] || idesk_error 'DB_URL conflicts with the configured external database.'
@@ -141,8 +150,13 @@ idesk_check_database() {
     esac
     # Laravel also accepts a DB_URL with its own driver.
     _target=${_state#*:}
-    [ "${#_target}" = 64 ] || idesk_error 'Missing console database target.'
-    case "$_target" in *[!0-9a-f]*) idesk_error 'Invalid console database target.' ;; esac
+    case "$_target" in
+        *:*)
+            _console_id=${_target#*:}
+            _target=${_target%%:*}
+            idesk_check_id "$_console_id" ;;
+    esac
+    idesk_check_id "$_target"
     _external_db=1
 }
 
@@ -156,6 +170,8 @@ idesk_select_storage() {
     _resume=0
     _new_install=
     _marker="$_root/.idesk-initializing"
+    _installed="$_root/.idesk-installed"
+    [ ! -L "$_installed" ] || idesk_error 'Invalid installation marker. Check the data volume.'
     if [ "${_external_existing:-0}" = 1 ] || [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
         [ -e "$_root/.server_secret" ] || [ -e "$_root/.idesk-installed" ]; then
         _resume=1
@@ -163,6 +179,13 @@ idesk_select_storage() {
     if [ "${_external_db:-0}" = 1 ]; then
         _expected="external:$EMBEDDED:$_target"
         idesk_check_marker "$_marker" "$_expected"
+        if [ -s "$_installed" ] && { [ -z "$_console_id" ] || [ "$(cat "$_installed")" != "external:$_console_id" ]; }; then
+            idesk_error 'The external console database belongs to a different installation. Check the database and data volume.'
+        fi
+        if [ "$_external_partial" = 1 ] && { [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] ||
+            [ -e "$_installed" ] || [ ! -f "$_marker" ]; }; then
+            idesk_error 'Incomplete external console schema. Only a matching interrupted first installation can resume.'
+        fi
         if [ "$_external_existing" = 0 ]; then
             # A standalone hbbs directory can be adopted by a new console.
             # An existing console must never silently initialize a replacement DB.
@@ -256,10 +279,32 @@ idesk_select_storage() {
         [ -e "$RD_DIR/db_v2.sqlite3" ] || [ -e "$RD_DIR/policy_snapshot.json" ]; then
         idesk_error 'Missing server identity. Restore the previous key or specify IDESK_PRIVATE_KEY_FILE.'
     fi
-    if [ "${_external_existing:-0}" = 1 ] && [ ! -s "$RD_DIR/id_ed25519" ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ]; then
-        idesk_error 'Existing console database with an empty server volume. Restore the original server directory before starting.'
+    _peers="$RD_DIR/db_v2.sqlite3"
+    if [ -L "$_peers" ] || { [ -e "$_peers" ] && [ ! -f "$_peers" ]; }; then
+        idesk_error 'Invalid peer database path. Check the mounted server directory.'
     fi
-    if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] && [ ! -s "$RD_DIR/db_v2.sqlite3" ]; then
-        idesk_error 'Missing peer database on upgrade. Check the mounted server directory.'
+    _initial_peers=0
+    if [ ! -s "$_peers" ]; then
+        # The console migrations can finish before hbbs has ever started.
+        # A completed installation takes priority over a stale retry marker.
+        if [ "$_resume" = 0 ] || { [ "${IDESK_INSTALL_MODE:-auto}" = auto ] && [ -f "$_marker" ] &&
+            [ ! -e "$_installed" ] && [ -s "$RD_DIR/id_ed25519" ] && [ ! -e "$RD_DIR/policy_snapshot.json" ]; }; then
+            _initial_peers=1
+            return 0
+        fi
+        # A complete restore can itself replace a missing peer DB. A loose
+        # staging directory alone is never proof of a committed restore.
+        IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction ||
+            idesk_error 'Missing or empty peer database. Restore the original server directory before starting.'
     fi
+}
+
+idesk_finish_install() {
+    if [ "$_external_db" = 1 ]; then
+        idesk_check_id "$_console_id"
+        idesk_write_private "$_installed" "external:$_console_id"
+    else
+        touch "$_installed"
+    fi
+    rm -f "$_marker"
 }

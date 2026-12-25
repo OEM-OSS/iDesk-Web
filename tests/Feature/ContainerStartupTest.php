@@ -12,6 +12,39 @@ it('identifies the existing console through the configured database connection',
         ->and(trim(Artisan::output()))->toMatch($result === 'sqlite' ? '/^sqlite$/' : '/^existing:[a-f0-9]{64}$/');
 });
 
+it('refuses unrelated migration history before issuing an external console id', function () {
+    if (DB::connection()->getDriverName() === 'sqlite') {
+        $this->artisan('idesk:inspect-console-database')->expectsOutput('sqlite')->assertSuccessful();
+
+        return;
+    }
+
+    // RefreshDatabase rolls this change back. Even matching table names
+    // cannot make another application's migration history valid.
+    DB::table('migrations')->where('migration', '2026_07_21_000001_create_core_domain_tables')->delete();
+    $this->artisan('idesk:inspect-console-database')->expectsOutput('foreign')->assertSuccessful();
+    $this->artisan('idesk:inspect-console-database --initialize-id')->assertFailed();
+    expect(Setting::get(Setting::INSTALLATION_ID))->toBeNull();
+});
+
+it('binds an external console only after preflight and keeps its id across restarts', function () {
+    if (DB::connection()->getDriverName() === 'sqlite') {
+        $this->artisan('idesk:inspect-console-database')->expectsOutput('sqlite')->assertSuccessful();
+
+        return;
+    }
+
+    $this->artisan('idesk:inspect-console-database')->expectsOutput('existing')->assertSuccessful();
+    expect(Setting::get(Setting::INSTALLATION_ID))->toBeNull();
+    expect(Artisan::call('idesk:inspect-console-database --initialize-id'))->toBe(0);
+    $id = trim(Artisan::output());
+    expect($id)->toMatch('/^[a-f0-9]{64}$/')
+        ->and(Setting::get(Setting::INSTALLATION_ID))->toBe($id);
+    $this->artisan('idesk:inspect-console-database --initialize-id')->expectsOutput($id)->assertSuccessful();
+    expect(Artisan::call('idesk:inspect-console-database --with-target'))->toBe(0)
+        ->and(trim(Artisan::output()))->toMatch('/^existing:[a-f0-9]{64}:'.$id.'$/');
+});
+
 it('reads the active approval mode at server startup', function () {
     config(['idesk.embedded_server' => false]);
     foreach (['approved', 'open'] as $mode) {
