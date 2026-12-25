@@ -262,6 +262,33 @@ reject() {
     committed_restore=1 idesk_select_storage "$fresh"
     [ "$_initial_peers" = 0 ]
 )
+(
+    _peers="$root/wait.sqlite"
+    _marker="$root/wait.init"
+    _installed="$root/wait.done"
+    _external_db=0
+    printf starting > "$_marker"
+    printf header > "$_peers"
+    elapsed=0
+    calls=0
+    publish=0
+    sleep() {
+        calls=$((calls + 1))
+        [ "$calls" -lt 40 ] || exit 1
+        elapsed=$((elapsed + $1))
+        if [ "$publish" = 1 ] && [ "$elapsed" -ge 15 ]; then printf peers > "$_peers"; fi
+    }
+    if idesk_finish_first_boot 2>"$root/wait.log"; then exit 1; fi
+    grep -q 'First boot is incomplete' "$root/wait.log"
+    [ "$elapsed" -eq 120 ] && [ "$calls" -eq 32 ] || exit 1
+    [ -s "$_marker" ] && [ ! -e "$_installed" ] || exit 1
+    elapsed=0
+    calls=0
+    publish=1
+    idesk_finish_first_boot
+    [ "$elapsed" -eq 15 ] && [ "$calls" -eq 11 ] || exit 1
+    [ ! -e "$_marker" ] && [ -e "$_installed" ] || exit 1
+)
 printf db > "$root/cortendesk.sqlite"
 case_name=missing-app-key
 reject idesk_select_storage "$root"

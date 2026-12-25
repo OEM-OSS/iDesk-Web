@@ -503,12 +503,7 @@ else
 fi
 echo "[idesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
 if [ "$EMBEDDED" = 1 ] && [ "$_initial_peers" = 1 ]; then
-    # A SQLite header can precede the first table. Wait for the schema so
-    # an interrupted first boot can still resume.
-    (
-        while [ ! -s "$_peers" ] || [ "$(idesk_peer_state "$_peers")" != ready ]; do sleep 1; done
-        idesk_finish_install
-    ) &
+    idesk_finish_first_boot &
 else
     if [ "$EMBEDDED" = 1 ] && [ "$_peer_state" != ready ]; then
         [ -s "$_peers" ] && [ "$(idesk_peer_state "$_peers")" = ready ] ||

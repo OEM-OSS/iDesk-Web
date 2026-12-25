@@ -257,6 +257,7 @@
                                     <div class="form-text">{{ __('backups.bucket_in_path_instead_of') }}</div>
                                 </div>
                             </div>
+                            <div class="form-text">{{ __('backups.s3_probe_hint') }}</div>
                         @endif
 
                         <div class="d-flex gap-2 mt-3">

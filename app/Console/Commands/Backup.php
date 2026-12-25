@@ -7,6 +7,7 @@ use App\Models\Setting;
 use App\Services\AppriseNotifications;
 use App\Services\Backups\BackupService;
 use App\Services\Backups\RemoteConflict;
+use App\Services\Backups\RemoteSizeUnknown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -105,7 +106,11 @@ class Backup extends Command
                 $this->warn('Off-site copy failed: '.$e->getMessage());
                 Log::warning('Backup off-site copy failed', ['target' => $target->label(), 'error' => $e->getMessage()]);
                 $summary['ok'] = false;
-                $summary['failed_stage'] = $e instanceof RemoteConflict ? 'copy_conflict' : 'copy';
+                $summary['failed_stage'] = match (true) {
+                    $e instanceof RemoteConflict => 'copy_conflict',
+                    $e instanceof RemoteSizeUnknown => 'size_unknown',
+                    default => 'copy',
+                };
                 $summary['message'] .= '. Off-site copy failed: '.$e->getMessage();
             }
         }

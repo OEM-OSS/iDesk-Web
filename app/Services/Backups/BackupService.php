@@ -372,11 +372,11 @@ class BackupService
         if (! preg_match(self::NAME_PATTERN, $name)) {
             throw new RuntimeException('Invalid backup name.');
         }
-        $this->removeQueuedCopy($target, $name, $target->list(), $this->markerPrefix($target, 'delete').$name);
+        $this->removeQueuedCopy($target, $name, $target->list(), $this->markerPrefix($target, 'delete').$name, manual: true);
     }
 
     /** @param  array<string, int|null>  $remote */
-    private function removeQueuedCopy(RemoteTarget $target, string $name, array $remote, string $marker): bool
+    private function removeQueuedCopy(RemoteTarget $target, string $name, array $remote, string $marker, bool $manual = false): bool
     {
         clearstatcache();
         $path = dirname($marker).'/'.$name;
@@ -389,6 +389,11 @@ class BackupService
         }
         $present = array_key_exists($name, $remote);
         if ($present) {
+            // An explicit operator action applies only now. A scheduled retry
+            // must recheck the size, even if the original removal was manual.
+            if ($remote[$name] === null && ! $manual) {
+                throw new RemoteSizeUnknown("Kept {$name}: the destination did not report its size. Automatic removal will retry.");
+            }
             $target->delete($name);
         }
         @unlink($marker);
@@ -546,6 +551,7 @@ class BackupService
         if ($files === false) {
             throw new RuntimeException('Cannot list queued off-site deletions.');
         }
+        $unknown = null;
         foreach ($files as $file) {
             if (! str_starts_with($file, $base)) {
                 continue;
@@ -561,9 +567,19 @@ class BackupService
                 if (is_file($local[$name]) && ! is_link($local[$name])) {
                     @unlink($prefix.$name);
                 }
-            } elseif ($this->removeQueuedCopy($target, $name, $remote, $prefix.$name)) {
-                $result['deleted'][] = $name;
+                continue;
             }
+            try {
+                if ($this->removeQueuedCopy($target, $name, $remote, $prefix.$name)) {
+                    $result['deleted'][] = $name;
+                }
+            } catch (RemoteSizeUnknown $e) {
+                // Leave this marker for retry without blocking verified copies.
+                $unknown ??= $e;
+            }
+        }
+        if ($unknown !== null) {
+            throw $unknown;
         }
 
         return $result;

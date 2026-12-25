@@ -108,7 +108,8 @@ final class S3Target implements RemoteTarget
                 if ($rest === '' || str_contains($rest, '/')) {
                     continue;
                 }
-                $names[$rest] = isset($object->Size) ? (int) $object->Size : null;
+                $size = (string) ($object->Size ?? '');
+                $names[$rest] = ctype_digit($size) ? (int) $size : null;
                 $this->versions[$rest] = (string) $object->ETag;
             }
 
@@ -127,20 +128,68 @@ final class S3Target implements RemoteTarget
 
     public function test(): string
     {
+        // Stay outside the archive namespace, even on a backend that silently
+        // ignores If-None-Match. Never remove a key we did not create.
+        $key = $this->prefix.'idesk-probe-'.bin2hex(random_bytes(16)).'.tmp';
+        // Use the real listing prefix: a bucket policy may allow only that
+        // exact prefix, even though it accepts PUTs for all children.
         $query = ['list-type' => '2', 'max-keys' => '1'];
         if ($this->prefix !== '') {
             $query['prefix'] = $this->prefix;
         }
-        $this->request('GET', '', $query);
+        $listing = $this->xml($this->request('GET', '', $query));
+        if ($listing->getName() !== 'ListBucketResult' || (string) ($listing->Contents->Key ?? '') === $key) {
+            throw new RuntimeException(__('backups.s3_probe_list'));
+        }
 
-        return 'Connected to '.$this->label().'.';
+        $body = 'iDesk S3 probe';
+        $condition = ['If-None-Match' => '*'];
+        $created = $this->request('PUT', $key, condition: $condition, inlineBody: $body);
+        try {
+            $version = (string) $created->header('ETag');
+            if (! preg_match('/\A"[^"\r\n]+"\z/', $version)) {
+                throw new RuntimeException(__('backups.s3_probe_metadata'));
+            }
+            $head = $this->request('HEAD', $key, condition: ['If-Match' => $version]);
+            if ($head->status() !== 200 || $head->header('ETag') !== $version
+                || $head->header('Content-Length') !== (string) strlen($body)
+                || $head->header('x-amz-meta-idesk-sha256') !== hash('sha256', $body)) {
+                throw new RuntimeException(__('backups.s3_probe_metadata'));
+            }
+
+            try {
+                $this->request('PUT', $key, condition: $condition, inlineBody: $body);
+            } catch (RemoteConflict $e) {
+                // 409 is a concurrent operation, not proof of a failed precondition.
+                if ($e->getCode() !== 412) {
+                    throw $e;
+                }
+
+                return __('backups.s3_probe_ok', ['target' => $this->label()]);
+            }
+            throw new RuntimeException(__('backups.s3_probe_overwrite'));
+        } finally {
+            try {
+                $this->request('DELETE', $key);
+            } catch (RuntimeException $e) {
+                throw new RuntimeException(__('backups.s3_probe_cleanup', ['key' => $key, 'error' => $e->getMessage()]), 0, $e);
+            }
+        }
     }
 
     /**
      * @param  array<string, string>  $query
      * @param  array<string, string>  $condition
      */
-    private function request(string $method, string $key, array $query = [], ?string $bodyFile = null, array $condition = [], ?string $expectedDigest = null): Response
+    private function request(
+        string $method,
+        string $key,
+        array $query = [],
+        ?string $bodyFile = null,
+        array $condition = [],
+        ?string $expectedDigest = null,
+        ?string $inlineBody = null,
+    ): Response
     {
         $parts = parse_url($this->endpoint);
         if (! is_array($parts) || empty($parts['host'])) {
@@ -175,22 +224,23 @@ final class S3Target implements RemoteTarget
 
         $amzDate = gmdate('Ymd\THis\Z');
         $date = substr($amzDate, 0, 8);
-        $payloadHash = $bodyFile !== null ? (string) hash_file('sha256', $bodyFile) : hash('sha256', '');
+        $payloadHash = $bodyFile !== null ? (string) hash_file('sha256', $bodyFile) : hash('sha256', $inlineBody ?? '');
 
         $headers = [
             'host' => $host,
             'x-amz-content-sha256' => $payloadHash,
             'x-amz-date' => $amzDate,
         ];
-        if ($bodyFile !== null) {
+        if ($bodyFile !== null || $inlineBody !== null) {
             if ($payloadHash === '' || ($expectedDigest !== null && $expectedDigest !== $payloadHash)) {
                 throw new RemoteConflict("The source archive differs from the S3 copy of {$key}.");
             }
             $headers['x-amz-meta-idesk-sha256'] = $payloadHash;
         }
-        ksort($headers);
-        $canonicalHeaders = implode('', array_map(fn ($k, $v) => $k.':'.trim($v)."\n", array_keys($headers), $headers));
-        $signedHeaders = implode(';', array_keys($headers));
+        $signed = $headers + array_change_key_case($condition, CASE_LOWER);
+        ksort($signed);
+        $canonicalHeaders = implode('', array_map(fn ($k, $v) => $k.':'.trim($v)."\n", array_keys($signed), $signed));
+        $signedHeaders = implode(';', array_keys($signed));
 
         $canonicalRequest = implode("\n", [
             $method, $canonicalUri, $canonicalQuery, $canonicalHeaders, $signedHeaders, $payloadHash,
@@ -211,7 +261,7 @@ final class S3Target implements RemoteTarget
         unset($headers['host']); // The HTTP client derives Host from the signed URL.
         $pending = Http::withHeaders($condition + $headers + [
             'Authorization' => "AWS4-HMAC-SHA256 Credential={$this->accessKey}/{$scope}, SignedHeaders={$signedHeaders}, Signature={$signature}",
-        ])->connectTimeout(15)->timeout($bodyFile !== null ? 3600 : 60);
+        ])->withoutRedirecting()->connectTimeout(15)->timeout($bodyFile !== null ? 3600 : 60);
 
         if ($bodyFile !== null) {
             $stream = fopen($bodyFile, 'rb');
@@ -219,6 +269,8 @@ final class S3Target implements RemoteTarget
                 throw new RuntimeException("Cannot read {$bodyFile}.");
             }
             $pending = $pending->withBody(Utils::streamFor($stream), 'application/x-tar');
+        } elseif ($inlineBody !== null) {
+            $pending = $pending->withBody($inlineBody, 'application/x-tar');
         }
 
         try {
@@ -228,9 +280,9 @@ final class S3Target implements RemoteTarget
         }
 
         if ($condition !== [] && in_array($response->status(), [409, 412], true)) {
-            throw new RemoteConflict("S3 destination changed for {$key}.");
+            throw new RemoteConflict("S3 destination changed for {$key}.", $response->status());
         }
-        if ($response->failed()) {
+        if (! $response->successful()) {
             throw new RuntimeException($this->errorMessage($response));
         }
 

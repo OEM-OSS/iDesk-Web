@@ -334,3 +334,20 @@ idesk_finish_install() {
     fi
     rm -f "$_marker"
 }
+
+# A SQLite header can precede the first table. Poll in the background while
+# supervisord starts hbbs. Keep the resume marker on timeout.
+idesk_finish_first_boot() {
+    _waited=0
+    while [ ! -s "$_peers" ] || [ "$(idesk_peer_state "$_peers")" != ready ]; do
+        if [ "$_waited" -ge 120 ]; then
+            echo '[idesk] WARNING: Timed out waiting for the peer database. First boot is incomplete. Check idesk-hbbs logs and restart the container to retry.' >&2
+            return 1
+        fi
+        _pause=1
+        if [ "$_waited" -ge 10 ]; then _pause=5; fi
+        sleep "$_pause"
+        _waited=$((_waited + _pause))
+    done
+    idesk_finish_install
+}

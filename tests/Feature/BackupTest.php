@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\Backups\BackupService;
 use App\Services\Backups\FtpTarget;
 use App\Services\Backups\RemoteConflict;
+use App\Services\Backups\RemoteSizeUnknown;
 use App\Services\Backups\S3Target;
 use App\Services\Backups\ServerRestore;
 use Illuminate\Database\Events\QueryExecuted;
@@ -907,9 +908,9 @@ it('uploads new archives to S3 and deletes only locally pruned or explicitly rem
     Http::fake(function (Request $request) {
         if ($request->method() === 'GET') {
             return Http::response('<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>'
-                .'<Contents><Key>cd/cortendesk-backup-20200101-000000.tar</Key></Contents>'
+                .'<Contents><Key>cd/cortendesk-backup-20200101-000000.tar</Key><Size>0</Size></Contents>'
                 .'<Contents><Key>cd/cortendesk-backup-20200102-000000.tar</Key></Contents>'
-                .'<Contents><Key>cd/cortendesk-backup-20200103-000000.tar</Key></Contents>'
+                .'<Contents><Key>cd/cortendesk-backup-20200103-000000.tar</Key><Size>0</Size></Contents>'
                 .'<Contents><Key>cd/idesk-backup-20200104-000000.tar</Key></Contents>'
                 .'<Contents><Key>cd/unrelated-backup-20200105-000000.tar</Key></Contents>'
                 .'<Contents><Key>cd/idesk-backup-20200106-000000.tar.bak</Key></Contents>'
@@ -947,7 +948,7 @@ it('uploads new archives to S3 and deletes only locally pruned or explicitly rem
         && str_starts_with($r->url(), 'https://cd-backups.s3.eu-west-1.amazonaws.com/cd/idesk-backup-')
         && ! str_contains($r->url(), '2020010')
         && str_starts_with($r->header('Authorization')[0] ?? '', 'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/')
-        && str_contains($r->header('Authorization')[0] ?? '', 'SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-meta-idesk-sha256')
+        && str_contains($r->header('Authorization')[0] ?? '', 'SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date;x-amz-meta-idesk-sha256')
         && ($r->header('x-amz-content-sha256')[0] ?? '') !== ''
         && $r->header('x-amz-content-sha256') === $r->header('x-amz-meta-idesk-sha256'));
     // Already there, not uploaded again.
@@ -1026,7 +1027,7 @@ it('keeps a removal queued when the local scan predates a manual deletion', func
                 $service->delete($name, $target);
             }
 
-            return Http::response("<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>");
+            return Http::response("<ListBucketResult><Contents><Key>{$name}</Key><Size>0</Size></Contents></ListBucketResult>");
         }
 
         return Http::response('', 200);
@@ -1036,9 +1037,65 @@ it('keeps a removal queued when the local scan predates a manual deletion', func
         ->and($service->syncRemote($target)['deleted'])->toBe([$name]);
 });
 
+it('keeps a queued copy until its remote size is both known and equal', function () {
+    $name = 'idesk-backup-20201012-000000.tar';
+    $listing = fn (string $size) => "<ListBucketResult><Contents><Key>{$name}</Key>{$size}</Contents></ListBucketResult>";
+    Http::fakeSequence()
+        ->push($listing(''))->push($listing('<Size>invalid</Size>'))
+        ->push($listing('<Size>12</Size>'))->push($listing('<Size>0</Size>'))->push('', 204);
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    touch($service->directory().'/'.$name);
+    $service->delete($name, $target);
+
+    expect(fn () => $service->syncRemote($target))->toThrow(RemoteSizeUnknown::class)
+        ->and(fn () => $service->syncRemote($target))->toThrow(RemoteSizeUnknown::class)
+        ->and(fn () => $service->deleteRemote($target, $name))->toThrow(RuntimeException::class, 'Cannot verify');
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
+    expect($service->syncRemote($target)['deleted'])->toBe([$name]);
+});
+
+it('keeps unknown copies without blocking other verified removals', function () {
+    $service = app(BackupService::class);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    $unknown = 'idesk-backup-20201012-000000.tar';
+    $known = 'idesk-backup-20201013-000000.tar';
+    foreach ([$unknown, $known] as $name) {
+        touch($service->directory().'/'.$name);
+        $service->delete($name, $target);
+    }
+    Http::fakeSequence()
+        ->push("<ListBucketResult><Contents><Key>{$unknown}</Key></Contents><Contents><Key>{$known}</Key><Size>0</Size></Contents></ListBucketResult>")
+        ->push('', 204);
+    expect(fn () => $service->syncRemote($target))->toThrow(RemoteSizeUnknown::class);
+    Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/'.$known));
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/'.$unknown));
+});
+
+it('reports a skipped automatic removal after uploading the new backup', function () {
+    backupAdmin();
+    $name = 'idesk-backup-20201012-000000.tar';
+    $service = app(BackupService::class);
+    Setting::put('backup_target', 's3');
+    Setting::put('backup_s3_bucket', 'cd-backups');
+    Setting::put('backup_s3_access_key', 'ak');
+    Setting::put('backup_s3_secret_key', Crypt::encryptString('sk'));
+    touch($service->directory().'/'.$name);
+    $service->delete($name, BackupService::target());
+    Http::fakeSequence()
+        ->push("<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>")
+        ->push('', 200);
+
+    Livewire::test(BackupManager::class)->call('backupNow')
+        ->assertSet('notice.text', __('backups.size_unknown'))
+        ->assertSee(__('backups.size_unknown'));
+    Http::assertSent(fn (Request $r) => $r->method() === 'PUT');
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
+});
+
 it('retries a failed deletion only for the same directory, installation and destination', function () {
     $name = 'cortendesk-backup-20201012-000000.tar';
-    $listing = "<ListBucketResult><Contents><Key>{$name}</Key></Contents></ListBucketResult>";
+    $listing = "<ListBucketResult><Contents><Key>{$name}</Key><Size>0</Size></Contents></ListBucketResult>";
     Http::fakeSequence()
         ->push($listing)->push('failed', 503)
         ->push($listing)->push($listing)->push($listing)
@@ -1247,10 +1304,72 @@ it('signs path-style requests against a custom endpoint', function () {
     Http::assertSent(fn (Request $r) => $r->url() === 'http://minio.local:9000/bucket/p/cortendesk-backup-20260101-000000.tar');
 });
 
+function s3ProbeHeaders(): array
+{
+    $body = 'iDesk S3 probe';
+
+    return ['Content-Length' => (string) strlen($body), 'ETag' => '"probe"', 'x-amz-meta-idesk-sha256' => hash('sha256', $body)];
+}
+
+it('checks conditional writes and cleans up only the generated S3 object', function () {
+    Http::fakeSequence()
+        ->push('<ListBucketResult><Contents><Key>daily/idesk-backup-20201012-000000.tar</Key></Contents></ListBucketResult>')
+        ->push('', 200, ['ETag' => '"probe"'])
+        ->push('', 200, s3ProbeHeaders())->push('', 412)->push('', 204);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk', 'https://s3.example', 'daily', true);
+    expect($target->test())->toBe(__('backups.s3_probe_ok', ['target' => $target->label()]));
+
+    $calls = Http::recorded()->map(fn ($pair) => $pair[0]);
+    expect($calls->map(fn (Request $r) => $r->method())->all())->toBe(['GET', 'PUT', 'HEAD', 'PUT', 'DELETE']);
+    expect($calls[0]->url())->toContain('prefix=daily%2F');
+    $url = $calls[1]->url();
+    expect($url)->toMatch('~^https://s3\.example/cd-backups/daily/idesk-probe-[0-9a-f]{32}\.tmp$~');
+    foreach ([1, 2, 3, 4] as $index) {
+        expect($calls[$index]->url())->toBe($url);
+    }
+    foreach ([1, 3] as $index) {
+        expect($calls[$index]->hasHeader('If-None-Match', '*'))->toBeTrue()
+            ->and($calls[$index]->header('Authorization')[0])->toContain('SignedHeaders=host;if-none-match;')
+            ->and($calls[$index]->header('x-amz-meta-idesk-sha256')[0])->toBe(hash('sha256', $calls[$index]->body()));
+    }
+    expect($calls[2]->hasHeader('If-Match', '"probe"'))->toBeTrue()
+        ->and($calls[2]->header('Authorization')[0])->toContain('SignedHeaders=host;if-match;');
+});
+
+it('never cleans up a probe that was not created by this test', function (int $status) {
+    Http::fakeSequence()->push('<ListBucketResult/>')->push('', $status);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $target->test())->toThrow(RuntimeException::class);
+    Http::assertSentCount(2);
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
+})->with([403, 412, 501]);
+
+it('fails S3 tests that cannot verify metadata, prevent overwrites or clean up', function (int $head, int $duplicate, int $cleanup, string $error) {
+    $sequence = Http::fakeSequence()->push('<ListBucketResult/>')->push('', 200, ['ETag' => '"probe"']);
+    if ($head === 200 && $duplicate !== 0) {
+        $sequence->push('', 200, s3ProbeHeaders())->push('', $duplicate);
+    } else {
+        $sequence->push('', $head);
+    }
+    $sequence->push('', $cleanup);
+
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $target->test())->toThrow(RuntimeException::class, $error);
+    Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_contains($r->url(), '/idesk-probe-'));
+})->with([
+    'HEAD denied' => [403, 0, 204, '403'],
+    'missing metadata' => [200, 0, 204, 'ETag'],
+    'condition ignored' => [200, 200, 204, 'If-None-Match'],
+    'concurrent operation' => [200, 409, 204, 'destination changed'],
+    'cleanup denied' => [200, 412, 403, 'idesk-probe-'],
+]);
+
 it('shows the connection test result next to the button, not in the notice area', function () {
     backupAdmin();
     Http::fakeSequence()
         ->push('<ListBucketResult></ListBucketResult>', 200)
+        ->push('', 200, ['ETag' => '"probe"'])
+        ->push('', 200, s3ProbeHeaders())->push('', 412)->push('', 204)
         ->push('<Error><Code>AccessDenied</Code><Message>nope</Message></Error>', 403);
 
     $component = Livewire::test(BackupManager::class)
@@ -1258,6 +1377,7 @@ it('shows the connection test result next to the button, not in the notice area'
         ->set('s3Bucket', 'cd-backups')
         ->set('s3AccessKey', 'AKIAEXAMPLE')
         ->set('s3SecretKey', 's3cr3t')
+        ->assertSee(__('backups.s3_probe_hint'))
         ->call('testTarget')
         ->assertSet('testResult.tone', 'success')
         ->assertSet('notice', null)
