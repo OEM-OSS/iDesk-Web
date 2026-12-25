@@ -89,6 +89,7 @@ export interface SessionLike {
   ): void;
   sendSeq(text: string): void;
   switchDisplay(index: number): void;
+  selectWindowsSession(sid: number): void;
   ctrlAltDel(): void;
   refresh(): void;
   setQuality(imageQuality: number): void;
@@ -366,6 +367,9 @@ export class WorkerHost {
       case 'text':
         this.session?.sendSeq(cmd.text);
         return;
+      case 'selectWindowsSession':
+        this.session?.selectWindowsSession(cmd.sid);
+        return;
       case 'switchDisplay':
         this.session?.switchDisplay(cmd.index);
         this.video?.reset(); // new display = new stream; wait for its keyframe
@@ -496,8 +500,10 @@ export class WorkerHost {
         const useMse = typeof VideoDecoder === 'undefined' && mseH264Available();
         // Per-frame acks only for MSE: WebCodecs free-runs and drops frames
         // when its decode queue backs up (media/video.ts). Session sends the
-        // acks itself on receipt, so the per-drawn-frame hook is a no-op.
+        // acks itself on receipt. Use the draw hook to signal readiness even
+        // for a static desktop which never produces a second stats sample.
         videoAck = useMse;
+        let firstDraw = true;
         const video = useMse
           ? this.deps.createForwardingVideoPipeline(
               (data, key) => this.deps.post({ t: 'h264', data, key }, [data.buffer]),
@@ -505,7 +511,11 @@ export class WorkerHost {
             )
           : this.deps.createVideoPipeline(
               canvas,
-              () => {},
+              () => {
+                if (!firstDraw || this.tornDown) return;
+                firstDraw = false;
+                this.deps.post({ t: 'firstFrame' });
+              },
               () => this.session?.refresh(),
               (s) => this.postStats(s),
             );

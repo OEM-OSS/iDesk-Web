@@ -154,6 +154,24 @@ class Device extends Model
         return $query->where('status', self::STATUS_PENDING);
     }
 
+    /** Keep the badge and the filter at the same precision as devices.created_at. */
+    private static function registrationWindow(): array
+    {
+        $end = now()->toImmutable()->startOfSecond();
+
+        return [$end->subHours(24), $end];
+    }
+
+    public function scopeNewlyRegistered(Builder $query): Builder
+    {
+        return $query->whereBetween('devices.created_at', self::registrationWindow());
+    }
+
+    public function isNewlyRegistered(): bool
+    {
+        return $this->created_at?->betweenIncluded(...self::registrationWindow()) ?? false;
+    }
+
     public function isOnline(): bool
     {
         return $this->last_online_at !== null

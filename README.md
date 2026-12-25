@@ -8,7 +8,13 @@ a [browser remote desktop](webclient/) at `/webclient`. The all-in-one
 for ID registration and relay. You can also run the server separately.
 
 - Manage users, device groups, roles, address books, access policies, audit
-  logs, notifications, backups and client installers in 14 languages.
+  logs, notifications, backups and client installers in English or Simplified Chinese.
+- Filter devices by first registration in the past 24 hours or by missing group.
+  Connection, transfer and alarm logs show the current device alias alongside its ID.
+- In Logs, use the connection report to compare session durations and time
+  without overlaps. Open sessions are counted separately. Group and owner
+  totals use current assignments. CSV and Excel exports include up to 10,000
+  session rows each.
 - Use the [iDesk client](https://github.com/OEM-OSS/iDesk) or a compatible
   RustDesk client on the same service, with the correct server key and permissions.
 - Connect from the device list, or issue a time-limited share link. Browser
@@ -42,6 +48,8 @@ existing users. Keep the console data volume even with an external database.
 | --- | --- |
 | `APP_URL` | Public console URL, including https and any nonstandard port. The host supplies the default ID and relay addresses. |
 | `IDESK_HTTP_PORT` | Internal console port, default 8080. Match the published container port. |
+| `IDESK_HBBS_PORT` | ID service TCP and UDP port, default 21116. NAT tests use the preceding TCP port. The ID WebSocket uses the base plus two. |
+| `IDESK_HBBR_PORT` | Relay TCP port, default 21117. The relay WebSocket uses the base plus two. |
 | `IDESK_EMBEDDED_SERVER` | Defaults to true in Docker. Set false for an external ID server and relay. |
 | `IDESK_ID_SERVER`, `IDESK_RELAY_SERVER`, `IDESK_PUBLIC_KEY` | Public client endpoints and public verification key. Check saved settings in the console too. |
 | `IDESK_PRIVATE_KEY_FILE` | Optional read-only mounted key for the embedded server. It must agree with any existing or staged identity. |
@@ -51,7 +59,7 @@ existing users. Keep the console data volume even with an external database.
 | `IDESK_UPDATE_CHECK` | Off by default. Enable to check stable releases from OEM-OSS/iDesk-Web on GitHub. |
 | `IDESK_DOWNLOADS_PATH`, `IDESK_BACKUPS_PATH` | Defaults in Docker are `/data/downloads` and `/data/backups`. |
 
-Expose TCP 21115–21117 and UDP 21116 for native clients. The built-in nginx
+By default, expose TCP 21115–21117 and UDP 21116 for native clients. The built-in nginx
 bridges `/ws/id` and `/ws/relay` to TCP 21118 and 21119. Your outer proxy
 must forward WebSocket upgrades. For an external server, configure the three
 public client settings and make the bridge destination reachable. For the
@@ -59,10 +67,25 @@ server link, set the same secret on both sides and configure the server's
 `IDESK_CONSOLE_URL` to reach this console. Some external servers lack this
 extension. Check availability before relying on device policies or web tickets.
 
+For custom ports, for example `IDESK_HBBS_PORT=22116` and `IDESK_HBBR_PORT=23117`,
+publish TCP 22115, 22116 and 23117 and UDP 22116 on matching host ports.
+The built-in bridge uses 22118 and 23119 internally. Keep all five ports
+distinct and avoid the HTTP listener and PHP-FPM on 9000. Use unprivileged
+ports up to 65533. With external services these two variables point the
+bridge at their corresponding WebSocket ports. They do not change the
+external servers. Check explicit or saved public addresses and relay pools
+when changing ports. They take priority over the generated defaults.
+
 In the native client's network settings enter the ID server, relay, public
 key and console URL as the API server. Check the values against Settings in
-the console. `/health/live` probes the app. `/health/ready` checks dependencies.
-Test a permitted direct connection and a forced relay session after deployment.
+the console. `/health/live` probes the app. `/health/ready` checks the database,
+ID service and every configured relay. Diagnostics lists relays in pool order.
+For bundled services it shows the local TCP listener and a separate connection
+to the advertised address from Web. Lack of NAT loopback can prevent the latter
+without affecting readiness. For several relays on the same host, set
+`IDESK_RELAY_SERVER` to the bundled relay's advertised host and port.
+Verify public access from a different network with a permitted direct connection
+and a forced relay session after deployment.
 
 ## Upgrade, migration and rollback
 

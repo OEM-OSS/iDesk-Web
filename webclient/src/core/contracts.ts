@@ -15,7 +15,7 @@ export type InitialSessionOptions = { imageQuality?:number; customImageQuality?:
 // console session cookie + this CSRF token) and gets h1 back. Only set when
 // there is neither a typed password nor a saved/session hash.
 export type AddressBookSignIn = { url:string; csrfToken:string };
-export type SessionConfig = { peerId:string; serverKeyB64:string; wsIdUrl:string; wsRelayUrl:string; password:string; myId:string; myName:string; signalToken?:string; savedHashHex?:string; addressBook?:AddressBookSignIn; sessionId?:string; videoAck?:boolean; connType?:'default'|'fileTransfer'|'viewCamera'|'terminal'; terminalServiceId?:string; terminalPersistent?:boolean; initialOptions?:InitialSessionOptions; messages?:Record<string,string>; webrtc?:{ iceServers:{ urls:string; username?:string; credential?:string }[]; relayHoldMs?:number; hairpinCidrs?:string[] } };
+export type SessionConfig = { peerId:string; serverKeyB64:string; wsIdUrl:string; wsRelayUrl:string; password:string; myId:string; myName:string; signalToken?:string; savedHashHex?:string; addressBook?:AddressBookSignIn; sessionId?:string; videoAck?:boolean; currentWindowsSessionOnly?:boolean; connType?:'default'|'fileTransfer'|'viewCamera'|'terminal'; terminalServiceId?:string; terminalPersistent?:boolean; initialOptions?:InitialSessionOptions; messages?:Record<string,string>; webrtc?:{ iceServers:{ urls:string; username?:string; credential?:string }[]; relayHoldMs?:number; hairpinCidrs?:string[] } };
 export type ResolutionInfo = { width:number; height:number };
 export type DisplayInfo = { index:number; x:number; y:number; width:number; height:number; name:string; scale:number; online:boolean; cursorEmbedded:boolean; originalResolution?:ResolutionInfo; resolutions:ResolutionInfo[] };
 export type SessionStats = { codec:string; width:number; height:number; fps:number; mbps:number; framesDropped:number; startedAtMs:number };
@@ -27,6 +27,8 @@ export type FtEntry = { kind:FtEntryKind; name:string; size:number; modifiedSec:
 export type FtDirectory = { id:number; path:string; entries:FtEntry[] };
 export type SessionEvent =                       // worker -> main
   | { t:'state'; state:SessionState; detail?:string; peerInitiated?:boolean }
+  | { t:'windowsSessions'; sessions:{sid:number; name:string}[]; currentSid:number }
+  | { t:'firstFrame' }
   | { t:'peerInfo'; displays:DisplayInfo[]; username:string; hostname:string; platform:string; platformAdditions:string; version:string; current?:number; privacyModeSupported:boolean; privacyModeImpls:{key:string; label:string}[]; terminalSupported:boolean; viewCameraSupported:boolean }
   // The peer's authoritative answer to a display switch. It is the ONLY reply
   // the host sends (server/video_service.rs make_display_changed_msg), and it
@@ -77,6 +79,7 @@ export type UiCommand =                           // main -> worker
   | { c:'key'; down:boolean; press:boolean; keyKind:'chr'|'control'|'unicode'|'map'; value:number; modifiers:number[] }
   // Text typed as is, whatever the host's keyboard layout (KeyEvent.seq): on-screen keyboards, Type.
   | { c:'text'; text:string }
+  | { c:'selectWindowsSession'; sid:number }
   | { c:'switchDisplay'; index:number } | { c:'ctrlAltDel' } | { c:'refresh' }
   | { c:'quality'; imageQuality:number } | { c:'clipboardText'; text:string } | { c:'disconnect' }
   | { c:'restartRemoteDevice' } | { c:'requestElevation' }

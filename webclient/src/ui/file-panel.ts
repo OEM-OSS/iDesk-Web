@@ -32,7 +32,7 @@ import {
   parentRemote,
 } from '../core/file-transfer';
 import { escapeHtml, iconHtml } from './common';
-import { htl, tl, tn } from '../i18n';
+import { htl, pageLang, tl, tn } from '../i18n';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
 import { withTicket, type PageTickets } from './page-tickets';
 
@@ -644,7 +644,7 @@ export class FilePanel {
     const rows = this.remoteEntries.map((e, i) => {
       const icon = isDirKind(e.kind) ? (e.kind === 'drive' ? 'drive' : 'folder') : 'file';
       const size = isDirKind(e.kind) ? '—' : formatBytes(e.size);
-      const mod = e.modifiedSec ? new Date(e.modifiedSec * 1000).toLocaleString() : '—';
+      const mod = e.modifiedSec ? new Date(e.modifiedSec * 1000).toLocaleString(pageLang()) : '—';
       return `<tr data-idx="${i}" class="${this.remoteSel.has(i) ? 'rd-sel' : ''}${e.isHidden ? ' rd-hiddenfile' : ''}">
         <td><span class="rd-ft-ic">${iconHtml(icon)}</span>${escapeHtml(e.name)}</td>
         <td class="rd-ft-col-size">${size}</td><td class="rd-ft-col-mod">${mod}</td></tr>`;
@@ -854,7 +854,7 @@ export class FilePanel {
     const rows = this.localEntries.map((e, i) => {
       const icon = e.kind === 'dir' ? 'folder' : 'file';
       const size = e.kind === 'dir' ? '—' : formatBytes(e.size);
-      const mod = e.modifiedMs ? new Date(e.modifiedMs).toLocaleString() : '—';
+      const mod = e.modifiedMs ? new Date(e.modifiedMs).toLocaleString(pageLang()) : '—';
       return `<tr data-idx="${i}" class="${this.localSel.has(i) ? 'rd-sel' : ''}${e.name.startsWith('.') ? ' rd-hiddenfile' : ''}">
         <td><span class="rd-ft-ic">${iconHtml(icon)}</span>${escapeHtml(e.name)}</td>
         <td class="rd-ft-col-size">${size}</td><td class="rd-ft-col-mod">${mod}</td></tr>`;
@@ -1275,7 +1275,7 @@ export class FilePanel {
     if (job.policy === 'skip') return 'skip';
     const detail =
       `${ev.fileSize ? formatBytes(ev.fileSize) : '—'} · ${tl('modified_lower')} ` +
-      (ev.lastModifiedSec ? new Date(ev.lastModifiedSec * 1000).toLocaleString() : '—') +
+      (ev.lastModifiedSec ? new Date(ev.lastModifiedSec * 1000).toLocaleString(pageLang()) : '—') +
       ' ' + (job.kind === 'upload' ? tl('on_remote') : tl('incoming'));
     const decision = await new Promise<ConflictDecision>((resolve) => {
       this.conflicts.push({ jobId: job.id, name, detail, resolve });
@@ -1446,7 +1446,7 @@ export class FilePanel {
   private log(message: string): void {
     const line = document.createElement('div');
     line.className = 'rd-ft-logline';
-    const ts = new Date().toLocaleTimeString();
+    const ts = new Date().toLocaleTimeString(pageLang());
     line.textContent = `${ts}  ${message}`;
     this.el.logWrap.appendChild(line);
     this.el.logWrap.scrollTop = this.el.logWrap.scrollHeight;

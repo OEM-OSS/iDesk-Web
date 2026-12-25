@@ -3,7 +3,10 @@
 return [
     'app_version' => 'iDesk v:version',
     'application' => 'Application',
-    'bounded_probes_and_fleet_signals' => 'Bounded probes and fleet signals. No test email is sent automatically.',
+    'bounded_probes_and_fleet_signals' => 'TCP checks run from the Web service. Verify public access from another network. No test email is sent automatically.',
+    'local_listener' => 'Internal TCP listener on port :port.',
+    'advertised_ok' => 'Web reached the advertised address on port :port.',
+    'advertised_unconfirmed' => 'Web could not reach advertised port :port. NAT loopback may be unavailable.',
     'database' => 'Database',
     'fleet_diagnostics' => 'Fleet diagnostics',
     'fleet_summary' => 'Fleet summary',

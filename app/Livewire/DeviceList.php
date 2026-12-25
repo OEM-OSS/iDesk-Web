@@ -123,7 +123,10 @@ class DeviceList extends Component
     public string $status = 'all';
 
     #[Url(except: 0)]
-    public int $group = 0;
+    public int $group = 0; // 0 = any, -1 = no group, >0 = group id
+
+    #[Url(except: false)]
+    public bool $newOnly = false;
 
     #[Url(except: 0)]
     public int $owner = 0; // 0 = any, -1 = unassigned, >0 = user id
@@ -241,6 +244,9 @@ class DeviceList extends Component
         $this->trashed = false;
         $this->pendingTab = false;
         $this->status = in_array($status, ['online', 'offline', 'duplicates'], true) ? $status : 'all';
+        if ($this->status === 'all') {
+            $this->newOnly = false; // "every device" means every device
+        }
         $this->resetPage();
         $this->clearSelection();
     }
@@ -260,6 +266,21 @@ class DeviceList extends Component
     }
 
     public function updatedStatus(): void
+    {
+        $this->resetPage();
+        $this->clearSelection();
+    }
+
+    public function toggleNewDevices(): void
+    {
+        $this->newOnly = $this->trashed || $this->pendingTab || ! $this->newOnly;
+        $this->trashed = false;
+        $this->pendingTab = false;
+        $this->resetPage();
+        $this->clearSelection();
+    }
+
+    public function updatedNewOnly(): void
     {
         $this->resetPage();
         $this->clearSelection();
@@ -301,7 +322,7 @@ class DeviceList extends Component
 
     public function resetFilters(): void
     {
-        $this->reset('search', 'status', 'group', 'owner', 'trashed');
+        $this->reset('search', 'status', 'group', 'owner', 'trashed', 'newOnly');
         $this->resetPage();
         $this->clearSelection();
     }
@@ -667,9 +688,10 @@ class DeviceList extends Component
             'colspan' => 4 + count(array_filter($cols)),
             'books' => $this->abPickerOpen ? $this->writableBooks() : collect(),
             'groups' => $groups,
-            'users' => User::orderBy('username')->get(['id', 'username']),
+            'users' => $user->is_admin ? User::orderBy('username')->get(['id', 'username']) : collect(),
             'deleteState' => $this->deleteConfirmState(),
             'totalCount' => Device::visibleTo($user)->count(),
+            'newCount' => Device::visibleTo($user)->newlyRegistered()->count(),
             'onlineCount' => Device::visibleTo($user)->online()->count(),
             'trashedCount' => Device::visibleWithTrashed($user)->onlyTrashed()->count(),
             'pendingCount' => $pendingCount,
@@ -688,7 +710,8 @@ class DeviceList extends Component
             ->when($this->trashed,
                 fn ($q) => $q->visibleWithTrashed($user)->onlyTrashed(),
                 fn ($q) => $q->visibleTo($user))
-            ->with(['group', 'user', 'resolvedStrategy'])
+            ->with(['group', 'resolvedStrategy'])
+            ->when($user->is_admin, fn ($q) => $q->with('user'))
             ->when($this->search !== '', function ($q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function ($q) use ($s) {
@@ -702,9 +725,11 @@ class DeviceList extends Component
             ->when(! $this->trashed && $this->status === 'online', fn ($q) => $q->online())
             ->when(! $this->trashed && $this->status === 'offline', fn ($q) => $q->offline())
             ->when($this->duplicatesMode(), fn ($q) => $q->whereIn('devices.id', $this->duplicates()->ids()))
+            ->when(! $this->trashed && $this->newOnly, fn ($q) => $q->newlyRegistered())
+            ->when($this->group === -1, fn ($q) => $q->whereNull('device_group_id'))
             ->when($this->group > 0, fn ($q) => $q->where('device_group_id', $this->group))
-            ->when($this->owner === -1, fn ($q) => $q->whereNull('user_id'))
-            ->when($this->owner > 0, fn ($q) => $q->where('user_id', $this->owner));
+            ->when($user->is_admin && $this->owner === -1, fn ($q) => $q->whereNull('user_id'))
+            ->when($user->is_admin && $this->owner > 0, fn ($q) => $q->where('user_id', $this->owner));
 
         // Possible duplicates: twins sit together, the chosen sort applies
         // within each set.
@@ -820,11 +845,13 @@ class DeviceList extends Component
     {
         $this->authorizeConsole('device', 'r');
 
-        $rows = $this->filteredQuery(auth()->user())->get();
+        $viewer = auth()->user();
+        $rows = $this->filteredQuery($viewer)->get();
+        $includeOwner = (bool) $viewer->is_admin;
 
         ConsoleAudit::record('device.export', 'Exported '.$rows->count().' devices to CSV', 'device', '');
 
-        return response()->streamDownload(function () use ($rows) {
+        return response()->streamDownload(function () use ($rows, $includeOwner) {
             $out = fopen('php://output', 'w');
             fputcsv($out, Csv::row([
                 'row_id', 'id', 'cpu', 'hostname', 'memory', 'os', 'username', 'uuid',
@@ -851,7 +878,8 @@ class DeviceList extends Component
                     $d->created_at?->toDateTimeString(),
                     $d->updated_at?->toDateTimeString(),
                     $d->group?->name,
-                    $d->user?->username,
+                    // Keep the CSV positions stable, including the separate device username.
+                    $includeOwner ? $d->user?->username : null,
                     $d->trashed() ? 'disabled' : ($d->isPending() ? 'pending' : 'active'),
                     $d->note,
                     $d->registered_ip,

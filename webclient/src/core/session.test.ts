@@ -25,6 +25,7 @@ import { PunchHoleResponse, PunchHoleResponse_Failure, RelayResponse, Rendezvous
 import { StreamCipher, sodiumReady } from './crypto';
 import { loginPasswordHash } from './auth';
 import { CLIENT_VERSION, Session, type SessionSinks } from './session';
+import { tl } from '../i18n';
 
 const PEER_ID = '123456789';
 const PASSWORD = 'pw123';
@@ -199,8 +200,12 @@ async function establish(config?: Partial<SessionConfig>): Promise<Harness> {
   return h;
 }
 
-// establish + Hash/LoginRequest + LoginResponse{peer_info}; session is 'streaming'.
-async function establishLoggedIn(config?: Partial<SessionConfig>): Promise<Harness> {
+// establish + Hash/LoginRequest + LoginResponse{peer_info}.
+async function establishLoggedIn(
+  config?: Partial<SessionConfig>,
+  windowsSessions?: PeerInfo['windows_sessions'],
+  expectedState: 'streaming' | 'error' = 'streaming',
+): Promise<Harness> {
   const h = await establish(config);
   await h.session.onRelayBytes(
     h.peer.seal({ union: { $case: 'hash', hash: Hash.fromPartial({ salt: 's1', challenge: 'c1' }) } }),
@@ -218,6 +223,7 @@ async function establishLoggedIn(config?: Partial<SessionConfig>): Promise<Harne
               hostname: 'remotehost',
               version: '1.4.0',
               current_display: 0,
+              windows_sessions: windowsSessions,
               displays: [{ x: 0, y: 0, width: 1920, height: 1080, name: 'D1', scale: 1.25 }],
             }),
           },
@@ -225,7 +231,7 @@ async function establishLoggedIn(config?: Partial<SessionConfig>): Promise<Harne
       },
     }),
   );
-  expect(h.session.currentState).toBe('streaming');
+  expect(h.session.currentState).toBe(expectedState);
   return h;
 }
 
@@ -421,6 +427,8 @@ describe('login phase', () => {
     );
     expect(h.events.at(-1)).toEqual({ t: 'loginError', message: 'Wrong Password' });
     expect(h.session.currentState).toBe('login');
+    h.session.selectWindowsSession(0);
+    expect(h.relay).toHaveLength(0);
   });
 
   it('enters needAccept when the error signals manual acceptance', async () => {
@@ -486,6 +494,107 @@ describe('click-to-approve (issue #98)', () => {
     );
     h.peer.open(h.nextRelay());
     expect(h.session.currentState).toBe('login');
+  });
+});
+
+describe('Windows session negotiation', () => {
+  const sessions = [{ sid: 0, name: 'Console' }, { sid: 7, name: 'Remote' }];
+  const offer = { sessions, current_sid: 0 };
+
+  it('offers one choice per SID before streaming and only confirms a listed selection once', async () => {
+    const h = await establishLoggedIn(undefined, { ...offer, sessions: [...sessions, sessions[0]] });
+    expect(h.events.slice(-3)).toMatchObject([
+      { t: 'peerInfo' },
+      { t: 'windowsSessions', sessions, currentSid: 0 },
+      { t: 'state', state: 'streaming' },
+    ]);
+    h.session.selectWindowsSession(8);
+    h.session.selectWindowsSession(0.5);
+    expect(h.relay).toHaveLength(0);
+    h.session.selectWindowsSession(7);
+    h.session.selectWindowsSession(7);
+    h.session.selectWindowsSession(0);
+    expect(h.relay).toHaveLength(1);
+    expect(h.peer.open(h.nextRelay()).union).toEqual({
+      $case: 'misc', misc: { union: { $case: 'selected_sid', selected_sid: 7 } },
+    });
+  });
+
+  it('accepts zero, but display updates and repeated login replies cannot reopen the choice', async () => {
+    const h = await establishLoggedIn({ connType: 'default' }, offer);
+    h.session.selectWindowsSession(0);
+    expect(h.peer.open(h.nextRelay()).union).toMatchObject({
+      $case: 'misc', misc: { union: { $case: 'selected_sid', selected_sid: 0 } },
+    });
+    const info = PeerInfo.fromPartial({ windows_sessions: offer });
+    await h.session.onRelayBytes(h.peer.seal({ union: { $case: 'peer_info', peer_info: info } }));
+    await h.session.onRelayBytes(h.peer.seal({ union: {
+      $case: 'login_response',
+      login_response: LoginResponse.fromPartial({ union: { $case: 'peer_info', peer_info: info } }),
+    } }));
+    expect(h.events.filter((ev) => ev.t === 'windowsSessions')).toHaveLength(1);
+    h.session.selectWindowsSession(7);
+    expect(h.relay).toHaveLength(0);
+  });
+
+  it('leaves peers without choices unchanged and forgets a pending offer on disconnect', async () => {
+    for (const empty of [undefined, { current_sid: 0, sessions: [] }]) {
+      const h = await establishLoggedIn(undefined, empty);
+      expect(h.events.some((ev) => ev.t === 'windowsSessions')).toBe(false);
+      h.session.selectWindowsSession(0);
+      expect(h.relay).toHaveLength(0);
+    }
+    const h = await establishLoggedIn(undefined, offer);
+    h.session.disconnect();
+    h.session.selectWindowsSession(0);
+    expect(h.relay).toHaveLength(0);
+  });
+
+  for (const connType of ['fileTransfer', 'viewCamera'] as const) {
+    it(`only confirms the advertised current SID for ${connType}`, async () => {
+      const h = await establishLoggedIn({ connType }, offer);
+      expect(h.events.some((ev) => ev.t === 'windowsSessions')).toBe(false);
+      expect(h.peer.open(h.nextRelay()).union).toMatchObject({
+        $case: 'misc', misc: { union: { $case: 'selected_sid', selected_sid: 0 } },
+      });
+      h.session.selectWindowsSession(7);
+      expect(h.relay).toHaveLength(0);
+
+      const missing = await establishLoggedIn({ connType }, { ...offer, current_sid: 5 }, 'error');
+      expect(missing.events.some(ev => ev.t === 'state' && ev.state === 'streaming')).toBe(false);
+      missing.session.selectWindowsSession(7);
+      expect(missing.relay).toHaveLength(0);
+    });
+  }
+
+  it('restricts guests to the current SID without disclosing other users or requiring a session list', async () => {
+    const guest = { currentWindowsSessionOnly: true };
+    const h = await establishLoggedIn(guest, offer);
+    expect(h.events.some((ev) => ev.t === 'windowsSessions')).toBe(false);
+    expect(JSON.stringify(h.events)).not.toContain(sessions[1].name);
+    expect(h.peer.open(h.nextRelay()).union).toMatchObject({
+      $case: 'misc', misc: { union: { $case: 'selected_sid', selected_sid: 0 } },
+    });
+    h.session.selectWindowsSession(7);
+    expect(h.relay).toHaveLength(0);
+
+    const missing = await establishLoggedIn(guest, { ...offer, current_sid: 5 }, 'error');
+    expect(missing.lastState()).toEqual({ t: 'state', state: 'error', detail: tl('windows_session_unavailable') });
+    expect(missing.events.some((ev) => ev.t === 'windowsSessions' || (ev.t === 'state' && ev.state === 'streaming'))).toBe(false);
+    expect(missing.closeCalls.n).toBe(1);
+    missing.session.selectWindowsSession(7);
+    expect(missing.relay).toHaveLength(0);
+
+    const legacy = await establishLoggedIn(guest);
+    expect(legacy.events.some((ev) => ev.t === 'windowsSessions')).toBe(false);
+    expect(legacy.relay).toHaveLength(0);
+  });
+
+  it('never selects a desktop session for a terminal connection', async () => {
+    const h = await establishLoggedIn({ connType: 'terminal' }, offer);
+    h.session.selectWindowsSession(7);
+    expect(h.events.some((ev) => ev.t === 'windowsSessions')).toBe(false);
+    expect(h.relay).toHaveLength(0);
   });
 });
 

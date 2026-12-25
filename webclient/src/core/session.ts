@@ -195,6 +195,8 @@ export class Session {
   private pendingDisplay: number | null = null;
   /** The last PeerInfo that said who the peer is (the login one). */
   private loginPeerInfo: PeerInfo | undefined;
+  /** A single choice from the desktop login response, scoped to this connection. */
+  private pendingWindowsSids: Set<number> | undefined;
 
   private readonly config: SessionConfig;
   private readonly sinks: SessionSinks;
@@ -680,6 +682,7 @@ export class Session {
         }
         return;
       case 'hash': {
+        this.pendingWindowsSids = undefined;
         this.setState('login');
         let passwordHash: Uint8Array;
         const plaintextPassword = this.config.password;
@@ -747,6 +750,7 @@ export class Session {
       case 'login_response': {
         const lr = u.login_response.union;
         if (lr?.$case === 'error') {
+          this.pendingWindowsSids = undefined;
           if (isManualAccept(lr.error)) this.setState('needAccept', lr.error);
           else if (lr.error === REQUIRE_2FA || lr.error === WRONG_2FA) {
             this.sinks.emit({ t: 'twoFactor', wrong: lr.error === WRONG_2FA });
@@ -755,6 +759,7 @@ export class Session {
         }
         if (lr?.$case === 'peer_info') {
           this.emitPeerInfo(lr.peer_info);
+          if (this.state !== 'streaming' && !this.offerWindowsSessions(lr.peer_info)) return;
           this.setState('streaming');
         }
         return;
@@ -985,6 +990,35 @@ export class Session {
     this.sinks.onClipboard?.(cb); // zstd / non-text: worker's job
   }
 
+  /** Restricted and auxiliary connections can only confirm the current session. */
+  private offerWindowsSessions(pi: PeerInfo): boolean {
+    const offer = pi.windows_sessions;
+    if (!offer?.sessions.length || this.connType === ConnType.TERMINAL) return true;
+
+    // A guest must never receive the list of other Windows users. Auxiliary
+    // connections also need confirmation but have no session chooser.
+    if (this.config.currentWindowsSessionOnly || this.connType !== ConnType.DEFAULT_CONN) {
+      if (offer.sessions.some(({ sid }) => sid === offer.current_sid)) {
+        this.sendMisc({ $case: 'selected_sid', selected_sid: offer.current_sid });
+      } else {
+        this.fail(tl('windows_session_unavailable'));
+        return false;
+      }
+      return true;
+    }
+
+    const ids = new Set<number>();
+    const sessions = [];
+    for (const { sid, name } of offer.sessions) {
+      if (ids.has(sid)) continue;
+      ids.add(sid);
+      sessions.push({ sid, name });
+    }
+    this.pendingWindowsSids = ids;
+    this.sinks.emit({ t: 'windowsSessions', sessions, currentSid: offer.current_sid });
+    return true;
+  }
+
   private emitPeerInfo(update: PeerInfo): void {
     const pi = withLoginPeerInfo(update, this.loginPeerInfo);
     if (update.platform) this.loginPeerInfo = update;
@@ -1088,6 +1122,12 @@ export class Session {
         mode: KeyboardMode.Legacy,
       }),
     });
+  }
+
+  selectWindowsSession(sid: number): void {
+    if (!this.pendingWindowsSids?.has(sid)) return;
+    this.pendingWindowsSids = undefined;
+    this.sendMisc({ $case: 'selected_sid', selected_sid: sid });
   }
 
   switchDisplay(index: number): void {
@@ -1377,6 +1417,7 @@ export class Session {
   private setState(state: SessionState, detail?: string, peerInitiated = false): void {
     this.state = state;
     if (state === 'closed' || state === 'error') {
+      this.pendingWindowsSids = undefined;
       this.pendingVoiceCallTimestamp = null;
       this.voiceCallAccepted = false;
     }

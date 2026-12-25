@@ -8,6 +8,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 class SecurityHeaders
 {
+    // Keep microphone, clipboard and fullscreen available to the web client.
+    public const PERMISSIONS_POLICY = 'accelerometer=(), bluetooth=(), camera=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), midi=(), payment=(), serial=(), usb=()';
+
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
@@ -18,6 +21,7 @@ class SecurityHeaders
         foreach ([
             'X-Frame-Options' => 'SAMEORIGIN',
             'X-Content-Type-Options' => 'nosniff',
+            'Permissions-Policy' => self::PERMISSIONS_POLICY,
             'Referrer-Policy' => 'same-origin',
             'Content-Security-Policy' => "frame-ancestors {$ancestors}; object-src 'none'; base-uri 'self'",
         ] as $name => $value) {

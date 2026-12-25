@@ -16,8 +16,8 @@ class FleetDiagnostics
     public function readiness(): array
     {
         $database = $this->databaseIsAvailable();
-        $idServer = $database && $this->configuredServerIsAvailable('id_server', 21116);
-        $relayServer = $database && $this->relayPoolIsAvailable();
+        $idServer = $database && $this->serviceIsAvailable('id_server');
+        $relayServer = $database && $this->serviceIsAvailable('relay_server');
 
         return [
             'ready' => $database && $idServer && $relayServer,
@@ -66,8 +66,8 @@ class FleetDiagnostics
             ],
             'database' => ['ok' => $database],
             'services' => [
-                'id_server' => $this->serverProbe('id_server', 21116),
-                'relay_server' => $this->serverProbe('relay_server', 21117),
+                'id_server' => $this->probeService('id_server', true),
+                'relay_server' => $this->probeService('relay_server', true),
                 'api' => ['ok' => true, 'mode' => 'local route', 'version_route' => '/api/version'],
                 'websocket_bridge' => [
                     'ok' => (bool) config('idesk.native_webclient') && $websocketIdConfigured && $websocketRelayConfigured,
@@ -118,6 +118,9 @@ class FleetDiagnostics
                 'port' => $report['services'][$name]['port'],
                 'ok' => $report['services'][$name]['ok'],
                 'latency_ms' => $report['services'][$name]['latency_ms'],
+                'targets' => array_map(static fn (array $target) => array_intersect_key($target, array_flip([
+                    'port', 'bundled', 'ok', 'latency_ms', 'advertised_port', 'advertised_ok',
+                ])), $report['services'][$name]['targets']),
             ];
         }
 
@@ -135,72 +138,87 @@ class FleetDiagnostics
         }
     }
 
-    private function configuredServerIsAvailable(string $key, int $defaultPort): bool
+    private function serviceIsAvailable(string $key): bool
     {
-        $server = $this->serverProbe($key, $defaultPort);
+        $service = $this->probeService($key, false);
 
-        return ! $server['configured'] || $server['ok'];
+        return ! $service['configured'] || $service['ok'];
     }
 
     /**
-     * Every configured relay in the active pool is required; an empty pool is
-     * intentionally not a readiness dependency.
+     * Readiness and the console use the same ordered pool, including the
+     * single-address fallback when Settings has saved an empty row (#217).
+     * Only the console also checks the routes advertised to clients.
      */
-    private function relayPoolIsAvailable(): bool
+    private function probeService(string $key, bool $diagnostic): array
     {
-        foreach (Setting::relayServers() as $relay) {
-            [$host, $port] = $this->parseServer($relay['address'], 21117);
-            [$host, $port] = $this->probeTarget($host, $port, 21117);
+        $id = $key === 'id_server';
+        $defaultPort = $id ? 21116 : 21117;
+        $listener = (int) config($id ? 'idesk.hbbs_port' : 'idesk.hbbr_port');
+        $addresses = $id ? [Setting::server($key)] : array_column(Setting::relayServers(), 'address');
+        $endpoints = [];
+        foreach ($addresses as $address) {
+            if (trim($address) !== '') {
+                [$host, $port] = $this->parseServer($address, $defaultPort);
+                $endpoints[] = [strtolower($host), $port];
+            }
+        }
+        if ($endpoints === []) {
+            return ['configured' => false, 'port' => $defaultPort, 'ok' => false, 'latency_ms' => null, 'targets' => []];
+        }
 
-            if ($host !== '' && ! $this->tcp->check($host, $port, 1.0)['ok']) {
-                return false;
+        [$localHost, $localPort] = $this->parseServer((string) config('idesk.'.$key), $defaultPort);
+        $localHost = strtolower($localHost);
+        $localPorts = [];
+        foreach ($endpoints as [$host, $port]) {
+            if ($host === $localHost) {
+                $localPorts[$port] = true;
             }
         }
 
-        return true;
-    }
+        $targets = [];
+        $ok = true;
+        foreach ($endpoints as [$host, $port]) {
+            // Keep a single saved NAT mapping (#114). With multiple ports on
+            // one host only the declared endpoint can represent this listener.
+            $valid = $host !== '' && $port > 0 && $port <= 65535;
+            $bundled = $valid && config('idesk.embedded_server') && $host === $localHost
+                && ($port === $localPort || ($localPort === $listener && count($localPorts) === 1));
+            $probePort = $bundled ? $listener : $port;
+            $result = $valid
+                ? $this->tcp->check($bundled ? '127.0.0.1' : $host, $probePort, 1.0)
+                : ['ok' => false, 'latency_ms' => null];
 
-    private function serverProbe(string $key, int $defaultPort): array
-    {
-        // Setting::server(), not Setting::get(): Settings saves a blank relay
-        // when the field equals the environment's address, and a blank row
-        // hid the environment here (#217).
-        [$host, $port] = $this->parseServer(Setting::server($key), $defaultPort);
-        if ($host === '') {
-            return ['configured' => false, 'port' => $defaultPort, 'ok' => false, 'latency_ms' => null, 'error' => 'Not configured.'];
+            // Docker may not route a published port back into the container.
+            // A failed self-connection cannot decide local service readiness.
+            $advertised = $result;
+            if ($diagnostic && $bundled && ($host !== '127.0.0.1' || $port !== $listener)) {
+                $advertised = $this->tcp->check($host, $port, 1.0);
+            }
+            $targets[] = [
+                'port' => $probePort,
+                'host_label' => $bundled ? 'bundled server over loopback' : $this->hostLabel($host),
+                'bundled' => $bundled,
+                'ok' => $result['ok'],
+                'latency_ms' => $result['latency_ms'],
+                'advertised_port' => $port,
+                'advertised_ok' => $advertised['ok'],
+            ];
+            $ok = $ok && $result['ok'];
+            if (! $diagnostic && ! $ok) {
+                break;
+            }
         }
 
-        [$probeHost, $probePort] = $this->probeTarget($host, $port, $defaultPort);
-        $label = $probeHost === $host ? $this->hostLabel($host) : 'bundled server over loopback';
-
-        return ['configured' => true, 'port' => $probePort, 'host_label' => $label]
-            + $this->tcp->check($probeHost, $probePort, 1.0);
-    }
-
-    /**
-     * With the bundled server, an address on this host is checked over
-     * loopback at the port hbbs/hbbr listen on inside the container. From
-     * inside, the public address usually does not loop back (Docker does not
-     * hairpin published ports), so the probe failed on a working install
-     * (#114). Other addresses, such as an external relay, are checked as
-     * configured.
-     *
-     * @return array{0: string, 1: int}
-     */
-    private function probeTarget(string $host, int $port, int $bundledPort): array
-    {
-        if ($host === '' || ! config('idesk.embedded_server')) {
-            return [$host, $port];
-        }
-        $own = array_filter([
-            $this->parseServer((string) config('idesk.id_server'), 21116)[0],
-            $this->parseServer((string) config('idesk.relay_server'), 21117)[0],
-            (string) parse_url((string) config('app.url'), PHP_URL_HOST),
-        ]);
-
-        return in_array(strtolower($host), array_map('strtolower', $own), true)
-            ? ['127.0.0.1', $bundledPort]
-            : [$host, $port];
+        // Preserve existing fields for single-server report consumers.
+        return [
+            'configured' => true,
+            'port' => $targets[0]['port'],
+            'host_label' => $targets[0]['host_label'],
+            'ok' => $ok,
+            'latency_ms' => $targets[0]['latency_ms'],
+            'targets' => $targets,
+        ];
     }
 
     private function parseServer(string $value, int $defaultPort): array

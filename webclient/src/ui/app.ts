@@ -128,6 +128,7 @@ import {
   type SessionPrefs,
 } from './session-prefs';
 import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { showWindowsSessions, watchFirstFrame, type WindowsOffer } from './windows-sessions';
 
 // Back-compat: everything that used to live here is re-exported for tests and
 // external importers.
@@ -150,9 +151,10 @@ type UiWorkerEvent =
   | { t: 'audioPcm'; pcm: Float32Array; sampleRate: number; channels: number }
   | { t: 'debug'; tag: string; data: unknown };
 
+const WINDOWS_SWITCH_TIMEOUT_MS = 30_000;
 type RestartFlow = {
-  /** restart: the user restarted the device; drop: the connection died by itself (core/reconnect.ts). */
-  kind: 'restart' | 'drop';
+  kind: 'restart' | 'drop' | 'switch';
+  windowsSid?: number;
   startedAt: number;
   attempt: number;
   config: SessionConfig;
@@ -295,6 +297,12 @@ export class RdApp {
   private lockAfterSessionEnd = false;
   private reconnectConfig: SessionConfig | undefined;
   private restartFlow: RestartFlow | undefined;
+  private windowsOffer?: WindowsOffer;
+  private dismissSessions?: () => void;
+  private confirmedSid?: number;
+  private switchingSid?: number;
+  private switchTimer?: ReturnType<typeof setTimeout>;
+  private stopFrameWatch?: () => void;
   private terminalSupported = false;
   private cameraSupported = false;
 
@@ -2501,7 +2509,10 @@ export class RdApp {
       tagline: `${htl('overlay_title')} ${overlayVersion(this.cfg)}`,
     }));
     this.el.connectBtn.addEventListener('click', () => this.onConnectClick());
-    this.el.reconnectCancel.addEventListener('click', () => this.cancelRestartReconnect());
+    this.el.reconnectCancel.addEventListener('click', () => {
+      if (this.switchingSid !== undefined) this.disconnectByUser();
+      else this.cancelRestartReconnect();
+    });
     const enter = (e: KeyboardEvent): void => {
       if (e.key === 'Enter') this.onConnectClick();
     };
@@ -2664,12 +2675,13 @@ export class RdApp {
     this.closePop();
 
     const elapsed = Date.now() - flow.startedAt;
-    const delay = flow.kind === 'drop'
-      ? nextReconnectDelay(flow.attempt, elapsed)
-      : nextRestartReconnectDelay(flow.attempt, elapsed);
+    const delay = flow.kind === 'restart'
+      ? nextRestartReconnectDelay(flow.attempt, elapsed)
+      : nextReconnectDelay(flow.attempt, elapsed, undefined, this.reconnectTimeout(flow));
     if (delay === null) {
       this.clearRestartFlow();
-      const why = flow.kind === 'drop' ? tl('could_not_reconnect') : tl('restart_no_return');
+      const why = flow.kind === 'switch' ? tl('windows_session_switch_failed')
+        : flow.kind === 'drop' ? tl('could_not_reconnect') : tl('restart_no_return');
       this.setState('error', why + (detail ? ` — ${detail}` : ''));
       return;
     }
@@ -2681,17 +2693,23 @@ export class RdApp {
     this.setOverlayBusy(true);
     this.el.reconnectCancel.hidden = false;
     const wait = { attempt: flow.attempt, seconds: Math.ceil(delay / 1000) };
-    this.setOverlayStatusText(flow.kind === 'drop' ? tl('connection_lost_reconnecting', wait) : tl('waiting_restart_retry', wait));
+    this.setOverlayStatusText(flow.kind === 'switch' ? tl('windows_session_switching')
+      : flow.kind === 'drop' ? tl('connection_lost_reconnecting', wait) : tl('waiting_restart_retry', wait));
     flow.timer = setTimeout(() => {
       if (this.restartFlow !== flow) return;
       flow.timer = undefined;
-      if (Date.now() - flow.startedAt >= (flow.kind === 'drop' ? DROP_RECONNECT_TIMEOUT_MS : RESTART_RECONNECT_TIMEOUT_MS)) {
+      if (Date.now() - flow.startedAt >= this.reconnectTimeout(flow)) {
         this.expireRestartFlow(flow);
         return;
       }
       flow.reconnecting = true;
       this.startSession({ ...flow.config, password: '' });
     }, delay);
+  }
+
+  private reconnectTimeout(flow: RestartFlow): number {
+    if (flow.kind === 'switch') return WINDOWS_SWITCH_TIMEOUT_MS;
+    return flow.kind === 'drop' ? DROP_RECONNECT_TIMEOUT_MS : RESTART_RECONNECT_TIMEOUT_MS;
   }
 
   /**
@@ -2702,7 +2720,8 @@ export class RdApp {
   private beginDropReconnect(detail?: string): void {
     const base = this.reconnectConfig!;
     const flow: RestartFlow = {
-      kind: 'drop',
+      kind: this.switchingSid === undefined ? 'drop' : 'switch',
+      windowsSid: this.switchingSid ?? this.confirmedSid,
       startedAt: Date.now(),
       attempt: 0,
       config: { ...base, password: '', savedHashHex: this.sessionHashHex ?? base.savedHashHex },
@@ -2711,7 +2730,7 @@ export class RdApp {
     this.clearRestartFlow();
     this.viewBeforeReconnect = { ...this.view.view };
     this.keyboardBeforeReconnect = this.softKeyboardFocused();
-    flow.deadlineTimer = setTimeout(() => this.expireRestartFlow(flow), DROP_RECONNECT_TIMEOUT_MS);
+    flow.deadlineTimer = setTimeout(() => this.expireRestartFlow(flow), this.reconnectTimeout(flow));
     this.restartFlow = flow;
     this.dbg('reconnect', { detail });
     this.scheduleRestartReconnect(detail);
@@ -2730,7 +2749,9 @@ export class RdApp {
     const sessionStillStreaming = this.state === 'streaming';
     const reconnecting = flow.reconnecting;
     this.clearRestartFlow();
-    if (reconnecting) {
+    if (flow.kind === 'switch') {
+      this.setState('error', tl('windows_session_switch_failed'));
+    } else if (reconnecting) {
       this.teardown(true);
       this.clearSecurityState();
       this.setState('error', flow.kind === 'drop' ? tl('could_not_reconnect') : tl('remote_device_did_not_return'));
@@ -2811,7 +2832,11 @@ export class RdApp {
       if (!isRtcEvent(rtc, e.data)) this.onEvent(e.data);
     };
     worker.onerror = (e: ErrorEvent) => this.setState('error', e.message || 'session worker failed');
-    const cmd: UiCommand = { c: 'connect', config: { ...config, messages: (window as unknown as { __RD__?: { messages?: Record<string, string> } }).__RD__?.messages }, canvas: offscreen };
+    const cmd: UiCommand = { c: 'connect', config: {
+      ...config,
+      currentWindowsSessionOnly: !!this.share || this.viewOnly,
+      messages: (window as unknown as { __RD__?: { messages?: Record<string, string> } }).__RD__?.messages,
+    }, canvas: offscreen };
     withTicket(this.tickets, cmd.config, () => this.worker === worker,
       () => worker.postMessage(cmd, [offscreen]),
       () => this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') }));
@@ -2819,7 +2844,8 @@ export class RdApp {
     const shown = this.share ? this.share.deviceName || this.share.label : this.peerId;
     this.el.peerLabel.textContent = shown;
     this.el.statDevice.textContent = shown;
-    this.el.statTransport.textContent = '—';
+    for (const field of [this.el.statTransport, this.el.statCodec, this.el.statRes,
+      this.el.statFps, this.el.statBitrate, this.el.statDropped]) field.textContent = '—';
     this.resetPermissions();
     this.setState('connecting');
   }
@@ -2836,6 +2862,7 @@ export class RdApp {
   }
 
   private teardown(immediateWorkerTermination = false): void {
+    this.clearDesktopWait();
     this.sessionEpoch += 1;
     this.endVoiceCall(false);
     this.releaseRemoteSecurityState();
@@ -2903,6 +2930,7 @@ export class RdApp {
           ? 'clipboard'
           : null;
     const sendsRemoteInput = cmd.c === 'mouse' || cmd.c === 'key' || cmd.c === 'ctrlAltDel' || cmd.c === 'text';
+    if (inputChannel && (this.windowsOffer || this.switchingSid !== undefined || this.restartFlow?.kind === 'switch')) return false;
     if (sendsRemoteInput && !lockScreen && this.displays[this.current]?.online !== true) return false;
     if (cmd.c === 'mouse') {
       const now = Date.now();
@@ -3111,24 +3139,129 @@ export class RdApp {
     return { x: 0, y: 0, width: 1280, height: 720 };
   }
 
+  private clearDesktopWait(): void {
+    this.dismissSessions?.();
+    this.dismissSessions = undefined;
+    this.windowsOffer = undefined;
+    this.confirmedSid = undefined;
+    this.stopFrameWatch?.();
+    this.stopFrameWatch = undefined;
+    clearTimeout(this.switchTimer);
+    this.switchTimer = undefined;
+    if (this.switchingSid !== undefined) {
+      this.switchingSid = undefined;
+      this.el.reconnectCancel.hidden = true;
+    }
+  }
+
+  private failWindowsSwitch(message: string): void {
+    this.clearRestartFlow();
+    this.post({ c: 'disconnect' });
+    this.setState('error', message);
+  }
+
+  // Login can succeed before the host subscribes us to the desktop. It
+  // waits for selected_sid on a Windows host with multiple active sessions.
+  private desktopLogin(): void {
+    if (this.dismissSessions || this.switchingSid !== undefined || this.state === 'streaming') return;
+    const offer = this.windowsOffer;
+    const flow = this.restartFlow;
+    if (!offer) {
+      // Never silently move an explicit switch to an unverified desktop.
+      if (flow?.kind === 'switch') this.failWindowsSwitch(tl('windows_session_unavailable'));
+      else this.desktopReady();
+      return;
+    }
+    const hasCurrent = offer.sessions.some(s => s.sid === offer.currentSid);
+    if (this.share || this.viewOnly || offer.sessions.length === 1 || flow?.windowsSid === offer.currentSid) {
+      if (!hasCurrent || (flow?.kind === 'switch' && flow.windowsSid !== offer.currentSid)) {
+        this.failWindowsSwitch(tl('windows_session_unavailable'));
+      } else {
+        this.chooseWindowsSession(offer, offer.currentSid);
+      }
+      return;
+    }
+
+    // A different SID after reconnect needs a fresh choice, never a loop
+    // that repeatedly switches the Windows service behind the user's back.
+    this.clearRestartFlow();
+    this.watchShareWait('login');
+    this.hideTwoFactor();
+    this.setOverlayBusy(true);
+    this.dismissSessions = showWindowsSessions(this.el.root, offer, flow?.kind === 'switch',
+      sid => this.chooseWindowsSession(offer, sid),
+      () => { if (this.windowsOffer === offer) this.disconnectByUser(); });
+  }
+
+  private chooseWindowsSession(offer: WindowsOffer, sid: number): void {
+    if (this.windowsOffer !== offer || !offer.sessions.some(s => s.sid === sid)) return;
+    if ((this.share || this.viewOnly) && sid !== offer.currentSid) return;
+    this.dismissSessions?.();
+    this.dismissSessions = undefined;
+    this.windowsOffer = undefined;
+    if (!this.post({ c: 'selectWindowsSession', sid })) {
+      this.failWindowsSwitch(tl('windows_session_unavailable'));
+      return;
+    }
+    if (sid === offer.currentSid) {
+      this.confirmedSid = sid;
+      if (this.restartFlow?.kind === 'switch') this.clearRestartFlow();
+      this.desktopReady();
+      return;
+    }
+
+    // A real switch closes the old connection. If the target vanished the
+    // host may instead start streaming the old desktop. Never control it.
+    this.switchingSid = sid;
+    this.el.reconnectCancel.hidden = false;
+    this.setOverlayStatusText(tl('windows_session_switching'));
+    this.switchTimer = setTimeout(() => this.failWindowsSwitch(tl('windows_session_switch_failed')), 10_000);
+  }
+
+  private desktopReady(): void {
+    this.setState('streaming');
+    this.stopFrameWatch = watchFirstFrame(this.el.root,
+      () => this.post({ c: 'refresh' }), () => this.disconnectByUser());
+  }
+
+  private firstFrame(): void {
+    if (this.switchingSid !== undefined) {
+      this.failWindowsSwitch(tl('windows_session_switch_failed'));
+      return;
+    }
+    this.stopFrameWatch?.();
+    this.stopFrameWatch = undefined;
+  }
+
   // --- worker events ---------------------------------------------------------
 
   private onEvent(ev: UiWorkerEvent): void {
     switch (ev.t) {
       case 'state':
-        if (this.restartFlow && ev.peerInitiated) {
+        if (ev.state === 'streaming') {
+          this.desktopLogin();
+        } else if (this.restartFlow && ev.peerInitiated) {
           this.clearRestartFlow();
           this.setState(ev.state, ev.detail);
         } else if (this.restartFlow && (ev.state === 'error' || ev.state === 'closed')) {
           this.scheduleRestartReconnect(ev.detail);
         } else if (
           this.reconnectConfig &&
-          shouldAutoReconnect(ev, { wasStreaming: this.state === 'streaming', userClosed: this.userClosing })
+          shouldAutoReconnect(ev, {
+            wasStreaming: this.state === 'streaming' || this.switchingSid !== undefined,
+            userClosed: this.userClosing,
+          })
         ) {
           this.beginDropReconnect(ev.detail);
         } else {
           this.setState(ev.state, ev.detail);
         }
+        break;
+      case 'windowsSessions':
+        this.windowsOffer = ev;
+        break;
+      case 'firstFrame':
+        this.firstFrame();
         break;
       case 'peerInfo': {
         this.dbg('peerInfo', { current: ev.current, displays: ev.displays });
@@ -3583,7 +3716,7 @@ export class RdApp {
    */
   private applyPermission(kind: string, enabled: boolean): void {
     this.permissions[kind] = enabled;
-    if (kind === 'Restart' && !enabled && this.restartFlow) {
+    if (kind === 'Restart' && !enabled && this.restartFlow && this.restartFlow.kind !== 'switch') {
       const sessionStillStreaming = this.state === 'streaming';
       this.clearRestartFlow();
       if (sessionStillStreaming) this.toast(tl('restart_permission_was_denied_by'));
@@ -3672,6 +3805,7 @@ export class RdApp {
    */
   private pushMseFrame(data: Uint8Array, key: boolean): void {
     if (!this.msePlayer) {
+      this.videoEl.addEventListener('loadeddata', this.onMseFrame, { once: true });
       this.msePlayer = new MseVideoPlayer(this.videoEl, (msg) => {
         this.toast(msg);
         this.post({ c: 'refresh' });
@@ -3686,9 +3820,12 @@ export class RdApp {
     this.msePlayer.push(data, key);
   }
 
+  private readonly onMseFrame = (): void => this.firstFrame();
+
   /** Put the canvas back in charge; called whenever a session ends. */
   private teardownMse(): void {
     if (!this.msePlayer) return;
+    this.videoEl.removeEventListener('loadeddata', this.onMseFrame);
     this.msePlayer.close();
     this.msePlayer = undefined;
     this.videoEl.hidden = true;

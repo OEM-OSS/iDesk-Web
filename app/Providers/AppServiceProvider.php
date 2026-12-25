@@ -40,8 +40,9 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(TcpProbe::class, SocketTcpProbe::class);
         $this->app->bind(HealthProbeLimiter::class, FileHealthProbeLimiter::class);
-        $this->app->bind(RelayConsole::class, HbbrConsole::class);
-        $this->app->bind(IdServerConsole::class, HbbsConsole::class);
+        $this->app->bind(RelayConsole::class, fn () => new HbbrConsole((int) config('idesk.hbbr_port')));
+        // The ID service answers console commands on its NAT-test port.
+        $this->app->bind(IdServerConsole::class, fn () => new HbbsConsole((int) config('idesk.hbbs_port') - 1));
     }
 
     /**

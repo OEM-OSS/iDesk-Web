@@ -71,6 +71,63 @@ it('non-admin sees only devices in granted groups plus their own', function () {
         ->assertDontSee($hidden->rustdesk_id);
 });
 
+it('keeps owner filters and CSV values admin-only without shifting device columns', function () {
+    $viewer = plainUser();
+    $owner = plainUser();
+    $group = DeviceGroup::create(['name' => 'Shared']);
+    $viewer->deviceGroups()->attach($group);
+    $device = deviceIn($group, $owner);
+    $device->update(['username' => 'workstation-login']);
+    $unassigned = deviceIn($group);
+
+    $this->actingAs($viewer);
+    $list = Livewire::test(DeviceList::class)
+        ->set('owner', -1)->assertSee($device->rustdesk_id)
+        ->set('owner', $owner->id)->assertSee($unassigned->rustdesk_id)
+        ->call('exportCsv');
+    $list->assertFileDownloaded('devices.csv');
+    $csv = base64_decode($list->effects['download']['content'], true);
+    $lines = explode("\n", trim($csv));
+    expect($lines)->toHaveCount(3)
+        ->and($csv)->toContain('workstation-login')->not->toContain($owner->username);
+    $header = str_getcsv(array_shift($lines), escape: '');
+    expect($header[16])->toBe('owner');
+    foreach ($lines as $line) {
+        $row = array_combine($header, str_getcsv($line, escape: ''));
+        expect($row['owner'])->toBe('');
+        if ($row['id'] === $device->rustdesk_id) {
+            expect($row['username'])->toBe('workstation-login');
+        }
+    }
+
+    $this->actingAs(admin());
+    $export = Livewire::test(DeviceList::class)->set('owner', $owner->id)->call('exportCsv');
+    $adminCsv = base64_decode($export->effects['download']['content'], true);
+    expect($adminCsv)->toContain($owner->username)->not->toContain($unassigned->rustdesk_id);
+});
+
+it('keeps ownership private and unchanged when a delegated editor saves a shared device', function () {
+    $viewer = plainUser();
+    $owner = plainUser();
+    $group = DeviceGroup::create(['name' => 'Shared']);
+    $viewer->deviceGroups()->attach($group);
+    $device = deviceIn($group, $owner);
+
+    $this->actingAs($viewer)->get('/devices/'.$device->id)->assertOk()->assertDontSee($owner->username);
+    Livewire::test(DeviceList::class)->call('edit', $device->id)
+        ->assertSet('formUserId', 0)->assertDontSee($owner->username)
+        ->set('formAlias', 'New alias')->set('formUserId', $viewer->id)
+        ->call('save')->assertHasNoErrors();
+    expect($device->fresh()->user_id)->toBe($owner->id)
+        ->and($device->fresh()->alias)->toBe('New alias');
+
+    $this->actingAs(admin())->get('/devices/'.$device->id)->assertOk()->assertSee($owner->username);
+    Livewire::test(DeviceList::class)->call('edit', $device->id)
+        ->assertSet('formUserId', $owner->id)->set('formUserId', $viewer->id)
+        ->call('save')->assertHasNoErrors();
+    expect($device->fresh()->user_id)->toBe($viewer->id);
+});
+
 it('non-admin with no grants and no owned devices sees nothing', function () {
     $u = plainUser();
     DeviceGroup::create(['name' => 'G']);

@@ -16,12 +16,44 @@ reject() {
 (
     export CORTENDESK_HTTP_PORT=8088 CORTENDESK_EMBEDDED_SERVER=false
     export CORTENDESK_ID_SERVER=old IDESK_ID_SERVER=new RUSTDESK_WS_HOST=bridge
+    export CORTENDESK_HBBS_PORT=22116 CORTENDESK_HBBR_PORT=22117 IDESK_HBBR_PORT=22317
     idesk_import_settings
+    idesk_configure_ports
     [ "$IDESK_HTTP_PORT" = 8088 ] && [ "$IDESK_EMBEDDED_SERVER" = false ] || exit 1
     [ "$IDESK_ID_SERVER" = new ] && [ "$IDESK_WS_HOST" = bridge ] || exit 1
+    [ "$IDESK_HBBS_WS_PORT" = 22118 ] && [ "$IDESK_HBBR_WS_PORT" = 22319 ] || exit 1
     export CORTENDESK_SERVER_SECRET=first IDESK_SERVER_SECRET=second
     case_name=conflicting-aliases
     reject idesk_import_settings
+)
+(
+    unset IDESK_HBBS_PORT IDESK_HBBR_PORT IDESK_HTTP_PORT
+    idesk_configure_ports
+    [ "$IDESK_HTTP_PORT" = 8080 ]
+    [ "$IDESK_HBBS_PORT" = 21116 ] && [ "$IDESK_HBBS_WS_PORT" = 21118 ] || exit 1
+    [ "$IDESK_HBBR_PORT" = 21117 ] && [ "$IDESK_HBBR_WS_PORT" = 21119 ] || exit 1
+
+    case_name=invalid-id-port
+    for p in 0 1 2 65534 65535 999999999999999999999 08080 -1 text; do
+        IDESK_HBBS_PORT="$p" reject idesk_configure_ports
+    done
+    case_name=invalid-relay-port
+    for p in 0 65534 65535 010 -1 text; do
+        IDESK_HBBR_PORT="$p" reject idesk_configure_ports
+    done
+    case_name=console-conflict
+    for p in 9000 21115 21116 21117 21118 21119; do
+        IDESK_HTTP_PORT="$p" reject idesk_configure_ports
+    done
+    case_name=listener-conflict
+    for p in 21113 21114 21115 21116 21118 8998 9000; do
+        IDESK_HBBR_PORT="$p" reject idesk_configure_ports
+    done
+    IDESK_HBBS_PORT=9001 reject idesk_configure_ports
+    # Moving the listeners releases their original ports for the console.
+    IDESK_HTTP_PORT=21116 IDESK_HBBS_PORT=65532 IDESK_HBBR_PORT=65533
+    idesk_configure_ports
+    [ "$IDESK_HBBS_WS_PORT" = 65534 ] && [ "$IDESK_HBBR_WS_PORT" = 65535 ] || exit 1
 )
 (
     export CORTENDESK_INSTALL_MODE=upgrade
