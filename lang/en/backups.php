@@ -48,6 +48,7 @@ return [
     'archive_created' => 'Created :name',
     'copy_completed' => 'Copied to :target',
     'copy_failed' => 'Off-site copy failed. See the console audit log for details.',
+    'copy_conflict' => 'Off-site conflict. The existing copy was kept. Check the console audit log and verify both archives before retrying.',
     'retention_failed' => 'Could not apply backup retention. See the console audit log for details.',
     'taken' => 'Taken',
     'test_connection' => 'Test connection',

@@ -186,6 +186,23 @@ it('stores the reported LAN address', function () {
         ->and($device->lan_ip_seen_at->timestamp)->toBe($seen->timestamp);
 });
 
+it('requests a retry only for observations sent before registration', function () {
+    linkOn();
+    linkDevice('100000002')->delete();
+    $seen = now()->subMinute()->startOfSecond();
+    $rows = [
+        ['id' => '100000001', 'ip' => '192.168.1.20', 'seen_at' => $seen->timestamp],
+        ['id' => '100000002', 'ip' => '192.168.1.21'],
+        ['id' => '100000003', 'ip' => '192.168.1.22'],
+    ];
+    $this->postJson('/api/server/local-addrs', ['addrs' => $rows], linkHeaders())
+        ->assertOk()->assertExactJson(['updated' => 0])->assertHeader('X-IDesk-Unregistered', '0,2');
+    $device = linkDevice('100000001');
+    $this->postJson('/api/server/local-addrs', ['addrs' => [$rows[0]]], linkHeaders())
+        ->assertOk()->assertHeaderMissing('X-IDesk-Unregistered');
+    expect($device->fresh()->lan_ip_seen_at->timestamp)->toBe($seen->timestamp);
+});
+
 it('ignores recycled devices and older reports', function () {
     linkOn();
     $device = linkDevice('100000001');
@@ -195,7 +212,7 @@ it('ignores recycled devices and older reports', function () {
     $this->postJson('/api/server/local-addrs', ['addrs' => [
         ['id' => '100000001', 'ip' => '192.168.1.20', 'seen_at' => now()->subHour()->timestamp],
         ['id' => '100000002', 'ip' => '192.168.1.21'],
-    ]], linkHeaders())->assertOk()->assertJson(['updated' => 0]);
+    ]], linkHeaders())->assertOk()->assertJson(['updated' => 0])->assertHeaderMissing('X-IDesk-Unregistered');
 
     expect($device->fresh()->lan_ip)->toBe('192.168.1.30')
         ->and(Device::withTrashed()->where('rustdesk_id', '100000002')->value('lan_ip'))->toBeNull();

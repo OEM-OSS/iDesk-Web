@@ -101,6 +101,7 @@ class ConnectionPath
             $candidates = [];
             foreach ($relays as $relay) {
                 $scores = [];
+                $closedAttempts = [];
                 foreach ($rows as $row) {
                     if (! $row->created_at) {
                         continue;
@@ -114,6 +115,39 @@ class ConnectionPath
                     // IP is a hint only. Several controllers may share a NAT.
                     $sameIp = $relay->controller_ip && $relay->controller_ip === $row->ip;
                     $scores[$row->id] = [$row->from_peer ? 0 : 1, $sameIp ? 0 : 1, $distance, $row->id];
+
+                    // A small relay that closed alongside an unauthenticated
+                    // punch attempt can lose even a very short race. Keep the
+                    // normal clock tolerance when there is no competing row.
+                    if (! $row->from_peer && $sameIp && $distance <= 3
+                        && in_array($row->path, ['punch', 'punch-webrtc'], true)
+                        && $relay->bytes < self::CARRIED_BYTES
+                        && $relay->ended_at && $row->closed_at
+                        && abs($relay->started_at->diffInSeconds($relay->ended_at)) <= self::END_SLACK_SECONDS
+                        && abs($relay->ended_at->diffInSeconds($row->closed_at)) <= 1) {
+                        $closedAttempts[$row->path][$row->id] = true;
+                    }
+                }
+                if ($closedAttempts !== []) {
+                    $lost = [];
+                    $simultaneous = [];
+                    foreach ($rows as $row) {
+                        if (! isset($scores[$row->id]) || ! $row->from_peer
+                            || $row->ip !== $relay->controller_ip || $scores[$row->id][2] > 3
+                            || ! $row->closed_at) {
+                            continue;
+                        }
+                        if (abs($row->closed_at->diffInSeconds($relay->ended_at)) <= 1) {
+                            $simultaneous[$row->id] = true;
+                        } elseif ($row->closed_at->gt($relay->ended_at) && isset($closedAttempts[$row->path])) {
+                            $lost += $closedAttempts[$row->path];
+                        }
+                    }
+                    // Do not reassign a known lost race to an unrelated login
+                    // just because it also ended inside the clock tolerance.
+                    if ($lost !== []) {
+                        $scores = array_intersect_key($scores, $lost + $simultaneous);
+                    }
                 }
                 asort($scores);
                 $candidates[$relay->id] = $scores;

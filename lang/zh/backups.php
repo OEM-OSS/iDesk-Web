@@ -48,6 +48,7 @@ return [
     'archive_created' => '已创建 :name',
     'copy_completed' => '已复制到 :target',
     'copy_failed' => '异地复制失败，请查看控制台审计日志。',
+    'copy_conflict' => '异地备份冲突，已保留远端副本。请查看控制台审计日志，核对两份归档后再重试。',
     'retention_failed' => '未能应用备份保留策略，请查看控制台审计日志。',
     'taken' => '备份时间',
     'test_connection' => '测试连接',

@@ -502,15 +502,18 @@ else
     echo "[idesk] ready — listening on :$IDESK_HTTP_PORT (ws bridge -> ${IDESK_WS_HOST}:$IDESK_HBBS_WS_PORT/$IDESK_HBBR_WS_PORT)"
 fi
 echo "[idesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
-if [ "$EMBEDDED" = 1 ] && [ ! -s "$_peers" ]; then
-    [ "$_initial_peers" = 1 ] || idesk_error 'The peer database is still missing after restore.'
-    # hbbs creates the database after supervisord starts. Keep the first-boot
-    # marker if the container is interrupted before that first write.
+if [ "$EMBEDDED" = 1 ] && [ "$_initial_peers" = 1 ]; then
+    # A SQLite header can precede the first table. Wait for the schema so
+    # an interrupted first boot can still resume.
     (
-        while [ ! -s "$_peers" ]; do sleep 1; done
+        while [ ! -s "$_peers" ] || [ "$(idesk_peer_state "$_peers")" != ready ]; do sleep 1; done
         idesk_finish_install
     ) &
 else
+    if [ "$EMBEDDED" = 1 ] && [ "$_peer_state" != ready ]; then
+        [ -s "$_peers" ] && [ "$(idesk_peer_state "$_peers")" = ready ] ||
+            idesk_error 'The peer database is missing or invalid after restore.'
+    fi
     idesk_finish_install
 fi
 exec supervisord -c /etc/supervisord.conf

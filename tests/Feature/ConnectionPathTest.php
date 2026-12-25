@@ -128,6 +128,55 @@ it('does not count a relay attempt that lost the race to a direct one', function
         ->and(connRow(1)->relay_session_id)->toBeNull();
 });
 
+it('keeps a short direct login separate from a relay that closed with the other attempt', function (bool $late) {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch');
+    connNew(2, 'cd1/punch');
+    connAuthorized(1);
+    $this->travel(3)->seconds();
+    connClose(2);
+    $report = ['started_at' => $start, 'ended_at' => now()->timestamp, 'bytes' => 2000];
+    if (! $late) {
+        relayReport($report)->assertOk();
+    }
+    $this->travel(5)->seconds();
+    connClose(1);
+    relayReport($report)->assertOk();
+    expect(connRow(1)->transport())->toBe('direct')
+        ->and(connRow(1)->relay_session_id)->toBeNull()
+        ->and(connRow(2)->relay_session_id)->toBe(RelaySession::sole()->id);
+})->with([true, false]);
+
+it('does not transfer the losing relay to an independent short login', function () {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch-webrtc');
+    connNew(2, 'cd1/punch-webrtc');
+    connAuthorized(1);
+    connNew(3, 'cd1/punch');
+    connAuthorized(3);
+    connRow(3)->forceFill(['ip' => '203.0.113.8'])->saveQuietly();
+    $this->travel(3)->seconds();
+    connClose(2);
+    $this->travel(4)->seconds();
+    connClose(3);
+    $this->travel(1)->second();
+    connClose(1);
+    relayReport(['started_at' => $start, 'ended_at' => $start + 3, 'bytes' => 2000])->assertOk();
+    expect(connRow(1)->transport())->toBe('direct-webrtc')
+        ->and(connRow(3)->transport())->toBe('direct')
+        ->and(connRow(2)->relay_session_id)->toBe(RelaySession::sole()->id);
+});
+
+it('keeps clock tolerance for a short relay with no competing attempt', function () {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch');
+    connAuthorized(1);
+    $this->travel(8)->seconds();
+    connClose(1);
+    relayReport(['started_at' => $start, 'ended_at' => $start + 3, 'bytes' => 2000])->assertOk();
+    expect(connRow(1)->transport())->toBe('relay');
+});
+
 it('keeps the relay when the device closes before the relay reports it', function () {
     connNew(1, 'cd1/relay');
     connAuthorized(1, 1);

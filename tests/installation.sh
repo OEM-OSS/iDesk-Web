@@ -6,6 +6,16 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 EMBEDDED=1
 
+# No PHP installation in this job. The real SQLite probe runs in Pest and
+# against the stopped container volume before an image can be published.
+idesk_peer_state() {
+    case "$(cat "$1")" in
+        peers) echo ready ;;
+        header) echo empty ;;
+        *) echo invalid ;;
+    esac
+}
+
 # Every peer-restore probe stays local to these fixtures. Only the explicit
 # committed-batch case may pass without a live peer database.
 php() {
@@ -180,6 +190,16 @@ reject() {
     idesk_check_database
     idesk_select_storage "$fresh"
     IDESK_INSTALL_MODE=upgrade idesk_select_storage "$fresh"
+    (
+        printf stale > "$fresh/idesk.sqlite"
+        unset DB_CONNECTION DB_DATABASE DB_URL
+        idesk_check_database
+        case_name=external-configuration-missing-with-old-sqlite
+        reject idesk_select_storage "$fresh"
+        EMBEDDED=0 IDESK_INSTALL_MODE=upgrade DB_DATABASE="$fresh/idesk.sqlite" reject idesk_select_storage "$fresh"
+        [ "$(cat "$fresh/idesk.sqlite")" = stale ] && [ "$(cat "$fresh/.idesk-installed")" = "external:$(printf '%064d' 5)" ] || exit 1
+        rm "$fresh/idesk.sqlite"
+    )
     database_target=$(printf '%064d' 1)
     rm "$fresh/.idesk-installed"
     database_state=empty
@@ -223,6 +243,13 @@ reject() {
     touch "$RD_DIR/db_v2.sqlite3"
     idesk_select_storage "$fresh"
     [ "$_initial_peers" = 1 ]
+    printf header > "$RD_DIR/db_v2.sqlite3"
+    idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 1 ]
+    printf foreign > "$RD_DIR/db_v2.sqlite3"
+    case_name=interrupted-first-boot-foreign-peer-database
+    reject idesk_select_storage "$fresh"
+    : > "$RD_DIR/db_v2.sqlite3"
     touch "$fresh/.idesk-installed"
     case_name=completed-with-empty-peer-database
     reject idesk_select_storage "$fresh"
@@ -253,6 +280,19 @@ head -c 64 /dev/zero | base64 | tr -d '\n' > "$root/rustdesk/id_ed25519"
     touch "$root/rustdesk/db_v2.sqlite3"
     case_name=empty-peer-db-auto
     reject idesk_select_storage "$root"
+    case_name=invalid-peer-sidecar
+    ln -s "$root/idesk.sqlite" "$root/rustdesk/db_v2.sqlite3-journal"
+    reject idesk_select_storage "$root"
+    rm "$root/rustdesk/db_v2.sqlite3-journal"
+    for contents in header foreign; do
+        printf '%s' "$contents" > "$root/rustdesk/db_v2.sqlite3"
+        case_name=wrong-peer-db
+        reject idesk_select_storage "$root"
+        IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$root"
+        committed_restore=1 idesk_select_storage "$root"
+        [ "$_initial_peers" = 0 ]
+    done
+    : > "$root/rustdesk/db_v2.sqlite3"
     IDESK_INSTALL_MODE=upgrade
     case_name=empty-peer-db-upgrade
     reject idesk_select_storage "$root"

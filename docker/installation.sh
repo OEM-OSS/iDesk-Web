@@ -160,6 +160,13 @@ idesk_check_database() {
     _external_db=1
 }
 
+idesk_peer_state() {
+    php -r '
+        require "/app/vendor/autoload.php";
+        echo App\Services\Backups\ServerRestore::peerState($argv[1]);
+    ' "$1"
+}
+
 idesk_select_storage() {
     _root=$1
     case "${IDESK_INSTALL_MODE:-auto}" in
@@ -198,6 +205,10 @@ idesk_select_storage() {
             if [ ! -f "$_marker" ]; then _new_install=$_expected; fi
         fi
     elif [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+        # Only a local install has an empty marker. A previous SQLite file
+        # can still be on the volume after a migration to another driver.
+        [ ! -s "$_installed" ] ||
+            idesk_error 'This volume is bound to an external console database. Restore DB_CONNECTION or DB_URL before starting.'
         if [ -z "${DB_DATABASE:-}" ]; then
             DB_DATABASE="$_root/idesk.sqlite"
             if [ -e "$_root/cortendesk.sqlite" ]; then
@@ -283,19 +294,34 @@ idesk_select_storage() {
     if [ -L "$_peers" ] || { [ -e "$_peers" ] && [ ! -f "$_peers" ]; }; then
         idesk_error 'Invalid peer database path. Check the mounted server directory.'
     fi
+    for _suffix in -wal -shm -journal; do
+        _sidecar="$_peers$_suffix"
+        if [ -L "$_sidecar" ] || { [ -e "$_sidecar" ] && [ ! -f "$_sidecar" ]; }; then
+            idesk_error 'Invalid peer database sidecar. Check the mounted server directory.'
+        fi
+    done
     _initial_peers=0
-    if [ ! -s "$_peers" ]; then
+    _peer_state=empty
+    if [ -s "$_peers" ]; then
+        _peer_state="$(idesk_peer_state "$_peers")" || idesk_error 'Cannot inspect the peer database.'
+        [ "$_peer_state" != ready ] || return 0
+    fi
+    if [ "$_peer_state" = empty ]; then
         # The console migrations can finish before hbbs has ever started.
         # A completed installation takes priority over a stale retry marker.
-        if [ "$_resume" = 0 ] || { [ "${IDESK_INSTALL_MODE:-auto}" = auto ] && [ -f "$_marker" ] &&
+        if { [ "$_resume" = 0 ] && [ ! -s "$_peers" ]; } || { [ "${IDESK_INSTALL_MODE:-auto}" = auto ] && [ -f "$_marker" ] &&
             [ ! -e "$_installed" ] && [ -s "$RD_DIR/id_ed25519" ] && [ ! -e "$RD_DIR/policy_snapshot.json" ]; }; then
             _initial_peers=1
             return 0
         fi
-        # A complete restore can itself replace a missing peer DB. A loose
-        # staging directory alone is never proof of a committed restore.
-        IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction ||
-            idesk_error 'Missing or empty peer database. Restore the original server directory before starting.'
+    fi
+    # Only a committed restore can replace a missing or mis-mounted DB.
+    if ! IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction; then
+        if [ "$_peer_state" = invalid ] && [ -s "$_peers-journal" ]; then
+            idesk_error 'Could not verify the peer database with a pending journal. Keep the database and journal together and verify recovery on an offline copy.'
+        fi
+        [ ! -s "$_peers" ] || idesk_error 'Invalid peer database schema. Check the mounted server directory before starting.'
+        idesk_error 'Missing or empty peer database. Restore the original server directory before starting.'
     fi
 }
 

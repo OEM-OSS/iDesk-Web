@@ -117,18 +117,27 @@ fixture_files() {
         --entrypoint /bin/sh idesk-local:restore-test -ec "cd /data/idesk-server && $1"
 }
 fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.saved'
-for peer_state in missing empty; do
+for peer_state in missing empty unrelated; do
+    expected='Missing or empty peer database'
     if [[ $peer_state == empty ]]; then fixture_files 'touch db_v2.sqlite3'; fi
+    if [[ $peer_state == unrelated ]]; then
+        fixture_files 'cp /data/idesk.sqlite db_v2.sqlite3'
+        expected='Invalid peer database schema'
+    fi
     (
         probe=$(docker run -d --network none --volumes-from "$container" idesk-local:restore-test)
         trap 'docker rm -f "$probe" >/dev/null' EXIT
         [[ "$(timeout 45s docker wait "$probe")" == 1 ]]
-        docker logs "$probe" 2>&1 | grep -F 'Missing or empty peer database' >/dev/null
+        docker logs "$probe" 2>&1 | grep -F "$expected" >/dev/null
     )
-    fixture_files 'test ! -s db_v2.sqlite3'
+    if [[ $peer_state == unrelated ]]; then
+        fixture_files 'cmp /data/idesk.sqlite db_v2.sqlite3'
+    else
+        fixture_files 'test ! -s db_v2.sqlite3'
+    fi
 done
 fixture_files 'mv -f db_v2.sqlite3.saved db_v2.sqlite3'
-echo "An installed volume refused missing and empty peer databases."
+echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"

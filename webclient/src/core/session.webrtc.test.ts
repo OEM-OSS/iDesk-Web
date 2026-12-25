@@ -190,8 +190,9 @@ describe('WebRTC race and handshake', () => {
     const h = harness();
     startRacing(h);
     h.session.onWebRtcOpen(false);
-    expect(h.calls).toContain('select:webrtc');
+    expect(h.calls).not.toContain('select:webrtc');
     await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    expect(h.calls).toContain('select:webrtc');
     const pk = h.sent.find((s) => s.via === 'webrtc')!;
     const msg = Message.decode(pk.bytes);
     expect(msg.union?.$case).toBe('public_key');
@@ -217,6 +218,36 @@ describe('WebRTC race and handshake', () => {
     h.session.relayOpened();
     expect(h.sent.length).toBe(sentBefore); // no RequestRelay down the data channel
     expect(h.session.currentState).toBe('login');
+  });
+
+  it.each(['closed', 'invalid', 'silent'])('can use a later relay while WebRTC is still unverified (%s)', async reason => {
+    const h = harness();
+    h.session.start({ endpoint: 'webrtc://offer', sessionKey: OFFER_KEY });
+    h.session.onSignalingBytes(relayResponse(h.ed.publicKey, ANSWER));
+    h.session.onWebRtcOpen(false);
+    h.session.relayOpened();
+    expect(h.sent[0]!.via).toBe('relay');
+    expect(h.calls).not.toContain('closeRelay');
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    if (reason === 'closed') h.session.onWebRtcClosed();
+    else if (reason === 'invalid') await h.session.onWebRtcMessage(signedId(h.ed, h.box, 'sha-256 OTHER'));
+    else vi.advanceTimersByTime(RELAY_FALLBACK_DELAY_MS);
+    expect(h.transports()).toEqual(['relay']);
+    expect(h.sent.at(-1)!.via).toBe('relay');
+    expect(Message.decode(h.sent.at(-1)!.bytes).union?.$case).toBe('public_key');
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    expect(h.transports()).toEqual(['relay']);
+  });
+
+  it('cannot fall back to a relay that closed during the direct handshake', async () => {
+    const h = harness();
+    startRacing(h);
+    h.session.onWebRtcOpen(false);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    expect(h.session.onRelayClosed()).toBe(false);
+    h.session.onWebRtcClosed();
+    expect(h.session.currentState).toBe('error');
+    expect(h.calls).not.toContain('select:relay');
   });
 
   it('keeps the SignedId that arrives before the race is decided', async () => {

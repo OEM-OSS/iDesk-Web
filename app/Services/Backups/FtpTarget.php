@@ -72,24 +72,37 @@ final class FtpTarget implements RemoteTarget
      * goes out: if PHP and the server disagree about encrypting it, the
      * listing fails and nothing is sent in clear.
      */
-    public function put(string $localPath, string $name): void
+    public function put(string $localPath, string $name, ?int $partialSize = null): void
     {
+        // FTP cannot prove the origin of an existing final name. Never
+        // restart a transfer over it, even if an upload receipt survives.
+        if ($partialSize !== null) {
+            throw new RemoteConflict("Cannot verify the FTP source of {$name}.");
+        }
+        $temporary = 'idesk-copy-'.bin2hex(random_bytes(16)).'.part';
         $conn = $this->connect();
         try {
-            $existed = in_array($name, $this->names($conn), true);
-            if ($existed) {
-                $remote = $this->sizeOf($conn, $name);
-                if ($remote === (int) filesize($localPath)) {
-                    return;
-                }
-                // A copy known to be short goes first: a server that refuses
-                // overwrites, or stores a clashing upload under another name,
-                // would otherwise keep it.
-                if ($remote !== null && $this->quietly(fn () => ftp_delete($conn, $name))) {
-                    $existed = false;
-                }
+            if (in_array($name, $this->names($conn), true)) {
+                throw new RemoteConflict("FTP destination changed for {$name}.");
             }
-            $this->upload($conn, $localPath, $name, $existed, self::UPLOAD_TIMEOUT);
+            $this->upload($conn, $localPath, $temporary, self::UPLOAD_TIMEOUT);
+        } finally {
+            $this->close($conn);
+        }
+
+        // Use a fresh connection for the second listing (also works after
+        // a delayed transfer confirmation). Clean up only our random file.
+        $conn = $this->connect();
+        try {
+            if (in_array($name, $this->names($conn), true) || $this->sizeOf($conn, $name) !== null) {
+                throw new RemoteConflict("FTP destination changed for {$name}.");
+            }
+            if (! $this->quietly(fn () => ftp_rename($conn, $temporary, $name))) {
+                throw $this->failure("FTP publish of {$name} failed", 'Check permission to rename uploaded files');
+            }
+        } catch (RuntimeException $e) {
+            $this->quietly(fn () => ftp_delete($conn, $temporary));
+            throw $e;
         } finally {
             $this->close($conn);
         }
@@ -140,13 +153,19 @@ final class FtpTarget implements RemoteTarget
             $file = tempnam(sys_get_temp_dir(), 'ftp-test');
             try {
                 file_put_contents($file, "iDesk connection test. Safe to delete.\n");
-                if (! $this->upload($conn, $file, $name, false, self::TIMEOUT)) {
+                if (! $this->upload($conn, $file, $name, self::TIMEOUT)) {
                     // The server confirmed late and the connection was closed.
                     $conn = $this->connect();
                 }
             } finally {
                 @unlink($file);
             }
+            if (! $this->quietly(fn () => ftp_rename($conn, $name, $name.'.ready'))) {
+                $error = $this->failure('FTP publish test failed', 'Check permission to rename uploaded files');
+                $this->quietly(fn () => ftp_delete($conn, $name));
+                throw $error;
+            }
+            $name .= '.ready';
             if (! $this->quietly(fn () => ftp_delete($conn, $name))) {
                 throw $this->failure(
                     "Listing and upload work, but deleting {$name} failed",
@@ -441,7 +460,7 @@ final class FtpTarget implements RemoteTarget
      * removed, but never a file that was there before. Returns false when the
      * upload succeeded only on a second look and $conn has been closed.
      */
-    private function upload(Connection $conn, string $localPath, string $name, bool $existed, int $timeout): bool
+    private function upload(Connection $conn, string $localPath, string $name, int $timeout): bool
     {
         $size = (int) filesize($localPath);
 
@@ -475,17 +494,12 @@ final class FtpTarget implements RemoteTarget
             // it, and it is closed first so a server allowing one connection
             // per address lets the cleanup in. Closing again later is harmless.
             $this->close($conn);
-            if (! $existed) {
-                $state = $this->settle($name, $size, (bool) $mayBeComplete);
-                if ($state === 'done') {
-                    return false;
-                }
-                $e = match ($state) {
-                    'short' => new RuntimeException(rtrim($e->getMessage(), '.').'. A partial copy is left on the server; the next run replaces it.'),
-                    'kept' => new RuntimeException(rtrim($e->getMessage(), '.')."; the server kept a full-size {$name} that could not be removed. The next run counts it as copied, so remove it by hand."),
-                    'unknown' => new RuntimeException(rtrim($e->getMessage(), '.')."; a partial {$name} may remain on the server. If the server does not report file sizes, remove it by hand, or the next run counts it as copied."),
-                    default => $e,
-                };
+            $state = $this->settle($name, $size, (bool) $mayBeComplete);
+            if ($state === 'done') {
+                return false;
+            }
+            if ($state !== 'removed') {
+                throw new RuntimeException(rtrim($e->getMessage(), '.').". A temporary {$name} may remain on the server.");
             }
             throw $e;
         }
@@ -494,7 +508,7 @@ final class FtpTarget implements RemoteTarget
         if ($remote !== null && $remote !== $size) {
             $removed = $this->quietly(fn () => ftp_delete($conn, $name));
 
-            throw new RuntimeException("FTP upload of {$name}: the server reports {$remote} bytes instead of {$size}; ".($removed ? 'it was removed.' : 'the next run replaces it.'));
+            throw new RuntimeException("FTP upload of {$name}: the server reports {$remote} bytes instead of {$size}; ".($removed ? 'it was removed.' : 'check the copy before retrying.'));
         }
 
         return true;
@@ -503,9 +517,8 @@ final class FtpTarget implements RemoteTarget
     /**
      * After a failed upload, look again over a fresh connection. When the
      * failure may have been only a late confirmation, the full size there
-     * means the server finished after all. Anything else is removed. Returns
-     * done, removed, short (left, shorter), kept (left, full size but
-     * refused) or unknown.
+     * means the server finished after all. Only the unique temporary file
+     * is eligible for cleanup. Returns done, removed or unknown.
      */
     private function settle(string $name, int $size, bool $mayBeComplete): string
     {
@@ -522,15 +535,7 @@ final class FtpTarget implements RemoteTarget
             if ($mayBeComplete && $remote === $size) {
                 return 'done';
             }
-            if ($this->quietly(fn () => ftp_delete($conn, $name))) {
-                return 'removed';
-            }
-
-            return match (true) {
-                $remote === null => 'unknown',
-                $remote === $size => 'kept',
-                default => 'short',
-            };
+            return $this->quietly(fn () => ftp_delete($conn, $name)) ? 'removed' : 'unknown';
         } catch (RuntimeException) {
             return 'unknown';
         } finally {

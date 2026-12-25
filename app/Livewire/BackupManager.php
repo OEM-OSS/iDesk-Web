@@ -228,9 +228,12 @@ class BackupManager extends Component
         $code = Artisan::call('idesk:backup');
         // Keep CLI diagnostics in the audit log. The result below is
         // rendered in the viewer's locale, including for scheduled runs.
+        $result = $code === 0 ? null : json_decode((string) Setting::get('backup_last_result'), true);
         $this->notice = [
             'tone' => $code === 0 ? 'success' : 'danger',
-            'text' => __($code === 0 ? 'backups.run_success' : 'backups.run_failed'),
+            'text' => ($result['failed_stage'] ?? '') === 'copy_conflict'
+                ? __('backups.copy_conflict')
+                : __($code === 0 ? 'backups.run_success' : 'backups.run_failed'),
         ];
     }
 
@@ -407,6 +410,7 @@ class BackupManager extends Component
                 $last = $decoded;
                 $last['message'] = match (true) {
                     ($decoded['failed_stage'] ?? '') === 'retention' => __('backups.retention_failed'),
+                    ($decoded['failed_stage'] ?? '') === 'copy_conflict' => __('backups.copy_conflict'),
                     ($decoded['failed_stage'] ?? '') === 'copy' => __('backups.copy_failed'),
                     empty($decoded['ok']) => __('backups.run_failed'),
                     ! empty($decoded['name']) => __('backups.archive_created', ['name' => $decoded['name']]),

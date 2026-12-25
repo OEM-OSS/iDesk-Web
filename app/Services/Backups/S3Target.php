@@ -18,6 +18,9 @@ use SimpleXMLElement;
  */
 final class S3Target implements RemoteTarget
 {
+    /** @var array<string, string> ETags from the last listing, for conditional retries. */
+    private array $versions = [];
+
     private string $endpoint;
 
     private string $prefix;
@@ -50,14 +53,37 @@ final class S3Target implements RemoteTarget
         return [$this->endpoint, $this->pathStyle, $this->bucket, $this->prefix];
     }
 
-    public function put(string $localPath, string $name): void
+    public function put(string $localPath, string $name, ?int $partialSize = null): void
     {
-        $this->request('PUT', $this->prefix.$name, [], $localPath);
+        $condition = ['If-None-Match' => '*'];
+        $digest = null;
+        if ($partialSize !== null) {
+            $version = $this->versions[$name] ?? '';
+            if (! preg_match('/\A"[^"\r\n]+"\z/', $version) || $partialSize >= filesize($localPath)) {
+                throw new RemoteConflict("Cannot verify the S3 version of {$name}.");
+            }
+            $condition = ['If-Match' => $version];
+            // A failed PUT may never have reached the bucket. A short object
+            // appearing later must itself identify the original source.
+            try {
+                $head = $this->request('HEAD', $this->prefix.$name, condition: $condition);
+            } catch (RuntimeException $e) {
+                throw new RemoteConflict("Cannot verify the S3 source of {$name}.", 0, $e);
+            }
+            $digest = $head->header('x-amz-meta-idesk-sha256');
+            if ($head->status() !== 200 || $head->header('ETag') !== $version
+                || $head->header('Content-Length') !== (string) $partialSize
+                || ! preg_match('/\A[a-f0-9]{64}\z/', (string) $digest)) {
+                throw new RemoteConflict("Cannot verify the S3 source of {$name}.");
+            }
+        }
+        $this->request('PUT', $this->prefix.$name, [], $localPath, $condition, $digest);
     }
 
     public function list(): array
     {
         $names = [];
+        $this->versions = [];
         $token = null;
 
         do {
@@ -83,6 +109,7 @@ final class S3Target implements RemoteTarget
                     continue;
                 }
                 $names[$rest] = isset($object->Size) ? (int) $object->Size : null;
+                $this->versions[$rest] = (string) $object->ETag;
             }
 
             $token = ((string) ($xml->IsTruncated ?? '')) === 'true'
@@ -111,8 +138,9 @@ final class S3Target implements RemoteTarget
 
     /**
      * @param  array<string, string>  $query
+     * @param  array<string, string>  $condition
      */
-    private function request(string $method, string $key, array $query = [], ?string $bodyFile = null): Response
+    private function request(string $method, string $key, array $query = [], ?string $bodyFile = null, array $condition = [], ?string $expectedDigest = null): Response
     {
         $parts = parse_url($this->endpoint);
         if (! is_array($parts) || empty($parts['host'])) {
@@ -154,6 +182,12 @@ final class S3Target implements RemoteTarget
             'x-amz-content-sha256' => $payloadHash,
             'x-amz-date' => $amzDate,
         ];
+        if ($bodyFile !== null) {
+            if ($payloadHash === '' || ($expectedDigest !== null && $expectedDigest !== $payloadHash)) {
+                throw new RemoteConflict("The source archive differs from the S3 copy of {$key}.");
+            }
+            $headers['x-amz-meta-idesk-sha256'] = $payloadHash;
+        }
         ksort($headers);
         $canonicalHeaders = implode('', array_map(fn ($k, $v) => $k.':'.trim($v)."\n", array_keys($headers), $headers));
         $signedHeaders = implode(';', array_keys($headers));
@@ -174,9 +208,8 @@ final class S3Target implements RemoteTarget
         $scheme = $parts['scheme'] ?? 'https';
         $url = "{$scheme}://{$host}{$canonicalUri}".($canonicalQuery !== '' ? '?'.$canonicalQuery : '');
 
-        $pending = Http::withHeaders([
-            'x-amz-content-sha256' => $payloadHash,
-            'x-amz-date' => $amzDate,
+        unset($headers['host']); // The HTTP client derives Host from the signed URL.
+        $pending = Http::withHeaders($condition + $headers + [
             'Authorization' => "AWS4-HMAC-SHA256 Credential={$this->accessKey}/{$scope}, SignedHeaders={$signedHeaders}, Signature={$signature}",
         ])->connectTimeout(15)->timeout($bodyFile !== null ? 3600 : 60);
 
@@ -194,6 +227,9 @@ final class S3Target implements RemoteTarget
             throw new RuntimeException('S3 request failed: '.$e->getMessage(), 0, $e);
         }
 
+        if ($condition !== [] && in_array($response->status(), [409, 412], true)) {
+            throw new RemoteConflict("S3 destination changed for {$key}.");
+        }
         if ($response->failed()) {
             throw new RuntimeException($this->errorMessage($response));
         }

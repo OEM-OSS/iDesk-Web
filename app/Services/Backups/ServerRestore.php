@@ -4,6 +4,7 @@ namespace App\Services\Backups;
 
 use Illuminate\Support\Facades\DB;
 use PDO;
+use Pdo\Sqlite;
 use RuntimeException;
 use Throwable;
 
@@ -166,17 +167,47 @@ final class ServerRestore
         return $public;
     }
 
+    /** A read-only startup probe. An empty schema may occur before hbbs finishes its first CREATE TABLE. */
+    public static function peerState(string $path): string
+    {
+        try {
+            $flags = PHP_VERSION_ID >= 80400 ? Sqlite::ATTR_OPEN_FLAGS : PDO::SQLITE_ATTR_OPEN_FLAGS;
+            $db = new PDO('sqlite:'.$path, null, null, [
+                $flags => PHP_VERSION_ID >= 80400 ? Sqlite::OPEN_READONLY : PDO::SQLITE_OPEN_READONLY,
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_TIMEOUT => 2,
+            ]);
+            $db->exec('PRAGMA trusted_schema = OFF');
+            $db->exec('PRAGMA query_only = ON');
+            if (! $db->query('SELECT 1 FROM sqlite_schema LIMIT 1')->fetchColumn()) {
+                return 'empty';
+            }
+            self::checkPeerSchema($db);
+
+            return 'ready';
+        } catch (Throwable) {
+            return 'invalid';
+        }
+    }
+
+    private static function checkPeerSchema(PDO $db): void
+    {
+        if (! $db->query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='peer' AND sql LIKE 'CREATE TABLE %'")->fetchColumn()) {
+            throw new RuntimeException();
+        }
+        $db->query('SELECT guid, id, uuid, pk, user, status, info, created_at FROM peer LIMIT 0');
+    }
+
     public static function validatePeers(string $path): void
     {
         try {
             $db = new PDO('sqlite:'.$path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $db->exec('PRAGMA trusted_schema = OFF');
             $db->exec('PRAGMA query_only = ON');
-            if ($db->query('PRAGMA integrity_check')->fetchColumn() !== 'ok'
-                || ! $db->query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='peer' AND sql LIKE 'CREATE TABLE %'")->fetchColumn()) {
+            if ($db->query('PRAGMA integrity_check')->fetchColumn() !== 'ok') {
                 throw new RuntimeException();
             }
-            $db->query('SELECT guid, id, uuid, pk, user, status, info, created_at FROM peer LIMIT 0');
+            self::checkPeerSchema($db);
         } catch (Throwable) {
             throw new RuntimeException('The backup contains an invalid server peer database.');
         }

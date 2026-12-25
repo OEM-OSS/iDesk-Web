@@ -335,16 +335,26 @@ class BackupService
         // database and its dumps. A restored console or a new empty mount
         // must never inherit authority to prune another directory's history.
         if ($target !== null) {
-            $marker = $this->deletionPrefix($target).$name;
-            $tmp = $marker.'.'.bin2hex(random_bytes(8));
-            if (@file_put_contents($tmp, (string) $size) !== strlen((string) $size) || ! @rename($tmp, $marker)) {
-                @unlink($tmp);
+            @unlink($this->markerPrefix($target, 'upload').$name);
+            if (! $this->writeMarker($this->markerPrefix($target, 'delete').$name, (string) $size)) {
                 throw new RuntimeException("Deleted {$name} locally but could not queue its off-site removal.");
             }
         }
     }
 
-    private function deletionPrefix(RemoteTarget $target): string
+    private function writeMarker(string $marker, string $value): bool
+    {
+        $tmp = $marker.'.'.bin2hex(random_bytes(8));
+        if (@file_put_contents($tmp, $value) !== strlen($value) || ! @rename($tmp, $marker)) {
+            @unlink($tmp);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function markerPrefix(RemoteTarget $target, string $action): string
     {
         $dir = $this->directory();
         // S3 endpoints and FTP home directories may differ even when the
@@ -353,7 +363,7 @@ class BackupService
         $scope = [$dir, $target::class, $location];
         $id = hash_hmac('sha256', json_encode($scope, JSON_THROW_ON_ERROR), (string) config('app.key'));
 
-        return $dir.'/.idesk-delete-'.$id.'-';
+        return $dir.'/.idesk-'.$action.'-'.$id.'-';
     }
 
     /** A manual deletion uses the same retry record as retention. */
@@ -362,7 +372,7 @@ class BackupService
         if (! preg_match(self::NAME_PATTERN, $name)) {
             throw new RuntimeException('Invalid backup name.');
         }
-        $this->removeQueuedCopy($target, $name, $target->list(), $this->deletionPrefix($target).$name);
+        $this->removeQueuedCopy($target, $name, $target->list(), $this->markerPrefix($target, 'delete').$name);
     }
 
     /** @param  array<string, int|null>  $remote */
@@ -470,20 +480,67 @@ class BackupService
 
         $result = ['uploaded' => [], 'deleted' => []];
 
-        // Oldest first, so a run cut short leaves the remote a prefix of the
-        // local list rather than holes in it.
+        $uploads = $this->markerPrefix($target, 'upload');
+        $conflicts = [];
         foreach (array_reverse($local, true) as $name => $path) {
-            // Missing, or there at another size: a copy cut short by a run
-            // that died mid-upload would otherwise count as copied for good.
-            if (! array_key_exists($name, $remote) || ($remote[$name] !== null && $remote[$name] !== filesize($path))) {
-                $target->put($path, $name);
-                $result['uploaded'][] = $name;
+            $marker = $uploads.$name;
+            $present = array_key_exists($name, $remote);
+            if ($present && $remote[$name] === null) {
+                continue;
             }
+            clearstatcache(true, $path);
+            $size = @filesize($path);
+            if ($size === false || is_link($path) || ! is_file($path)) {
+                throw new RuntimeException("Cannot inspect backup {$name}.");
+            }
+            if ($present && $remote[$name] === $size) {
+                @unlink($marker);
+
+                continue;
+            }
+            // Size alone cannot tell a failed transfer from a damaged local
+            // archive or a name collision after switching backup locations.
+            $digest = $target instanceof S3Target ? hash_file('sha256', $path) : null;
+            if ($digest === false) {
+                throw new RuntimeException("Cannot read backup {$name}.");
+            }
+            if ($present && ($digest === null || $remote[$name] > $size || is_link($marker) || ! is_file($marker)
+                || @file_get_contents($marker) !== $digest)) {
+                $conflicts[] = $name;
+
+                continue;
+            }
+            if ($present) {
+                try {
+                    $this->readManifest($path);
+                } catch (RuntimeException) {
+                    $conflicts[] = $name;
+
+                    continue;
+                }
+            }
+            if (! $present && $digest !== null && ! $this->writeMarker($marker, $digest)) {
+                throw new RuntimeException("Cannot record the off-site transfer of {$name}.");
+            }
+            try {
+                $target->put($path, $name, $remote[$name] ?? null);
+            } catch (RemoteConflict) {
+                @unlink($marker);
+                $conflicts[] = $name;
+
+                continue;
+            }
+            @unlink($marker);
+            $result['uploaded'][] = $name;
+        }
+        if ($conflicts !== []) {
+            // Still send newer backups. Suspend all removals until checked.
+            throw new RemoteConflict('Off-site conflict: kept the existing copy of '.$conflicts[0].'. Verify both archives before retrying.');
         }
 
         // Never infer a deletion from a missing file, even if this scan
         // found the new backup. A partial listing can still look healthy.
-        $prefix = $this->deletionPrefix($target);
+        $prefix = $this->markerPrefix($target, 'delete');
         $base = basename($prefix);
         $files = @scandir(dirname($prefix), SCANDIR_SORT_NONE);
         if ($files === false) {

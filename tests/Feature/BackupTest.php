@@ -12,6 +12,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\Backups\BackupService;
 use App\Services\Backups\FtpTarget;
+use App\Services\Backups\RemoteConflict;
 use App\Services\Backups\S3Target;
 use App\Services\Backups\ServerRestore;
 use Illuminate\Database\Events\QueryExecuted;
@@ -256,6 +257,22 @@ it('restores every data table and stages the server files', function () {
         ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($this->privateKey);
     expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
+});
+
+it('checks the live peer schema without creating tables or requiring registered devices', function () {
+    $path = $this->dir.'/probe.sqlite';
+    expect(ServerRestore::peerState($this->dir.'/server-state/db_v2.sqlite3'))->toBe('ready')
+        ->and(ServerRestore::peerState($path))->toBe('invalid')
+        ->and($path)->not->toBeFile();
+    $db = new PDO('sqlite:'.$path);
+    $db->exec('PRAGMA user_version = 1');
+    expect(ServerRestore::peerState($path))->toBe('empty');
+    $db->exec('CREATE TABLE unrelated (id INTEGER)');
+    $before = hash_file('sha256', $path);
+    expect(ServerRestore::peerState($path))->toBe('invalid')
+        ->and(hash_file('sha256', $path))->toBe($before);
+    $db->exec('CREATE TABLE peer (id TEXT)');
+    expect(ServerRestore::peerState($path))->toBe('invalid');
 });
 
 it('accepts only committed and intact staged peers when the live database is missing', function () {
@@ -930,8 +947,9 @@ it('uploads new archives to S3 and deletes only locally pruned or explicitly rem
         && str_starts_with($r->url(), 'https://cd-backups.s3.eu-west-1.amazonaws.com/cd/idesk-backup-')
         && ! str_contains($r->url(), '2020010')
         && str_starts_with($r->header('Authorization')[0] ?? '', 'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/')
-        && str_contains($r->header('Authorization')[0] ?? '', 'SignedHeaders=host;x-amz-content-sha256;x-amz-date')
-        && ($r->header('x-amz-content-sha256')[0] ?? '') !== '');
+        && str_contains($r->header('Authorization')[0] ?? '', 'SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-meta-idesk-sha256')
+        && ($r->header('x-amz-content-sha256')[0] ?? '') !== ''
+        && $r->header('x-amz-content-sha256') === $r->header('x-amz-meta-idesk-sha256'));
     // Already there, not uploaded again.
     Http::assertNotSent(fn (Request $r) => $r->method() === 'PUT' && str_contains($r->url(), '20200102'));
 
@@ -1044,36 +1062,113 @@ it('retries a failed deletion only for the same directory, installation and dest
         ->and($service->syncRemote($target)['deleted'])->toBe([]);
 });
 
-it('uploads again when the off-site copy is a different size, as one cut short would be', function () {
-    $dir = app(BackupService::class)->directory();
+it('retries an interrupted transfer only for the same destination, archive and short copy', function () {
+    $service = app(BackupService::class);
+    $dir = $service->directory();
     file_put_contents("{$dir}/cortendesk-backup-20200101-000000.tar", str_repeat('x', 100));
-    file_put_contents("{$dir}/cortendesk-backup-20200102-000000.tar", str_repeat('x', 100));
     file_put_contents("{$dir}/cortendesk-backup-20200103-000000.tar", str_repeat('x', 100));
-
-    Http::fake(function (Request $request) {
-        if ($request->method() === 'GET') {
-            // 0101 complete, 0102 cut short, 0103 without a size.
-            return Http::response('<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>'
-                .'<Contents><Key>cortendesk-backup-20200101-000000.tar</Key><Size>100</Size></Contents>'
-                .'<Contents><Key>cortendesk-backup-20200102-000000.tar</Key><Size>37</Size></Contents>'
-                .'<Contents><Key>cortendesk-backup-20200103-000000.tar</Key></Contents>'
-                .'</ListBucketResult>', 200);
-        }
-
-        return Http::response('', 200);
-    });
-
+    $archive = $service->create();
+    $name = $archive['name'];
+    $listing = '<ListBucketResult>'
+        .'<Contents><Key>cortendesk-backup-20200101-000000.tar</Key><Size>100</Size></Contents>'
+        .'<Contents><Key>cortendesk-backup-20200103-000000.tar</Key></Contents>';
+    $partial = $listing."<Contents><Key>{$name}</Key><Size>37</Size><ETag>\"partial\"</ETag></Contents></ListBucketResult>";
+    Http::fakeSequence()
+        ->push($listing.'</ListBucketResult>')->push('interrupted', 503)
+        ->push($partial)->push($partial)
+        ->push('', 200, ['Content-Length' => '37', 'ETag' => '"partial"', 'x-amz-meta-idesk-sha256' => hash_file('sha256', $archive['path'])])
+        ->push('', 200)
+        ->push($partial);
     $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
-    expect($target->list())->toBe([
-        'cortendesk-backup-20200101-000000.tar' => 100,
-        'cortendesk-backup-20200102-000000.tar' => 37,
-        'cortendesk-backup-20200103-000000.tar' => null,
-    ]);
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, '503');
+    Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r->hasHeader('If-None-Match', '*'));
+    expect(fn () => $service->syncRemote(new S3Target('other', 'us-east-1', 'ak', 'sk')))
+        ->toThrow(RuntimeException::class, 'Off-site conflict');
+    expect($service->syncRemote($target))->toBe(['uploaded' => [$name], 'deleted' => []]);
+    Http::assertSent(fn (Request $r) => $r->method() === 'HEAD' && $r->hasHeader('If-Match', '"partial"'));
+    Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r->hasHeader('If-Match', '"partial"'));
+    // A successful retry consumes the receipt. A later collision stays intact.
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, 'Off-site conflict');
+    Http::assertSentCount(7);
+});
 
-    $sync = app(BackupService::class)->syncRemote($target);
+it('preserves a short object of unproven origin even with a local transfer receipt', function (string $failure) {
+    $service = app(BackupService::class);
+    $archive = $service->create();
+    $name = $archive['name'];
+    $headers = ['Content-Length' => '37', 'ETag' => '"partial"', 'x-amz-meta-idesk-sha256' => hash_file('sha256', $archive['path'])];
+    if ($failure === 'missing') {
+        unset($headers['x-amz-meta-idesk-sha256']);
+    } elseif ($failure === 'different') {
+        $headers['x-amz-meta-idesk-sha256'] = hash('sha256', 'different source');
+    } elseif ($failure === 'size') {
+        $headers['Content-Length'] = '38';
+    } elseif ($failure === 'version') {
+        $headers['ETag'] = '"different"';
+    }
+    Http::fakeSequence()
+        ->push('<ListBucketResult/>')->push('interrupted', 503)
+        ->push("<ListBucketResult><Contents><Key>{$name}</Key><Size>37</Size><ETag>\"partial\"</ETag></Contents></ListBucketResult>")
+        ->push('', $failure === 'denied' ? 403 : 200, $headers);
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, '503');
+    expect(fn () => $service->syncRemote($target))->toThrow(RemoteConflict::class, 'Off-site conflict');
+    Http::assertSentCount(4);
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' || ($r->method() === 'PUT' && $r->hasHeader('If-Match')));
+})->with(['missing', 'different', 'size', 'version', 'denied']);
 
-    expect($sync['uploaded'])->toBe(['cortendesk-backup-20200102-000000.tar'])
-        ->and($sync['deleted'])->toBe([]);
+it('refuses an FTP retry over any pre-existing final name before connecting', function () {
+    $target = new FtpTarget('backup.invalid', 21, 'test', '', '');
+    expect(fn () => $target->put($this->dir.'/archive.tar', 'idesk-backup-20260101-000000.tar', 37))
+        ->toThrow(RemoteConflict::class, 'Cannot verify the FTP source');
+});
+
+it('preserves a good remote archive after local truncation and continues copying new backups', function () {
+    backupAdmin();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $name = $backup['name'];
+    file_put_contents($backup['path'], 'truncated');
+    Http::fakeSequence()
+        ->push("<ListBucketResult><Contents><Key>{$name}</Key><Size>{$backup['size']}</Size></Contents></ListBucketResult>")
+        ->push('', 200);
+    Setting::put('backup_target', 's3');
+    Setting::put('backup_s3_bucket', 'cd-backups');
+    Setting::put('backup_s3_access_key', 'ak');
+    Setting::put('backup_s3_secret_key', Crypt::encryptString('sk'));
+    Livewire::test(BackupManager::class)->call('backupNow')
+        ->assertSet('notice.text', __('backups.copy_conflict'))
+        ->assertSee(__('backups.copy_conflict'));
+    Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' || str_ends_with($r->url(), '/'.$name));
+    Http::assertSent(fn (Request $r) => $r->method() === 'PUT' && $r->hasHeader('If-None-Match', '*'));
+    expect(file_get_contents($backup['path']))->toBe('truncated');
+});
+
+it('never replaces a short remote archive after local data changed during a failed copy', function () {
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $name = $backup['name'];
+    Http::fakeSequence()
+        ->push('<ListBucketResult/>')->push('interrupted', 503)
+        ->push("<ListBucketResult><Contents><Key>{$name}</Key><Size>10</Size><ETag>\"partial\"</ETag></Contents></ListBucketResult>");
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, '503');
+    file_put_contents($backup['path'], 'unexpected content', FILE_APPEND);
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, 'Off-site conflict');
+    Http::assertSentCount(3);
+});
+
+it('leaves a newer S3 object alone if the destination changes after listing', function () {
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $name = $backup['name'];
+    Http::fakeSequence()
+        ->push('<ListBucketResult/>')->push('', 412)
+        ->push("<ListBucketResult><Contents><Key>{$name}</Key><Size>10</Size><ETag>\"other\"</ETag></Contents></ListBucketResult>");
+    $target = new S3Target('cd-backups', 'us-east-1', 'ak', 'sk');
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, 'Off-site conflict');
+    expect(fn () => $service->syncRemote($target))->toThrow(RuntimeException::class, 'Off-site conflict');
+    Http::assertSentCount(3);
 });
 
 it('leaves the off-site target alone while another run is copying to it', function () {
