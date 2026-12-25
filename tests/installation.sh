@@ -226,6 +226,11 @@ reject() {
     touch "$fresh/.idesk-installed"
     case_name=completed-with-empty-peer-database
     reject idesk_select_storage "$fresh"
+    case_name=change-mode-with-stale-embedded-marker
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    # A completed install has no remaining first-boot marker. Only then
+    # can a console-only start ignore the absent embedded database.
+    rm "$fresh/.idesk-initializing"
     EMBEDDED=0 idesk_select_storage "$fresh"
     committed_restore=1 idesk_select_storage "$fresh"
     [ "$_initial_peers" = 0 ]
