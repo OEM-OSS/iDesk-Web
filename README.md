@@ -67,8 +67,9 @@ server link, set the same secret on both sides and configure the server's
 `IDESK_CONSOLE_URL` to reach this console. Some external servers lack this
 extension. Check availability before relying on device policies or web tickets.
 
-The bundled server pairs browser connections on the relay advertised by
-`IDESK_RELAY_SERVER`, even when the native relay pool rotates. If the
+With multiple relays the bundled server pairs browser connections on the
+relay advertised by `IDESK_RELAY_SERVER` while the native pool rotates.
+A single relay keeps the saved address and LAN route. If the
 WebSocket bridge leads to another hbbr, set `IDESK_WEB_RELAY_SERVER` on
 the ID server to that hbbr's public TCP address (for example
 `relay.example.com:21117`). Forward the browser's Origin header. Leave
