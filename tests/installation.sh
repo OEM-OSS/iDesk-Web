@@ -76,10 +76,11 @@ reject() {
 (
     # Inspect before generating a key, including when only DB_URL sets the driver.
     php() {
-        [ "$1" = artisan ] && [ "$2" = idesk:inspect-console-database ] || exit 1
-        printf '%s\n' "$database_state"
+        [ "$1" = artisan ] && [ "$2" = idesk:inspect-console-database ] && [ "$3" = --with-target ] || exit 1
+        printf '%s:%s\n' "$database_state" "$database_target"
     }
     DB_CONNECTION=mysql DB_DATABASE=previous
+    database_target=$(printf '%064d' 1)
     database_state=existing
     idesk_check_database
     case_name=existing-external-database-empty-volume
@@ -97,8 +98,57 @@ reject() {
     database_state=empty
     EMBEDDED=1
     idesk_check_database
-    idesk_select_storage "$root"
-    [ "$DB_DATABASE" = previous ] && [ "$_resume" = 0 ] && [ "$_new_sqlite" = 0 ] || exit 1
+    fresh="$root/external"
+    mkdir "$fresh"
+    idesk_select_storage "$fresh"
+    [ "$DB_DATABASE" = previous ] && [ "$_resume" = 0 ] && [ ! -e "$fresh/.idesk-initializing" ] || exit 1
+    idesk_begin_install "$fresh"
+    [ "$(cat "$fresh/.idesk-initializing")" = "external:1:$database_target" ]
+    mkdir "$RD_DIR"
+    head -c 64 /dev/zero | base64 | tr -d '\n' > "$RD_DIR/id_ed25519"
+    idesk_write_private "$fresh/.server_secret" link
+    idesk_select_storage "$fresh"
+    idesk_write_private "$fresh/.app_key" original
+    idesk_select_storage "$fresh"
+    [ "$_resume" = 0 ] && [ -z "$_new_install" ] || exit 1
+    case_name=interrupted-external-upgrade
+    IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$fresh"
+    case_name=interrupted-changed-embedded
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    database_target=$(printf '%064d' 2)
+    idesk_check_database
+    case_name=interrupted-different-external-database
+    reject idesk_select_storage "$fresh"
+    database_target=$(printf '%064d' 1)
+    database_state=existing
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    [ "$_resume" = 1 ]
+    touch "$fresh/.idesk-installed"
+    database_state=empty
+    idesk_check_database
+    case_name=completed-with-stale-initializing-marker
+    reject idesk_select_storage "$fresh"
+    rm "$fresh/.idesk-initializing"
+    case_name=completed-with-empty-external-database
+    reject idesk_select_storage "$fresh"
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    printf peers > "$RD_DIR/db_v2.sqlite3"
+    database_state=existing
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    IDESK_INSTALL_MODE=upgrade idesk_select_storage "$fresh"
+    [ "$(cat "$fresh/.app_key")" = original ] && [ "$(cat "$RD_DIR/db_v2.sqlite3")" = peers ] || exit 1
+    rm "$fresh/.idesk-installed"
+    database_state=empty
+    idesk_check_database
+    case_name=legacy-console-with-empty-external-database
+    reject idesk_select_storage "$fresh"
+    # A standalone server directory alone is an explicitly supported first install.
+    mkdir "$root/adopt"
+    cp -R "$RD_DIR" "$root/adopt/rustdesk"
+    idesk_select_storage "$root/adopt"
+    [ "$RD_DIR" = "$root/adopt/rustdesk" ] && [ "$_resume" = 0 ] || exit 1
     database_state=unknown
     case_name=unexpected-database-state
     reject idesk_check_database

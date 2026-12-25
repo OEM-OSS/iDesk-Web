@@ -9,7 +9,7 @@ use Throwable;
 /** Read the actual Laravel connection before the container generates any keys. */
 class InspectConsoleDatabase extends Command
 {
-    protected $signature = 'idesk:inspect-console-database';
+    protected $signature = 'idesk:inspect-console-database {--with-target}';
 
     protected $description = 'Check for an existing console before initializing external storage';
 
@@ -30,7 +30,18 @@ class InspectConsoleDatabase extends Command
                     return self::FAILURE;
                 }
                 $tables = $connection->getSchemaBuilder()->getTableListing(schema: $schema, schemaQualified: false);
-                $this->line($tables === [] ? 'empty' : 'existing');
+                $state = $tables === [] ? 'empty' : 'existing';
+                if ($this->option('with-target')) {
+                    // Bind an interrupted install to Laravel's resolved target.
+                    // Never persist DB_URL, credentials or a hash of them.
+                    $target = [
+                        $connection->getDriverName(), $connection->getDatabaseName(),
+                        $connection->getConfig('host'), $connection->getConfig('port'),
+                        $connection->getConfig('unix_socket'), $connection->getConfig('search_path'),
+                    ];
+                    $state .= ':'.hash('sha256', json_encode($target, JSON_THROW_ON_ERROR));
+                }
+                $this->line($state);
             }
         } catch (Throwable) {
             // Do not print a DSN or mistake an unavailable database for an empty one.

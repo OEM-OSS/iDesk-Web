@@ -6,8 +6,8 @@ use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\OidcService;
+use App\Support\DatabaseSnapshot;
 use Carbon\CarbonInterface;
-use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -475,7 +475,11 @@ class BackupService
      */
     public function create(string $trigger = 'manual'): array
     {
-        $lock = $this->lock();
+        return $this->withLock(fn () => $this->createArchive($trigger));
+    }
+
+    private function createArchive(string $trigger): array
+    {
         $dir = $this->directory();
         $work = $dir.'/.work-'.bin2hex(random_bytes(4));
 
@@ -542,7 +546,6 @@ class BackupService
             return ['name' => $name, 'path' => $path, 'size' => (int) filesize($path), 'manifest' => $manifest];
         } finally {
             $this->removeTree($work);
-            $lock->release();
         }
     }
 
@@ -566,19 +569,7 @@ class BackupService
     /** All table reads, including paginated ones, must share one snapshot. */
     private function dumpDatabase(string $dir): array
     {
-        $db = DB::connection();
-        $outer = $db->transactionLevel() === 0;
-        $driver = $db->getDriverName();
-        // MySQL and MariaDB set the isolation of the next transaction.
-        // PostgreSQL sets it inside BEGIN. SQLite pins its snapshot on read.
-        if ($outer && in_array($driver, ['mysql', 'mariadb'], true)) {
-            $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        }
-
-        return $db->transaction(function () use ($db, $driver, $outer, $dir) {
-            if ($outer && $driver === 'pgsql') {
-                $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            }
+        return DatabaseSnapshot::read(function ($db) use ($dir) {
             $schema = $db->getSchemaBuilder();
             $tables = [];
             foreach ($this->tables() as $table) {
@@ -757,7 +748,11 @@ class BackupService
      */
     public function restore(string $path): array
     {
-        $lock = $this->lock();
+        return $this->withLock(fn () => $this->restoreArchive($path));
+    }
+
+    private function restoreArchive(string $path): array
+    {
         $dir = $this->directory();
         $work = $dir.'/.restore-'.bin2hex(random_bytes(4));
         $staged = null;
@@ -923,7 +918,6 @@ class BackupService
             $staged?->discardIfUncommitted();
             $downloads?->discardIfUncommitted();
             $this->removeTree($work);
-            $lock->release();
         }
     }
 
@@ -1017,7 +1011,8 @@ class BackupService
         }
     }
 
-    private function lock(): Lock
+    /** Release the lock even when preparing or cleaning up the workspace fails. */
+    private function withLock(callable $operation): array
     {
         // Shared with the legacy command, including processes already running.
         $lock = Cache::lock('cortendesk:backup', 3600);
@@ -1025,7 +1020,11 @@ class BackupService
             throw new RuntimeException('Another backup or restore is still running.');
         }
 
-        return $lock;
+        try {
+            return $operation();
+        } finally {
+            $lock->release();
+        }
     }
 
     private function removeTree(string $dir): void

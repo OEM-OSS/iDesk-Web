@@ -105,8 +105,15 @@ idesk_write_private() (
 )
 
 idesk_begin_install() {
-    if [ "$_new_sqlite" = 1 ]; then
-        idesk_write_private "$1/.idesk-initializing" "$EMBEDDED:$DB_DATABASE"
+    if [ -n "$_new_install" ]; then
+        idesk_write_private "$1/.idesk-initializing" "$_new_install"
+    fi
+}
+
+idesk_check_marker() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        [ -f "$1" ] && [ ! -L "$1" ] && [ "$(cat "$1")" = "$2" ] ||
+            idesk_error 'Incomplete installation differs from this configuration. Check the mounted volume.'
     fi
 }
 
@@ -119,20 +126,23 @@ idesk_check_database() {
         return 0
     fi
     _attempt=0
-    until _state="$(php artisan idesk:inspect-console-database --no-interaction)"; do
+    until _state="$(php artisan idesk:inspect-console-database --with-target --no-interaction)"; do
         _attempt=$((_attempt + 1))
         [ "$_attempt" -lt 30 ] || idesk_error 'Cannot inspect the external console database. Check the connection and permissions.'
         sleep 5
     done
     case "$_state" in
-        existing) _external_existing=1 ;;
-        empty) ;;
+        existing:*) _external_existing=1 ;;
+        empty:*) ;;
         sqlite)
             [ "${DB_CONNECTION:-sqlite}" = sqlite ] || idesk_error 'DB_URL conflicts with the configured external database.'
             return 0 ;;
         *) idesk_error 'Unexpected console database inspection result.' ;;
     esac
     # Laravel also accepts a DB_URL with its own driver.
+    _target=${_state#*:}
+    [ "${#_target}" = 64 ] || idesk_error 'Missing console database target.'
+    case "$_target" in *[!0-9a-f]*) idesk_error 'Invalid console database target.' ;; esac
     _external_db=1
 }
 
@@ -144,12 +154,27 @@ idesk_select_storage() {
     esac
 
     _resume=0
-    _new_sqlite=0
+    _new_install=
+    _marker="$_root/.idesk-initializing"
     if [ "${_external_existing:-0}" = 1 ] || [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.app_key" ] ||
         [ -e "$_root/.server_secret" ] || [ -e "$_root/.idesk-installed" ]; then
         _resume=1
     fi
-    if [ "${_external_db:-0}" = 0 ] && [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+    if [ "${_external_db:-0}" = 1 ]; then
+        _expected="external:$EMBEDDED:$_target"
+        idesk_check_marker "$_marker" "$_expected"
+        if [ "$_external_existing" = 0 ]; then
+            # A standalone hbbs directory can be adopted by a new console.
+            # An existing console must never silently initialize a replacement DB.
+            if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ] || [ -e "$_root/.idesk-installed" ] ||
+                [ -L "$_root/.idesk-installed" ] || [ -e "$_root/idesk.sqlite" ] ||
+                [ -e "$_root/cortendesk.sqlite" ] || { [ "$_resume" = 1 ] && [ ! -f "$_marker" ]; }; then
+                idesk_error 'Existing installation has an empty external console database. Check the database and both mounted volumes.'
+            fi
+            _resume=0
+            if [ ! -f "$_marker" ]; then _new_install=$_expected; fi
+        fi
+    elif [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
         if [ -z "${DB_DATABASE:-}" ]; then
             DB_DATABASE="$_root/idesk.sqlite"
             if [ -e "$_root/cortendesk.sqlite" ]; then
@@ -160,12 +185,7 @@ idesk_select_storage() {
         export DB_DATABASE
         # Only an explicitly marked, uncompleted install can resume with
         # an empty DB. Never infer this from a missing file on an old volume.
-        _marker="$_root/.idesk-initializing"
-        if [ -e "$_marker" ] || [ -L "$_marker" ]; then
-            [ -f "$_marker" ] && [ ! -L "$_marker" ] &&
-                [ "$(cat "$_marker")" = "$EMBEDDED:$DB_DATABASE" ] ||
-                idesk_error 'Incomplete installation differs from this configuration. Check the mounted volume.'
-        fi
+        idesk_check_marker "$_marker" "$EMBEDDED:$DB_DATABASE"
         if [ -s "$DB_DATABASE" ]; then
             _resume=1
         elif [ -f "$_marker" ] && [ "${IDESK_INSTALL_MODE:-auto}" = auto ] &&
@@ -177,7 +197,7 @@ idesk_select_storage() {
             idesk_error 'Existing installation has no usable SQLite database. Check DB_DATABASE and the mounted volume.'
         elif [ ! -e "$DB_DATABASE" ] && [ ! -L "$DB_DATABASE" ] &&
             [ ! -e "$_root/rustdesk" ] && [ ! -e "$_root/idesk-server" ]; then
-            _new_sqlite=1
+            _new_install="$EMBEDDED:$DB_DATABASE"
         fi
     fi
     if [ "$_resume" = 1 ] && [ -z "${APP_KEY:-}" ] && [ ! -s "$_root/.app_key" ]; then

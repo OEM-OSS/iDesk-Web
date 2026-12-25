@@ -679,18 +679,16 @@ export class WorkerHost {
         void this.session?.onRelayBytes(b);
       });
       ws2.onClose(() => {
-        if (this.relayClosedByUs) return;
-        // While WebRTC can still carry the session, losing the relay is not fatal.
-        if (this.session?.onRelayClosed?.() === false) {
-          this.ws2 = null;
-          return;
-        }
-        this.onSocketClosed('relay');
+        if (this.ws2 !== ws2) return;
+        this.ws2 = null;
+        this.onRelayLost();
       });
       this.session?.relayOpened();
     } catch (e) {
-      this.deps.post({ t: 'state', state: 'error', detail: `relay connect failed: ${errMsg(e)}` });
-      this.teardown();
+      const failed = this.ws2;
+      this.ws2 = null;
+      failed?.close();
+      this.onRelayLost(`relay connect failed: ${errMsg(e)}`);
     }
   }
 
@@ -834,11 +832,14 @@ export class WorkerHost {
     this.ws1 = null;
   }
 
-  private onSocketClosed(which: string): void {
-    if (this.tornDown) return;
+  private onRelayLost(detail = tl('connection_lost_relay')): void {
+    // An opening handshake can fail after WebRTC wins, or while it is
+    // still racing. The session tracks whether the other path is viable.
+    if (this.tornDown || this.relayClosedByUs) return;
+    if (this.session?.onRelayClosed?.() === false) return;
     const st = this.session?.currentState;
     if (st !== 'closed' && st !== 'error') {
-      this.deps.post({ t: 'state', state: 'error', detail: which === 'relay' ? tl('connection_lost_relay') : tl('connection_lost', { which }) });
+      this.deps.post({ t: 'state', state: 'error', detail });
     }
     this.teardown();
   }

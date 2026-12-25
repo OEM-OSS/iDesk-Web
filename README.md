@@ -67,6 +67,13 @@ server link, set the same secret on both sides and configure the server's
 `IDESK_CONSOLE_URL` to reach this console. Some external servers lack this
 extension. Check availability before relying on device policies or web tickets.
 
+The bundled server pairs browser connections on the relay advertised by
+`IDESK_RELAY_SERVER`, even when the native relay pool rotates. If the
+WebSocket bridge leads to another hbbr, set `IDESK_WEB_RELAY_SERVER` on
+the ID server to that hbbr's public TCP address (for example
+`relay.example.com:21117`). Forward the browser's Origin header. Leave
+the device's manual relay empty or point it at this same relay.
+
 For custom ports, for example `IDESK_HBBS_PORT=22116` and `IDESK_HBBR_PORT=23117`,
 publish TCP 22115, 22116 and 23117 and UDP 22116 on matching host ports.
 The built-in bridge uses 22118 and 23119 internally. Keep all five ports
@@ -141,6 +148,8 @@ For an external console database, the container checks for existing tables
 before generating keys, including in `auto` mode. If the database already
 exists, mount the original data volume and provide its original credentials.
 If the database cannot be checked, startup stops without generating new keys.
+An existing console volume paired with an empty external database also
+stops startup. Reattach the matching database and volume before retrying.
 
 In approved-only mode the bundled server automatically starts with
 `IDESK_POLICY_FAIL_CLOSED=Y`. Devices can register while waiting for the

@@ -1,11 +1,15 @@
 <?php
 
 use App\Models\Setting;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
 it('identifies the existing console through the configured database connection', function () {
     $result = DB::connection()->getDriverName() === 'sqlite' ? 'sqlite' : 'existing';
     $this->artisan('idesk:inspect-console-database')->expectsOutput($result)->assertSuccessful();
+
+    expect(Artisan::call('idesk:inspect-console-database --with-target'))->toBe(0)
+        ->and(trim(Artisan::output()))->toMatch($result === 'sqlite' ? '/^sqlite$/' : '/^existing:[a-f0-9]{64}$/');
 });
 
 it('reads the active approval mode at server startup', function () {

@@ -65,6 +65,7 @@ class FakeTransport implements Transport {
 }
 
 class FakeSession implements SessionLike {
+  onRelayClosed?: () => boolean;
   calls: Array<[string, ...unknown[]]> = [];
   state: SessionState = 'connecting';
   sinks: SessionSinks;
@@ -364,6 +365,29 @@ describe('connect flow', () => {
     expect(last.state).toBe('error');
     expect(last.detail).toContain('relay down');
     expect(transports[0]!.closed).toBe(true);
+  });
+
+  it.each(['racing', 'direct', 'disconnected'])('handles a late relay rejection when %s', async (state) => {
+    const signaling = new FakeTransport();
+    let rejectOpen!: (reason: Error) => void;
+    const rig = makeRig({
+      openWs: (url) => url === CONFIG.wsIdUrl
+        ? Promise.resolve(signaling)
+        : new Promise<Transport>((_, reject) => { rejectOpen = reject; }),
+    });
+    await connect(rig);
+    const s = rig.session();
+    let losses = 0;
+    s.onRelayClosed = () => { losses++; return false; };
+    s.sinks.openRelay('relay.example.com:21117');
+    if (state === 'direct') s.sinks.closeRelay!();
+    if (state === 'disconnected') s.sinks.closeAll();
+    rejectOpen(new Error('late handshake failure'));
+    await tick();
+    expect(losses).toBe(state === 'racing' ? 1 : 0);
+    expect(signaling.closed).toBe(state === 'disconnected');
+    expect(rig.states().some((event) => event.state === 'error')).toBe(false);
+    s.sinks.closeAll();
   });
 
   it('rejects a second connect', async () => {

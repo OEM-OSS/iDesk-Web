@@ -670,12 +670,35 @@ it('imports a legacy archive and stages its server identity in the configured di
         ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
 });
 
+it('allows an immediate retry after the backup directory check fails on create or restore', function () {
+    $service = app(BackupService::class);
+    $directory = config('idesk.backups_path');
+    // A file in the way fails even under a privileged test runner.
+    $blocked = $this->dir.'/blocked';
+    file_put_contents($blocked, 'occupied');
+    Setting::put('rdgen_url', 'original');
+
+    config(['idesk.backups_path' => $blocked]);
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Cannot create the backup directory');
+    config(['idesk.backups_path' => $directory]);
+    $backup = $service->create();
+
+    Setting::put('rdgen_url', 'changed');
+    config(['idesk.backups_path' => $blocked]);
+    expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'Cannot create the backup directory')
+        ->and(Setting::get('rdgen_url'))->toBe('changed');
+    config(['idesk.backups_path' => $directory]);
+    $service->restore($backup['path']);
+    expect(Setting::get('rdgen_url'))->toBe('original');
+});
+
 it('keeps the old backup and restore commands and honours their existing lock', function () {
     $service = app(BackupService::class);
     $lock = Cache::lock('cortendesk:backup', 60);
     expect($lock->get())->toBeTrue();
     try {
-        expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Another backup or restore');
+        expect(fn () => $service->create())->toThrow(RuntimeException::class, 'Another backup or restore')
+            ->and(fn () => $service->restore('unused.tar'))->toThrow(RuntimeException::class, 'Another backup or restore');
     } finally {
         $lock->release();
     }
