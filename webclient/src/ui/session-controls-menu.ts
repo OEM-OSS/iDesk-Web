@@ -21,6 +21,16 @@ export function buildLockScreenKeyCommand(): Extract<UiCommand, { c: 'key' }> {
   return { c: 'key', down: false, press: true, keyKind: 'control', value: ControlKey.LockScreen, modifiers: [] };
 }
 
+function privacyModeLabel(label: string): string {
+  // Different Windows implementations share the first mode's translation key.
+  // Keep the peer's implementation key unchanged for the toggle command.
+  const tip = label.trim();
+  if (tip === 'privacy_mode_impl_mag_tip') return tl('privacy_mode_1');
+  if (tip === 'privacy_mode_impl_virtual_display_tip') return tl('privacy_mode_2');
+  if (!tip || /^privacy_mode_impl(?:_|$)|^[a-z0-9_]+_tip$/i.test(tip)) return tl('privacy_mode');
+  return tl('privacy_mode_impl', { label: tip });
+}
+
 export function buildSecurityControlMenu(input: SecurityControlMenuInput): SecurityControlMenuItem[] {
   const platform = input.platform.toLowerCase();
   const desktop = platform.includes('windows') || platform.includes('linux') || platform.includes('mac');
@@ -45,7 +55,7 @@ export function buildSecurityControlMenu(input: SecurityControlMenuInput): Secur
         && (!input.activePrivacyImplKey || input.activePrivacyImplKey === impl.key);
       items.push({
         id: `privacy:${impl.key}`,
-        label: impl.label ? tl('privacy_mode_impl', { label: impl.label }) : tl('privacy_mode'),
+        label: privacyModeLabel(impl.label),
         checked,
       });
     }

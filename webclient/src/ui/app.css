@@ -1435,6 +1435,96 @@
   border-color: var(--rd-border);
 }
 
+.rd-win-sessions {
+  color: var(--rd-fg);
+  max-height: min(85dvh, 620px);
+  width: min(440px, 94vw);
+  margin: auto;
+  padding: 26px;
+  overflow-y: auto;
+}
+.rd-win-sessions::backdrop {
+  background: var(--rd-bg);
+}
+.rd-win-sessions h2 {
+  font-size: 19px;
+  margin: 0 0 8px;
+}
+.rd-win-sessions p {
+  margin: 0 0 18px;
+  color: var(--rd-muted);
+}
+.rd-win-choices {
+  display: grid;
+  gap: 6px;
+  max-height: 42dvh;
+  overflow: auto;
+}
+.rd-win-choices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 12px;
+  background: var(--rd-surface-2);
+  border: 1px solid var(--rd-border);
+  border-radius: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.rd-win-choices input {
+  accent-color: var(--rd-accent);
+}
+.rd-win-choices label:has(:checked) {
+  border-color: var(--rd-accent);
+}
+.rd-win-choices small {
+  margin-left: auto;
+  flex: none;
+  color: var(--rd-ok);
+}
+.rd-win-actions, .rd-frame-wait {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rd-win-actions {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+.rd-frame-wait {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, 90vw);
+  z-index: 8;
+  padding: 18px;
+  background: var(--rd-surface);
+  border: 1px solid var(--rd-border);
+  border-radius: 14px;
+  justify-content: center;
+  text-align: center;
+}
+.rd-win-actions button, .rd-frame-wait button {
+  padding: 9px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--rd-border);
+  color: var(--rd-fg);
+  background: var(--rd-surface-2);
+  font: inherit;
+  cursor: pointer;
+}
+.rd-win-actions button[type='submit'], .rd-frame-wait button:first-of-type {
+  color: var(--rd-accent-fg);
+  background: var(--rd-accent);
+}
+.rd-win-actions button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+#rd-root:not([data-state='streaming']) :is(#rd-canvas, #rd-video, #rd-remote-cursor) {
+  visibility: hidden;
+}
+
 .rd-brand {
   display: flex;
   align-items: center;

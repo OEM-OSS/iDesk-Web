@@ -127,6 +127,9 @@ class FakeSession implements SessionLike {
   sendSeq(text: string): void {
     this.calls.push(['sendSeq', text]);
   }
+  selectWindowsSession(sid: number): void {
+    this.calls.push(['selectWindowsSession', sid]);
+  }
   switchDisplay(index: number): void {
     this.calls.push(['switchDisplay', index]);
   }
@@ -164,6 +167,7 @@ class FakeSession implements SessionLike {
 }
 
 class FakeVideo implements VideoPipelineLike {
+  draw!: () => void;
   onNeedReadvertise: ((disabled: EncodedCase) => void) | null = null;
   disabled: EncodedCase[] = [];
   frames: VideoFrame[] = [];
@@ -258,8 +262,9 @@ function makeRig(opts?: {
       sessions.push(s);
       return s;
     },
-    createVideoPipeline: (_canvas, _onAck, onNeedRefresh, onStats) => {
+    createVideoPipeline: (_canvas, onAck, onNeedRefresh, onStats) => {
       const v = new FakeVideo(onNeedRefresh, onStats);
+      v.draw = onAck;
       videos.push(v);
       return v;
     },
@@ -393,6 +398,23 @@ describe('UiCommand routing', () => {
       ['setQuality', 3],
       ['sendClipboardText', 'hi'],
     ]);
+  });
+
+  it('routes a Windows session choice independently of display selection', async () => {
+    const rig = makeRig();
+    await connect(rig);
+    rig.host.handle({ c: 'selectWindowsSession', sid: 12 });
+    expect(rig.session().calls.at(-1)).toEqual(['selectWindowsSession', 12]);
+    expect(rig.video().resets).toBe(0);
+  });
+
+  it('reports the first drawn frame once without waiting for periodic stats', async () => {
+    const rig = makeRig();
+    await connect(rig);
+    expect(rig.posts.some(p => p.t === 'firstFrame')).toBe(false);
+    rig.video().draw();
+    rig.video().draw();
+    expect(rig.posts.filter(p => p.t === 'firstFrame')).toHaveLength(1);
   });
 
   it('switchDisplay also resets the video pipeline', async () => {

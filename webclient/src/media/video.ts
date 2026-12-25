@@ -304,7 +304,8 @@ export class VideoPipeline {
         this.canvas.height = h;
       }
       this.ctx ??= this.canvas.getContext('2d');
-      this.ctx?.drawImage(frame, 0, 0);
+      if (!this.ctx) return;
+      this.ctx.drawImage(frame, 0, 0);
       this.lastW = w;
       this.lastH = h;
       if (!this.pictured) {
