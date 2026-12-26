@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Console\Commands\PruneLogs;
 use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AlarmLog;
 use App\Models\ConsoleAudit;
@@ -21,8 +22,8 @@ use App\Services\ServerLink;
 use App\Support\ClientLink;
 use App\Support\IceServers;
 use App\Support\LoginEmailVerification;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -56,7 +57,10 @@ class SettingsPage extends Component
     /** Whether the sign-in page links to the published client downloads. */
     public bool $downloadsOnLogin = true;
 
-    public int $logRetentionDays = 365;
+    public mixed $logRetentionDays = 365;
+
+    #[Locked]
+    public ?array $prunePreview = null;
 
     public bool $requireDeviceApproval = false;
 
@@ -410,7 +414,7 @@ class SettingsPage extends Component
                 'onlineWindow' => 'required|integer|min:20|max:600',
                 'rdgenUrl' => 'nullable|url|max:255',
                 'clientUrlScheme' => 'nullable|string|max:64',
-                'logRetentionDays' => 'required|integer|min:0|max:3650',
+                'logRetentionDays' => self::retentionRules(0),
                 'defaultDeviceGroupId' => 'required|integer|min:0',
                 'serverAccessMode' => 'required|in:'.ServerLink::MODE_OPEN.','.ServerLink::MODE_APPROVED,
                 'relayServers' => 'array',
@@ -532,6 +536,7 @@ class SettingsPage extends Component
         }
         Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
         Setting::put('log_retention_days', (string) $this->logRetentionDays);
+        $this->prunePreview = null;
         Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
@@ -634,16 +639,50 @@ class SettingsPage extends Component
         $this->saved = true;
     }
 
-    /** "Prune now": run retention immediately and surface the summary line. */
+    private static function retentionRules(int $minimum): array
+    {
+        // FILTER_VALIDATE_INT alone also treats JSON true as a one-day window.
+        return ['bail', 'required', static function ($field, $value, $fail) {
+            if (! is_int($value) && ! is_string($value)) {
+                $fail(__('validation.integer', ['attribute' => $field]));
+            }
+        }, 'integer', 'min:'.$minimum, 'max:3650'];
+    }
+
+    /** Preview only. An immediate cleanup never changes the scheduled policy. */
     public function pruneNow(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->pruneResult = '';
+        $this->prunePreview = null;
+        $this->validate(['logRetentionDays' => self::retentionRules(1)]);
+        $days = (int) $this->logRetentionDays;
+        $this->prunePreview = [
+            'days' => $days,
+            'scheduled' => Setting::get('log_retention_days'),
+            'cutoff' => now()->subDays($days)->startOfSecond()->toIso8601String(),
+        ];
+    }
 
-        Setting::put('log_retention_days', (string) $this->logRetentionDays);
-        Artisan::call('idesk:prune-logs');
-        $this->pruneResult = trim(Artisan::output());
+    public function cancelPrune(): void
+    {
+        $this->prunePreview = null;
+    }
 
-        ConsoleAudit::record('logs.prune', 'Pruned logs older than '.$this->logRetentionDays.' days', 'logs', null);
+    public function confirmPrune(): void
+    {
+        $this->authorizeConsole('setting', 'rw');
+        $preview = $this->prunePreview;
+        $this->prunePreview = null;
+        $this->validate(['logRetentionDays' => self::retentionRules(1)]);
+        if ($preview === null || $preview['days'] !== (int) $this->logRetentionDays
+            || $preview['scheduled'] !== Setting::get('log_retention_days')) {
+            $this->addError('logRetentionDays', __('settings.preview_again'));
+
+            return;
+        }
+        $this->pruneResult = PruneLogs::pruneBefore(Carbon::parse($preview['cutoff']), $preview['days']);
+        ConsoleAudit::record('logs.prune', 'Pruned logs before '.$preview['cutoff'].' ('.$preview['days'].' days)', 'logs', null);
     }
 
     /**

@@ -114,6 +114,28 @@ it('gives a share viewer the STUN servers but not the TURN credentials', functio
     startShare($token)->assertOk()->assertJsonPath('client.webrtc.iceServers', 'stun:stun.example.com:3478');
 });
 
+it('can revoke the oldest of 21 live links and ends its open viewer on the next ping', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $session = startShare($token)->assertOk()->json('session');
+    foreach (range(1, 20) as $id) {
+        DeviceShare::create([
+            'device_id' => $this->device->id,
+            'user_id' => $this->admin->id,
+            'label' => 'Newer '.$id,
+            'token_hash' => DeviceShare::newToken()['hash'],
+            'max_viewers' => 1,
+            'expires_at' => now()->addHour(),
+        ]);
+    }
+    Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->assertDontSee('Support call')
+        ->call('gotoPage', 2, 'deviceSharesPage')
+        ->assertSee('Support call')
+        ->call('revoke', $share->id);
+    expect($share->fresh()->revoked_at)->not->toBeNull();
+    pingShare($token, $session)->assertStatus(410);
+});
+
 it('refuses unknown, expired and ended links', function () {
     startShare(str_repeat('a', 64))->assertNotFound()->assertJsonPath('reason', 'link_invalid');
     startShare('not-a-token')->assertNotFound();

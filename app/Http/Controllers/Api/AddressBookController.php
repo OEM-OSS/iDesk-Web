@@ -387,8 +387,10 @@ class AddressBookController extends Controller
             $tagIdByName[$name] = $tag->id;
         }
 
-        // Rebuild entries.
-        $book->entries()->delete();
+        // A legacy snapshot has no relay/RDP/login fields. Update only the
+        // fields it owns, and remove only rows absent from the snapshot.
+        $remaining = $book->entries()->lockForUpdate()->get()->keyBy('rustdesk_id');
+        $new = [];
         foreach ($decoded->peers as $peer) {
             $id = DeviceId::fromInput($peer->id ?? null);
             if (trim($id) === '' || ! is_array($peer->tags ?? [])) {
@@ -408,8 +410,8 @@ class AddressBookController extends Controller
                     $tagIds[] = $tagIdByName[$name];
                 }
             }
-            $book->entries()->create([
-                'rustdesk_id' => $id,
+            $entry = $remaining->pull($id) ?? $book->entries()->make(['rustdesk_id' => $id]);
+            $entry->fill([
                 'username' => (string) ($peer->username ?? ''),
                 'hostname' => (string) ($peer->hostname ?? ''),
                 'platform' => (string) ($peer->platform ?? ''),
@@ -418,6 +420,21 @@ class AddressBookController extends Controller
                 'hash' => (string) ($peer->hash ?? ''),
                 'tag_ids' => $tagIds,
             ]);
+            if ($entry->exists) {
+                $entry->save();
+            } else {
+                $new[] = $entry;
+            }
+        }
+
+        // Under case-insensitive collations, inserting 'deskaa' while the
+        // removed 'DeskAA' still exists would hit the book's unique key.
+        // Never copy credentials across different literal device IDs.
+        foreach ($remaining->modelKeys() as $missingId) {
+            $book->entries()->whereKey($missingId)->delete();
+        }
+        foreach ($new as $entry) {
+            $entry->save();
         }
     }
 

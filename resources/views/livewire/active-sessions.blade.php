@@ -135,6 +135,7 @@
                     @endforeach
                 </div>
                 </div>
+                {{ $sessions->links() }}
             @endif
         </div>
     </div>

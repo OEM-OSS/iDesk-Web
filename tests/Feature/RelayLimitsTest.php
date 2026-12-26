@@ -7,6 +7,7 @@ use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\RelayLimits;
+use App\Support\ServerEnvFile;
 use Livewire\Livewire;
 
 /** Stands in for hbbr's loopback console: remembers what it was sent, answers reads. */
@@ -79,6 +80,42 @@ it('pushes saved limits to the relay and writes its .env file', function () {
         )
         ->and(json_decode(Setting::get(RelayLimits::SETTING), true))->toMatchArray(['single' => 500, 'slowAbove' => 29])
         ->and(ConsoleAudit::query()->where('action', 'settings.relay-limits')->exists())->toBeTrue();
+});
+
+it('keeps both writers in the server global INI section and preserves named sections', function () {
+    $path = $this->dir.'/.env';
+    $sections = "  [operator]\nRELAY_SERVERS=private.example.com\nSINGLE_BANDWIDTH=7\n";
+    file_put_contents($path, "RUST_LOG=info\nrelay-servers: old.example.com\n".$sections);
+
+    ServerEnvFile::write(['RELAY_SERVERS'], ['RELAY_SERVERS' => 'new.example.com']);
+    app(RelayLimits::class)->save(['single' => 500]);
+    $written = file_get_contents($path);
+    expect($written)->toStartWith("RUST_LOG=info\nRELAY_SERVERS=new.example.com\nSINGLE_BANDWIDTH=500\n")
+        ->toEndWith($sections)
+        ->not->toContain('old.example.com');
+
+    ServerEnvFile::write(['RELAY_SERVERS'], []);
+    expect(file_get_contents($path))->toStartWith("RUST_LOG=info\nSINGLE_BANDWIDTH=500\n")
+        ->toEndWith($sections)
+        ->not->toContain('new.example.com');
+});
+
+it('does not replace a locked server environment and releases its lock after writing', function () {
+    $path = $this->dir.'/.env';
+    file_put_contents($path, "RUST_LOG=info\n");
+    $lock = fopen($path.'.lock', 'c');
+    expect(flock($lock, LOCK_EX | LOCK_NB))->toBeTrue();
+    try {
+        expect(fn () => ServerEnvFile::write(['RELAY_SERVERS'], ['RELAY_SERVERS' => 'new.example.com']))
+            ->toThrow(\Illuminate\Validation\ValidationException::class);
+        expect(file_get_contents($path))->toBe("RUST_LOG=info\n");
+    } finally {
+        fclose($lock);
+    }
+
+    ServerEnvFile::write(['RELAY_SERVERS'], ['RELAY_SERVERS' => 'new.example.com']);
+    expect(file_get_contents($path))->toBe("RUST_LOG=info\nRELAY_SERVERS=new.example.com\n")
+        ->and(glob($path.'.*'))->toBe([$path.'.lock']);
 });
 
 it('turns the slowdown off by pushing its start out of reach', function () {

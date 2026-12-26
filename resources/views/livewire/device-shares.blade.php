@@ -89,5 +89,6 @@
         @empty
             <p class="text-muted mb-0">{{ __('shares.none') }}</p>
         @endforelse
+        {{ $shares->links() }}
     </div>
 </div>

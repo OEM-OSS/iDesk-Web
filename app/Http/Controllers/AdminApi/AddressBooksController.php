@@ -58,7 +58,12 @@ class AddressBooksController extends AdminApiController
             return $this->fail('Invalid address book owner.', 403);
         }
 
-        $book = AddressBook::create($data);
+        $book = ($data['is_personal'] ?? false)
+            ? AddressBook::ensurePersonal($actor, $data)
+            : AddressBook::create($data);
+        if (! $book->wasRecentlyCreated) {
+            return $this->fail('A personal address book already exists.', 409);
+        }
 
         ConsoleAudit::record('address-book.create', 'Created address book '.$book->name.' (API)', 'address_book', $book->guid);
 

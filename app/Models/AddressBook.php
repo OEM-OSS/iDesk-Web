@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 // AddressBookRule constants are referenced in permissionFor().
@@ -54,10 +55,34 @@ class AddressBook extends Model
 
     public static function personalFor(User $user): self
     {
-        return static::firstOrCreate(
-            ['owner_user_id' => $user->id, 'is_personal' => true],
-            ['name' => self::PERSONAL_NAME],
-        );
+        // Keep the oldest GUID stable if older releases created duplicates.
+        // Never discard another book's entries, credentials or sharing rules.
+        return self::ownedPersonal($user)->first() ?? self::ensurePersonal($user);
+    }
+
+    private static function ownedPersonal(User $user): Builder
+    {
+        return static::where('owner_user_id', $user->id)->where('is_personal', true)->orderBy('id');
+    }
+
+    /** Both the first client request and explicit API creation take this lock. */
+    public static function ensurePersonal(User $user, array $attributes = []): self
+    {
+        return DB::transaction(function () use ($user, $attributes) {
+            if (DB::getDriverName() === 'sqlite') {
+                // SQLite ignores FOR UPDATE. Acquire its write lock before
+                // reading the candidate set, without touching updated_at.
+                DB::table('users')->where('id', $user->id)->update(['id' => DB::raw('id')]);
+            }
+            User::query()->lockForUpdate()->findOrFail($user->id);
+
+            return self::ownedPersonal($user)->lockForUpdate()->first() ?? static::create([
+                'owner_user_id' => $user->id,
+                'is_personal' => true,
+                'name' => $attributes['name'] ?? self::PERSONAL_NAME,
+                'note' => $attributes['note'] ?? null,
+            ]);
+        }, 3);
     }
 
     public function hasDefaultPersonalName(): bool

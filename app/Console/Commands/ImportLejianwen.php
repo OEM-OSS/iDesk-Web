@@ -241,13 +241,11 @@ class ImportLejianwen extends Command
     private function createPersonalAddressBooks(): void
     {
         foreach ($this->userMap as $targetUserId) {
-            $book = AddressBook::query()->firstOrNew([
-                'owner_user_id' => $targetUserId,
-                'is_personal' => true,
-            ]);
-            $isNew = ! $book->exists;
-            $book->name = $book->name ?: 'My address book';
-            $book->save();
+            $book = AddressBook::ensurePersonal(User::findOrFail($targetUserId));
+            $isNew = $book->wasRecentlyCreated;
+            if (! $book->name) {
+                $book->update(['name' => 'My address book']);
+            }
 
             $this->track('address_books', $book, $isNew);
             $this->personalBookMap[$targetUserId] = $book->id;

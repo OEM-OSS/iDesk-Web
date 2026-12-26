@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Setting;
+use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -44,7 +45,15 @@ class PruneLogs extends Command
             return self::SUCCESS;
         }
 
-        $cutoff = now()->subDays($days);
+        $this->info(self::pruneBefore(now()->subDays($days), $days));
+
+        return self::SUCCESS;
+    }
+
+    /** Use the cutoff shown at confirmation, even if the user waited before clicking. */
+    public static function pruneBefore(CarbonInterface $cutoff, int $days): string
+    {
+        $lines = [];
         $total = 0;
 
         foreach (self::TABLES as $table) {
@@ -53,19 +62,21 @@ class PruneLogs extends Command
             do {
                 $batch = DB::table($table)
                     ->where('created_at', '<', $cutoff)
+                    ->when($table === 'audit_connections', fn ($q) => $q->whereNotNull('closed_at'))
+                    ->when($table === 'relay_sessions', fn ($q) => $q->whereNotNull('ended_at'))
                     ->limit(self::CHUNK)
                     ->delete();
                 $deleted += $batch;
             } while ($batch === self::CHUNK);
 
             if ($deleted > 0) {
-                $this->line("{$table}: deleted {$deleted}");
+                $lines[] = "{$table}: deleted {$deleted}";
             }
             $total += $deleted;
         }
 
-        $this->info("Pruned {$total} log rows older than {$days} days.");
+        $lines[] = "Pruned {$total} log rows older than {$days} days.";
 
-        return self::SUCCESS;
+        return implode("\n", $lines);
     }
 }

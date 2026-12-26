@@ -10,6 +10,7 @@ use App\Models\Strategy;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\On;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 /**
  * "Share screen" on the device page: list, create and end share links.
@@ -18,7 +19,7 @@ use Livewire\Component;
  */
 class DeviceShares extends Component
 {
-    use AuthorizesConsole;
+    use AuthorizesConsole, WithPagination;
 
     public int $deviceId;
 
@@ -95,6 +96,7 @@ class DeviceShares extends Component
         ConsoleAudit::record('device.share.create', 'Created share link "'.$share->label.'" for device '.$device->rustdesk_id.' (up to '.$this->maxViewers.' at a time, '.$this->duration.')', 'device', $device->rustdesk_id);
 
         $this->newLink = route('share.show').'#'.$token['token'];
+        $this->resetPage('deviceSharesPage');
         $this->resetForm();
         $this->creating = false;
     }
@@ -133,6 +135,7 @@ class DeviceShares extends Component
 
     public function render()
     {
+        $this->authorizeConsole('device', 'r');
         $device = $this->device();
         $shares = DeviceShare::query()
             ->where('device_id', $device->id)
@@ -140,8 +143,8 @@ class DeviceShares extends Component
             ->withCount(['sessions as live_viewers' => fn ($q) => $q->live()])
             ->orderByRaw('CASE WHEN revoked_at IS NULL AND expires_at > ? THEN 0 ELSE 1 END', [now()])
             ->latest()
-            ->limit(20)
-            ->get();
+            ->latest('id')
+            ->paginate(20, pageName: 'deviceSharesPage');
 
         return view('livewire.device-shares', [
             'shares' => $shares,
