@@ -26,7 +26,7 @@ class AddressBooksController extends AdminApiController
                 ->orWhere('owner_user_id', $actor->id)
                 ->when($actor->is_admin, fn ($books) => $books->orWhereDoesntHave('owner')))
             ->with('owner')
-            ->withCount(['entries', 'tags', 'rules'])
+            ->withCount(['entries', 'tags', 'rules' => fn ($q) => $q->visibleTo($actor)])
             ->when($request->filled('name'), fn ($q) => $q
                 ->where('name', 'like', '%'.$request->query('name').'%'))
             ->orderBy('name')
@@ -35,10 +35,12 @@ class AddressBooksController extends AdminApiController
         return $this->paginated($books, fn (AddressBook $b) => $this->serializeBook($b));
     }
 
-    public function show(AddressBook $addressBook): JsonResponse
+    public function show(Request $request, AddressBook $addressBook): JsonResponse
     {
+        $actor = $this->token($request)->user;
+
         return $this->ok($this->serializeBook(
-            $addressBook->load('owner')->loadCount(['entries', 'tags', 'rules'])
+            $addressBook->load('owner')->loadCount(['entries', 'tags', 'rules' => fn ($q) => $q->visibleTo($actor)])
         ));
     }
 
@@ -174,7 +176,7 @@ class AddressBooksController extends AdminApiController
     public function storeTag(Request $request, AddressBook $addressBook): JsonResponse
     {
         $data = $this->tagColor($request->validate([
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:64', Rule::unique('tags', 'name')->where('address_book_id', $addressBook->id)],
             'color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         ]));
         $data['address_book_id'] = $addressBook->id;
@@ -191,7 +193,7 @@ class AddressBooksController extends AdminApiController
         abort_unless($tag->address_book_id === $addressBook->id, 404);
 
         $tag->update($this->tagColor($request->validate([
-            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'name' => ['sometimes', 'required', 'string', 'max:64', Rule::unique('tags', 'name')->where('address_book_id', $addressBook->id)->ignore($tag)],
             'color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         ])));
 
@@ -238,9 +240,9 @@ class AddressBooksController extends AdminApiController
 
     // ---- Rules -------------------------------------------------------------
 
-    public function rules(AddressBook $addressBook): JsonResponse
+    public function rules(Request $request, AddressBook $addressBook): JsonResponse
     {
-        return $this->ok($addressBook->rules()->get()
+        return $this->ok($addressBook->rules()->visibleTo($this->token($request)->user)->get()
             ->map(fn (AddressBookRule $r) => $this->serializeRule($r))->all());
     }
 
@@ -259,6 +261,7 @@ class AddressBooksController extends AdminApiController
         if ($data['subject_type'] === 'everyone') {
             $data['subject_id'] = null;
         }
+        AddressBookRule::validateSubject($this->token($request)->user, $data['subject_type'], $data['subject_id'] ?? null);
 
         $rule = AddressBookRule::create($data);
 
@@ -269,9 +272,10 @@ class AddressBooksController extends AdminApiController
 
     public function updateRule(Request $request, AddressBook $addressBook, AddressBookRule $rule): JsonResponse
     {
-        abort_unless($rule->address_book_id === $addressBook->id, 404);
+        $actor = $this->token($request)->user;
+        abort_unless($addressBook->rules()->visibleTo($actor)->whereKey($rule->id)->exists(), 404);
 
-        $rule->update($request->validate([
+        $data = $request->validate([
             'subject_type' => ['sometimes', 'required', Rule::in(['everyone', 'user', 'group'])],
             'subject_id' => ['nullable', 'integer'],
             'permission' => ['sometimes', 'required', 'integer', Rule::in([
@@ -279,16 +283,23 @@ class AddressBooksController extends AdminApiController
                 AddressBookRule::PERM_READ_WRITE,
                 AddressBookRule::PERM_FULL,
             ])],
-        ]));
+        ]);
+        $type = $data['subject_type'] ?? $rule->subject_type;
+        if ($type === 'everyone') {
+            $data['subject_id'] = null;
+        }
+        $subjectId = array_key_exists('subject_id', $data) ? $data['subject_id'] : $rule->subject_id;
+        AddressBookRule::validateSubject($actor, $type, $subjectId);
+        $rule->update($data);
 
         ConsoleAudit::record('address-book.rule-update', 'Updated AB rule (API)', 'address_book', $addressBook->guid);
 
         return $this->ok($this->serializeRule($rule), 'Rule updated.');
     }
 
-    public function destroyRule(AddressBook $addressBook, AddressBookRule $rule): JsonResponse
+    public function destroyRule(Request $request, AddressBook $addressBook, AddressBookRule $rule): JsonResponse
     {
-        abort_unless($rule->address_book_id === $addressBook->id, 404);
+        abort_unless($addressBook->rules()->visibleTo($this->token($request)->user)->whereKey($rule->id)->exists(), 404);
         $rule->delete();
 
         ConsoleAudit::record('address-book.rule-delete', 'Deleted AB rule (API)', 'address_book', $addressBook->guid);
@@ -352,7 +363,7 @@ class AddressBooksController extends AdminApiController
             'note' => $book->note,
             'peers_count' => $book->entries_count ?? $book->entries()->count(),
             'tags_count' => $book->tags_count ?? $book->tags()->count(),
-            'rules_count' => $book->rules_count ?? $book->rules()->count(),
+            'rules_count' => $book->rules_count ?? $book->rules()->visibleTo($this->token(request())->user)->count(),
         ];
     }
 

@@ -13,7 +13,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use PDO;
 use PharData;
@@ -94,6 +93,11 @@ class BackupService
     public const TARGETS = ['none' => 'None', 'ftp' => 'FTP / FTPS', 's3' => 'S3-compatible storage'];
 
     private const CHUNK = 500;
+
+    // Count encoded JSON bytes, excluding the LF or CRLF terminator.
+    private const MAX_ROW_BYTES = 32 * 1024 * 1024;
+
+    private const MAX_BATCH_BYTES = 4 * 1024 * 1024;
 
     // ---- settings ---------------------------------------------------------
 
@@ -366,13 +370,39 @@ class BackupService
         return $dir.'/.idesk-'.$action.'-'.$id.'-';
     }
 
-    /** A manual deletion uses the same retry record as retention. */
+    /** Lock before unlinking locally. A remote error leaves the retry marker in place. */
+    public function deleteManually(string $name, ?RemoteTarget $target): ?string
+    {
+        return $this->withCopyLock(function () use ($name, $target): ?string {
+            $this->delete($name, $target);
+            if ($target !== null) {
+                try {
+                    $this->removeManualCopy($target, $name);
+                } catch (Throwable $e) {
+                    return $e->getMessage();
+                }
+            }
+
+            return null;
+        });
+    }
+
+    /** Retry a previously queued manual deletion. */
     public function deleteRemote(RemoteTarget $target, string $name): void
+    {
+        $this->withCopyLock(fn () => $this->removeManualCopy($target, $name));
+    }
+
+    private function removeManualCopy(RemoteTarget $target, string $name): void
     {
         if (! preg_match(self::NAME_PATTERN, $name)) {
             throw new RuntimeException('Invalid backup name.');
         }
-        $this->removeQueuedCopy($target, $name, $target->list(), $this->markerPrefix($target, 'delete').$name, manual: true);
+        $remote = $target->list();
+        $removed = $this->removeQueuedCopy($target, $name, $remote, $this->markerPrefix($target, 'delete').$name, manual: true);
+        if (! $removed && array_key_exists($name, $remote)) {
+            throw new RuntimeException("Could not confirm removal of the off-site copy of {$name}.");
+        }
     }
 
     /** @param  array<string, int|null>  $remote */
@@ -409,15 +439,14 @@ class BackupService
      */
     public function applyRetention(array $keep, ?RemoteTarget $target = null, ?string $created = null): array
     {
-        $entries = $this->checkedList($created);
+        return $this->withCopyLock(function () use ($keep, $target, $created): array {
+            $deleted = self::prunable($this->checkedList($created), $keep);
+            foreach ($deleted as $name) {
+                $this->delete($name, $target);
+            }
 
-        $deleted = [];
-        foreach (self::prunable($entries, $keep) as $name) {
-            $this->delete($name, $target);
-            $deleted[] = $name;
-        }
-
-        return $deleted;
+            return $deleted;
+        });
     }
 
     private function checkedList(?string $created): array
@@ -438,9 +467,13 @@ class BackupService
      */
     public function syncRemote(RemoteTarget $target, ?string $created = null): array
     {
-        // Two runs copying the same file at once (Back up now during the
-        // scheduled run) can leave a copy that is full size but wrong, which
-        // no size check catches. The second one leaves the target alone.
+        return $this->withCopyLock(fn () => $this->mirror($target, $created));
+    }
+
+    private function withCopyLock(callable $operation): mixed
+    {
+        // Serialize uploads and deletions. A list taken before an upload
+        // finishes cannot establish that the remote copy is absent.
         // flock rather than a cache lock: the kernel lets go when a run dies,
         // so a killed run cannot hold it.
         // Keep the same locks as the previous release during an upgrade.
@@ -451,20 +484,18 @@ class BackupService
             }
         }
         if ($handle === false) {
-            Log::warning('Backup off-site copy runs without its lock: no lock file could be opened.');
+            throw new RuntimeException(__('messages.backup_copy_lock_failed'));
         }
-        if ($handle !== false && ! flock($handle, LOCK_EX | LOCK_NB)) {
+        if (! flock($handle, LOCK_EX | LOCK_NB)) {
             fclose($handle);
-            throw new RuntimeException('Another run is copying to the off-site target right now, so this one left it alone. Its backup goes up with the next run.');
+            throw new RuntimeException(__('messages.backup_copy_busy'));
         }
 
         try {
-            return $this->mirror($target, $created);
+            return $operation();
         } finally {
-            if ($handle !== false) {
-                flock($handle, LOCK_UN);
-                fclose($handle);
-            }
+            flock($handle, LOCK_UN);
+            fclose($handle);
         }
     }
 
@@ -783,10 +814,13 @@ class BackupService
                         $row[$column] = $this->rekey($source, $row[$column]);
                     }
                 }
-                $line = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)."\n";
+                $line = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+                self::checkRowSize(strlen($line), $file);
+                $line .= "\n";
                 if (gzwrite($gz, $line) !== strlen($line)) {
                     throw new RuntimeException("Incomplete backup of {$table}.");
                 }
+                unset($line);
                 $count++;
             }
         } finally {
@@ -1053,9 +1087,10 @@ class BackupService
                         $columns = array_flip(Schema::getColumnListing($table));
                         $dropped = [];
                         $batch = [];
+                        $batchBytes = 0;
                         $inserted = 0;
 
-                        foreach ($this->readRows($file) as $row) {
+                        foreach ($this->readRows($file) as $bytes => $row) {
                             if ($table === 'settings' && ($row['key'] ?? null) === Setting::INSTALLATION_ID) {
                                 throw new RuntimeException('An archive cannot replace the installation identity.');
                             }
@@ -1069,10 +1104,12 @@ class BackupService
                                 }
                             }
                             $batch[] = $row;
-                            if (count($batch) >= self::CHUNK) {
+                            $batchBytes += $bytes;
+                            if (count($batch) >= self::CHUNK || $batchBytes >= self::MAX_BATCH_BYTES) {
                                 DB::table($table)->insert($batch);
                                 $inserted += count($batch);
                                 $batch = [];
+                                $batchBytes = 0;
                             }
                         }
                         if ($batch !== []) {
@@ -1112,9 +1149,14 @@ class BackupService
         }
     }
 
-    /**
-     * @return \Generator<int, array<string, mixed>>
-     */
+    private static function checkRowSize(int $bytes, string $file): void
+    {
+        if ($bytes > self::MAX_ROW_BYTES) {
+            throw new RuntimeException(__('messages.backup_row_limit', ['file' => basename($file), 'mib' => self::MAX_ROW_BYTES / 1048576]));
+        }
+    }
+
+    /** @return \Generator<int, array<string, mixed>> Encoded byte length => row. */
     private function readRows(string $file): \Generator
     {
         $gz = gzopen($file, 'rb');
@@ -1122,16 +1164,31 @@ class BackupService
             throw new RuntimeException("Cannot read {$file}.");
         }
         try {
-            while (($line = gzgets($gz, 1048576 * 16)) !== false) {
+            // A long row may span multiple reads. Bound the buffer even if
+            // a malformed archive never supplies a newline.
+            while (($line = gzgets($gz, 65537)) !== false) {
+                while (! str_ends_with($line, "\n")) {
+                    // Allow one trailing CR at a chunk boundary.
+                    self::checkRowSize(strlen($line) - (int) str_ends_with($line, "\r"), $file);
+                    $part = gzgets($gz, 65537);
+                    if ($part === false) {
+                        break;
+                    }
+                    $line .= $part;
+                }
                 $line = rtrim($line, "\r\n");
                 if ($line === '') {
                     continue;
                 }
+                $bytes = strlen($line);
+                self::checkRowSize($bytes, $file);
                 $row = json_decode($line, true);
+                unset($line);
                 if (! is_array($row)) {
                     throw new RuntimeException('The backup contains a damaged row in '.basename($file).'.');
                 }
-                yield $row;
+                yield $bytes => $row;
+                unset($row);
             }
         } finally {
             gzclose($gz);

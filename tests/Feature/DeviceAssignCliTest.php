@@ -10,6 +10,7 @@
 
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
+use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\Device;
 use App\Models\DeviceGroup;
@@ -311,12 +312,50 @@ it('adds the device to an address book (device + address_book rw)', function () 
 
     expect($entry)->not->toBeNull()
         ->and($entry->alias)->toBe('Kiosk 1')
+        ->and($entry->platform)->toBe('Windows')
         ->and($entry->note)->toBe('Lobby kiosk')
         ->and(Crypt::decryptString($entry->password_enc))->toBe('s3cret');
 
     $tag = Tag::where('address_book_id', $book->id)->where('name', 'lobby')->first();
     expect($tag)->not->toBeNull()
         ->and($entry->tag_ids)->toContain($tag->id);
+});
+
+it('allows an entry editor to reuse a tag in the selected book but not create one', function () {
+    $rights = ['device' => 'rw', 'token' => 'rw', 'address_book' => 'rw'];
+    $role = Role::create(['name' => 'Assign entries', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    [, $plain] = ApiToken::issue($actor, 'assign entries', $rights);
+    $device = existingDevice(['user_id' => $actor->id, 'note' => 'Original']);
+    $owner = User::factory()->create();
+    $book = AddressBook::create(['name' => 'Shared', 'owner_user_id' => $owner->id]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $actor->id, 'permission' => AddressBookRule::PERM_READ_WRITE]);
+    $other = AddressBook::create(['name' => 'Other', 'owner_user_id' => $owner->id]);
+    $other->tags()->create(['name' => 'remote']);
+    $tag = $book->tags()->create(['name' => 'local']);
+    $body = ['id' => $device->rustdesk_id, 'uuid' => $device->uuid, 'address_book_name' => $book->name, 'note' => 'Changed'];
+
+    $this->postJson('/api/devices/cli', $body + ['address_book_tag' => 'remote'], assignHeaders($plain))->assertForbidden();
+    expect($device->fresh()->note)->toBe('Original')
+        ->and($book->tags()->count())->toBe(1)
+        ->and($book->entries()->count())->toBe(0);
+
+    $this->postJson('/api/devices/cli', $body + ['address_book_tag' => 'local'], assignHeaders($plain))->assertOk();
+    expect($book->entries()->sole()->tag_ids)->toBe([$tag->id]);
+});
+
+it('validates the CLI tag length in characters before registering the device', function () {
+    $headers = assignHeaders(assignToken(['device' => 'rw', 'address_book' => 'rw']));
+    $book = AddressBook::create(['name' => 'Shared', 'owner_user_id' => User::factory()->create()->id]);
+    $body = ['id' => '723460123', 'uuid' => 'cli-tag-limit', 'address_book_name' => $book->name];
+    $limit = str_repeat('新', 64);
+
+    $this->postJson('/api/devices/cli', $body + ['address_book_tag' => $limit.'x'], $headers)->assertStatus(400);
+    $this->postJson('/api/devices/cli', $body + ['address_book_tag' => ['invalid']], $headers)->assertStatus(400);
+    expect(Device::where('rustdesk_id', $body['id'])->exists())->toBeFalse()
+        ->and($book->tags()->count())->toBe(0);
+    $this->postJson('/api/devices/cli', $body + ['address_book_tag' => $limit], $headers)->assertOk();
+    expect($book->tags()->sole()->name)->toBe($limit);
 });
 
 it('rejects address_book_* fields when the token lacks address_book rw', function () {

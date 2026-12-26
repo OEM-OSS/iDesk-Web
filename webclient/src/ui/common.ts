@@ -3,7 +3,7 @@
 // config plumbing. app.ts re-exports everything here for back-compat.
 import type { DisplayInfo, SessionConfig, SessionState, UiCommand } from '../core/contracts';
 import type { DisplayRect } from '../input/mouse-keyboard';
-import { tl } from '../i18n';
+import { tl, type Catalog } from '../i18n';
 import { DEFAULT_ICE_SERVERS, parseIceServers } from '../core/webrtc';
 
 export type RdGlobalConfig = {
@@ -20,6 +20,8 @@ export type RdGlobalConfig = {
   /** Console version, injected per request — see OVERLAY_VERSION. */
   version?: string;
   workerUrl?: string;
+  /** Each session runs in a separate worker without access to the page's translations. */
+  messages?: Catalog;
   /** RustDesk 1.5 WebRTC: present when the console allows it; iceServers in the client option's format, "" for the defaults. */
   webrtc?: { iceServers: string; hairpinCidrs?: string[] } | null;
   /** Share-link page (share.blade.php): the console's viewer slot for this page. */
@@ -230,6 +232,7 @@ export function buildSessionConfig(
     password,
     myId: g.myId,
     myName: g.myName,
+    ...(g.messages ? { messages: g.messages } : {}),
     ...(g.signalToken ? { signalToken: g.signalToken } : {}),
     savedHashHex,
     ...(addressBook ? { addressBook } : {}),

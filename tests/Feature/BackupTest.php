@@ -290,6 +290,44 @@ it('accepts only committed and intact staged peers when the live database is mis
     expect(DB::table('pending_server_restores')->count())->toBe(1);
 });
 
+it('reads complete legacy rows through the byte limit and rejects larger ones before restoring', function (int $extra) {
+    $service = app(BackupService::class);
+    $user = User::factory()->create();
+    $backup = $service->create();
+    $tar = new PharData($backup['path']);
+    $member = 'db/users.ndjson.gz';
+    $row = trim(gzdecode($tar[$member]->getContent()));
+    // An obsolete column exercises both the reader and re-key writer without
+    // requiring a wide column in the destination database.
+    $prefix = '{"old_field":"';
+    $suffix = '",'.substr($row, 1);
+    $bytes = 32 * 1024 * 1024 + $extra;
+    $tar->addFromString($member, gzencode($prefix.str_repeat('x', $bytes - strlen($prefix.$suffix)).$suffix."\r\n"));
+    unset($tar);
+    DB::table('users')->where('id', $user->id)->delete();
+
+    if ($extra === 0) {
+        $result = $service->restore($backup['path']);
+        expect($result['dropped_columns']['users'])->toContain('old_field')
+            ->and(User::find($user->id)?->username)->toBe($user->username);
+    } else {
+        expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, '32 MiB')
+            ->and(User::find($user->id))->toBeNull()
+            ->and(DB::table('pending_server_restores')->exists())->toBeFalse();
+    }
+})->with([0, 1]);
+
+it('does not publish a backup with a row too large to restore', function () {
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('Uses SQLite to populate a value beyond the normal column width.');
+    }
+    $service = app(BackupService::class);
+    $user = User::factory()->create();
+    DB::table('users')->where('id', $user->id)->update(['username' => str_repeat('x', 32 * 1024 * 1024)]);
+    expect(fn () => $service->create())->toThrow(RuntimeException::class, '32 MiB')
+        ->and($service->list())->toBeEmpty();
+});
+
 it('expires previous login handoffs only when the restored users commit', function () {
     $service = app(BackupService::class);
     $user = User::factory()->create();
@@ -1273,6 +1311,37 @@ it('leaves the off-site target alone while another run is copying to it', functi
 
     expect(app(BackupService::class)->syncRemote(new S3Target('cd-backups', 'us-east-1', 'ak', 'sk')))
         ->toBe(['uploaded' => [], 'deleted' => []]);
+});
+
+it('leaves a busy upload intact and retries failed manual removal on the next sync', function () {
+    backupAdmin();
+    Setting::put('backup_target', 's3');
+    Setting::put('backup_s3_bucket', 'cd-backups');
+    Setting::put('backup_s3_access_key', 'ak');
+    Setting::put('backup_s3_secret_key', Crypt::encryptString('sk'));
+    $service = app(BackupService::class);
+    $name = 'idesk-backup-20201012-000000.tar';
+    $path = $service->directory().'/'.$name;
+    touch($path);
+    $listing = "<ListBucketResult><Contents><Key>{$name}</Key><Size>0</Size></Contents></ListBucketResult>";
+    Http::fakeSequence()->push($listing)->push('failed', 503)->push($listing)->push('', 204);
+
+    $lock = fopen(storage_path('framework/backup-copy.lock'), 'c');
+    expect(flock($lock, LOCK_EX | LOCK_NB))->toBeTrue();
+    try {
+        Livewire::test(BackupManager::class)->call('delete', $name)
+            ->assertSet('notice.tone', 'danger')
+            ->assertSet('notice.text', __('messages.backup_copy_busy'));
+        expect($path)->toBeFile();
+        Http::assertNothingSent();
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+
+    Livewire::test(BackupManager::class)->call('delete', $name)->assertSet('notice.tone', 'warning');
+    expect($path)->not->toBeFile()
+        ->and($service->syncRemote(BackupService::target())['deleted'])->toBe([$name]);
 });
 
 it('removes the off-site copy when a backup is deleted on the tab', function () {

@@ -164,7 +164,8 @@ class DeviceCliController extends Controller
         // key; `uuid` is stored/refreshed alongside it (a reinstall can rotate
         // the machine uuid while keeping the same id).
         $actor = $request->attributes->get('api_token')->user;
-        if ($book && $book->permissionFor($actor) < AddressBookRule::PERM_READ_WRITE) {
+        $bookPermission = $book?->permissionFor($actor) ?? 0;
+        if ($book && $bookPermission < AddressBookRule::PERM_READ_WRITE) {
             return $this->message('Address book outside your scope.', 403);
         }
         $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
@@ -183,6 +184,24 @@ class DeviceCliController extends Controller
         if ($device?->trashed()) {
             return $this->message('Device is in the recycle bin. Restore it before assigning.', 409);
         }
+
+        // Reusing a tag edits an entry. Creating one manages the book itself.
+        // Resolve it before saving the device: returning an error commits the transaction.
+        $tag = null;
+        if ($book && $request->filled('address_book_tag')) {
+            $name = $request->input('address_book_tag');
+            if (! is_string($name) || mb_strlen($name) > 64) {
+                return $this->message('Address book tag must be a string of at most 64 characters.', 400);
+            }
+            $tag = $book->tags()->where('name', $name)->lockForUpdate()->first();
+            if (! $tag) {
+                if ($bookPermission < AddressBookRule::PERM_FULL) {
+                    return $this->message('Creating an address book tag requires full control.', 403);
+                }
+                $tag = $book->tags()->create(['name' => $name]);
+            }
+        }
+
         $isNew = $device === null;
         if ($isNew) {
             $device = new Device(['rustdesk_id' => $id, 'can_initiate' => ! DeviceEnrollment::newDevicesIncomingOnly()]);
@@ -215,7 +234,7 @@ class DeviceCliController extends Controller
 
         // Add / update the address-book entry for this device.
         if ($book !== null) {
-            $this->applyAddressBook($request, $book, $device);
+            $this->applyAddressBook($request, $book, $device, $tag);
         }
 
         if ($strategyChange !== null) {
@@ -237,7 +256,7 @@ class DeviceCliController extends Controller
      * Upsert the device as a peer in the given address book, applying the
      * address_book_* display fields.
      */
-    private function applyAddressBook(Request $request, AddressBook $book, Device $device): void
+    private function applyAddressBook(Request $request, AddressBook $book, Device $device, ?Tag $tag): void
     {
         $entry = AddressBookEntry::firstOrNew([
             'address_book_id' => $book->id,
@@ -245,7 +264,7 @@ class DeviceCliController extends Controller
         ]);
 
         $entry->hostname = $device->hostname;
-        $entry->platform = $device->platform();
+        $entry->platform = $device->clientPlatform();
         $entry->username = $device->username;
 
         if ($request->filled('address_book_alias')) {
@@ -257,11 +276,7 @@ class DeviceCliController extends Controller
         if ($request->filled('address_book_password')) {
             $entry->password_enc = Crypt::encryptString((string) $request->input('address_book_password'));
         }
-        if ($request->filled('address_book_tag')) {
-            $tag = Tag::firstOrCreate([
-                'address_book_id' => $book->id,
-                'name' => (string) $request->input('address_book_tag'),
-            ]);
+        if ($tag !== null) {
             $tagIds = $entry->tag_ids ?? [];
             if (! in_array($tag->id, $tagIds, true)) {
                 $tagIds[] = $tag->id;

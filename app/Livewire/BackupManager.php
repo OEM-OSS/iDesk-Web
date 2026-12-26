@@ -247,7 +247,7 @@ class BackupManager extends Component
         $backups = app(BackupService::class);
         $target = BackupService::target();
         try {
-            $backups->delete($name, $target);
+            $remoteError = $backups->deleteManually($name, $target);
             ConsoleAudit::record('backup.delete', 'Deleted backup '.$name, 'backup', $name);
         } catch (Throwable $e) {
             $this->notice = ['tone' => 'danger', 'text' => $e->getMessage()];
@@ -255,18 +255,12 @@ class BackupManager extends Component
             return;
         }
 
-        // The off-site copy mirrors this list; take the file down there too.
-        // If that fails the next run's sync removes it.
         if ($target === null) {
             $this->notice = ['tone' => 'info', 'text' => __('messages.backup_deleted', ['name' => $name])];
-
-            return;
-        }
-        try {
-            $backups->deleteRemote($target, $name);
+        } elseif ($remoteError === null) {
             $this->notice = ['tone' => 'info', 'text' => __('messages.backup_deleted_both', ['name' => $name, 'target' => $target->label()])];
-        } catch (Throwable $e) {
-            $this->notice = ['tone' => 'warning', 'text' => __('messages.backup_deleted_copy_left', ['name' => $name, 'target' => $target->label(), 'error' => $e->getMessage()])];
+        } else {
+            $this->notice = ['tone' => 'warning', 'text' => __('messages.backup_deleted_copy_left', ['name' => $name, 'target' => $target->label(), 'error' => $remoteError])];
         }
     }
 

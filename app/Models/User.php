@@ -361,6 +361,15 @@ class User extends Authenticatable
             ->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
+    /** Memberships plus user groups explicitly visible through group access. */
+    public function visibleUserGroupIds(): array
+    {
+        $accessed = $this->groupAccessTargetIds(GroupAccess::TARGET_USER_GROUP)
+            ->map(fn ($id) => (int) $id)->all();
+
+        return array_values(array_unique([...$this->userGroupIds(), ...$accessed]));
+    }
+
     /**
      * User ids visible to this user in group-mate contexts (/api/users): self,
      * plus the members of every user group they belong to, plus the members of
@@ -373,12 +382,7 @@ class User extends Authenticatable
      */
     public function visibleUserIds(): array
     {
-        $ownGroupIds = $this->userGroupIds();
-
-        $accessedGroupIds = $this->groupAccessTargetIds(GroupAccess::TARGET_USER_GROUP)
-            ->map(fn ($id) => (int) $id)->all();
-
-        $groupIds = array_values(array_unique([...$ownGroupIds, ...$accessedGroupIds]));
+        $groupIds = $this->visibleUserGroupIds();
 
         $ids = [$this->id];
         if ($groupIds !== []) {

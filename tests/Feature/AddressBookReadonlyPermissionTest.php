@@ -8,6 +8,7 @@ use App\Models\AddressBookRule;
 use App\Models\Device;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\UserGroup;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -55,7 +56,9 @@ test('an owned shared book renders read only for a delegated address book viewer
 
     expect($data['permission'])->toBe(AddressBookRule::PERM_READ)
         ->and($data['canWriteEntries'])->toBeFalse()
-        ->and($data['canManage'])->toBeFalse();
+        ->and($data['canManage'])->toBeFalse()
+        ->and($data['users'])->toBeEmpty()
+        ->and($data['userGroups'])->toBeEmpty();
 
     Livewire::actingAs($user)
         ->test(AddressBookManager::class)
@@ -65,6 +68,43 @@ test('an owned shared book renders read only for a delegated address book viewer
         ->call('addRule');
 
     expect($book->rules()->count())->toBe(0);
+});
+
+test('sharing candidates and submitted ids follow membership and explicit group visibility', function () {
+    $actor = addressBookUserWithConsoleLevel('rw');
+    $book = AddressBook::create(['name' => 'Scoped book', 'owner_user_id' => $actor->id]);
+    $own = UserGroup::create(['name' => 'Own group']);
+    $granted = UserGroup::create(['name' => 'Granted group']);
+    $outside = UserGroup::create(['name' => 'Hidden group']);
+    $peer = User::factory()->create();
+    $contact = User::factory()->create();
+    $hidden = User::factory()->create();
+    $own->users()->attach([$actor->id, $peer->id]);
+    $granted->users()->attach($contact->id);
+    $granted->syncAccessorUserGroups([$own->id]);
+    $outside->users()->attach($hidden->id);
+    $existing = $book->rules()->create(['subject_type' => 'user', 'subject_id' => $hidden->id, 'permission' => AddressBookRule::PERM_READ]);
+
+    $component = Livewire::actingAs($actor)->test(AddressBookManager::class)
+        ->set('selectedBookId', $book->id)
+        ->call('openAddRule')
+        ->assertViewHas('users', fn ($users) => $users->count() === 3 && $users->contains($actor) && $users->contains($peer) && $users->contains($contact))
+        ->assertViewHas('userGroups', fn ($groups) => $groups->count() === 2 && $groups->contains($own) && $groups->contains($granted))
+        ->assertViewHas('bookRules', fn ($rules) => $rules->isEmpty());
+
+    foreach (['user' => $hidden, 'group' => $outside] as $type => $subject) {
+        $component->set('ruleSubjectType', $type)->set('ruleSubjectId', $subject->id)
+            ->call('addRule')->assertHasErrors('ruleSubjectId');
+    }
+    $component->set('ruleSubjectId', $granted->id)->call('addRule')->assertHasNoErrors();
+    expect($book->rules()->count())->toBe(2)
+        ->and($book->permissionFor($hidden))->toBe(AddressBookRule::PERM_READ);
+
+    Livewire::actingAs(User::factory()->admin()->create())->test(AddressBookManager::class)
+        ->set('selectedBookId', $book->id)
+        ->assertViewHas('bookRules', fn ($rules) => $rules->contains($existing))
+        ->assertViewHas('users', fn ($users) => $users->contains($hidden))
+        ->assertViewHas('userGroups', fn ($groups) => $groups->contains($outside));
 });
 
 test('a delegated address book editor retains the owned book permissions', function () {

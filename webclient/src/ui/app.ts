@@ -1535,7 +1535,7 @@ export class RdApp {
         `<label class="rd-display-slider${this.customQualityActive ? ' rd-checked' : ''}"><span>${htl('custom_quality')}</span><input data-action="customQuality" type="range" min="10" max="100" value="${this.customQuality}"><output>${this.customQuality}</output></label>` +
         '<div class="rd-pop-sep"></div><div class="rd-pop-title">' + htl('frame_rate_and_codec') + '</div>' +
         this.menuItem(null, tl('adaptive_fps'), this.adaptiveFps, 'adaptiveFps') +
-        `<label class="rd-display-slider"><span>${this.adaptiveFps ? 'Maximum FPS' : 'Custom FPS'}</span><input data-action="customFps" type="range" min="5" max="120" step="5" value="${this.customFps}"><output>${this.customFps}</output></label>` +
+        `<label class="rd-display-slider"><span>${this.adaptiveFps ? htl('maximum_fps') : htl('custom_fps')}</span><input data-action="customFps" type="range" min="5" max="120" step="5" value="${this.customFps}"><output>${this.customFps}</output></label>` +
         codecHtml +
         (canRemoteCursor
           ? '<div class="rd-pop-sep"></div><div class="rd-pop-title">' + htl('remote_cursor') + '</div>' +
@@ -2831,11 +2831,10 @@ export class RdApp {
     worker.onmessage = (e: MessageEvent<UiWorkerEvent>) => {
       if (!isRtcEvent(rtc, e.data)) this.onEvent(e.data);
     };
-    worker.onerror = (e: ErrorEvent) => this.setState('error', e.message || 'session worker failed');
+    worker.onerror = (e: ErrorEvent) => this.setState('error', e.message || tl('session_worker_failed'));
     const cmd: UiCommand = { c: 'connect', config: {
       ...config,
       currentWindowsSessionOnly: !!this.share || this.viewOnly,
-      messages: (window as unknown as { __RD__?: { messages?: Record<string, string> } }).__RD__?.messages,
     }, canvas: offscreen };
     withTicket(this.tickets, cmd.config, () => this.worker === worker,
       () => worker.postMessage(cmd, [offscreen]),

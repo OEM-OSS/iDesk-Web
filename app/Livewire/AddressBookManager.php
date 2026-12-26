@@ -8,8 +8,6 @@ use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Tag;
-use App\Models\User;
-use App\Models\UserGroup;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Url;
@@ -222,6 +220,11 @@ class AddressBookManager extends Component
 
     public function openAddRule(): void
     {
+        $book = $this->authorizeBook(AddressBookRule::PERM_FULL);
+        if (! $book || $book->is_personal) {
+            return;
+        }
+
         $this->ruleSubjectType = 'everyone';
         $this->ruleSubjectId = null;
         $this->rulePermission = AddressBookRule::PERM_READ;
@@ -339,7 +342,7 @@ class AddressBookManager extends Component
                 Rule::unique('tags', 'name')->where('address_book_id', $book->id),
             ],
             'tagColor' => ['required', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-        ], [], ['tagName' => 'tag name', 'tagColor' => 'color']);
+        ]);
 
         $tag = Tag::create([
             'address_book_id' => $book->id,
@@ -452,10 +455,8 @@ class AddressBookManager extends Component
             'ruleSubjectType' => 'required|in:everyone,user,group',
             'rulePermission' => 'required|integer|in:1,2,3',
         ];
-        if ($this->ruleSubjectType === 'user') {
-            $rules['ruleSubjectId'] = 'required|integer|exists:users,id';
-        } elseif ($this->ruleSubjectType === 'group') {
-            $rules['ruleSubjectId'] = 'required|integer|exists:user_groups,id';
+        if ($this->ruleSubjectType !== 'everyone') {
+            $rules['ruleSubjectId'] = 'required|integer';
         }
 
         $this->validate($rules, [], [
@@ -463,6 +464,8 @@ class AddressBookManager extends Component
             'ruleSubjectId' => 'subject',
             'rulePermission' => 'permission',
         ]);
+
+        AddressBookRule::validateSubject(auth()->user(), $this->ruleSubjectType, $this->ruleSubjectId, 'ruleSubjectId');
 
         AddressBookRule::create([
             'address_book_id' => $book->id,
@@ -482,11 +485,12 @@ class AddressBookManager extends Component
             return;
         }
 
-        if (! $this->authorizeBook(AddressBookRule::PERM_FULL)) {
+        $book = $this->authorizeBook(AddressBookRule::PERM_FULL);
+        if (! $book || $book->is_personal) {
             return;
         }
 
-        $rule = AddressBookRule::where('address_book_id', $this->selectedBookId)->findOrFail($id);
+        $rule = $book->rules()->visibleTo(auth()->user())->findOrFail($id);
         $rule->update(['permission' => $permission]);
 
         ConsoleAudit::record('address-book.rule-update', 'Updated sharing rule on address book '.$this->book()?->name, 'address-book', $this->book()?->name);
@@ -494,11 +498,12 @@ class AddressBookManager extends Component
 
     public function deleteRule(int $id): void
     {
-        if (! $this->authorizeBook(AddressBookRule::PERM_FULL)) {
+        $book = $this->authorizeBook(AddressBookRule::PERM_FULL);
+        if (! $book || $book->is_personal) {
             return;
         }
 
-        AddressBookRule::where('address_book_id', $this->selectedBookId)->findOrFail($id)->delete();
+        $book->rules()->visibleTo(auth()->user())->findOrFail($id)->delete();
 
         ConsoleAudit::record('address-book.rule-delete', 'Removed sharing rule from address book '.$this->book()?->name, 'address-book', $this->book()?->name);
     }
@@ -611,11 +616,12 @@ class AddressBookManager extends Component
                 ->orderBy('rustdesk_id')
                 ->paginate(15)
             : null;
-        $rules = ($book && ! $book->is_personal) ? $book->rules()->orderBy('id')->get() : collect();
 
         // Effective tier of the current user on the selected book (PLAN B4) —
         // drives which action buttons render.
         $permission = $this->permission();
+        $share = $book && ! $book->is_personal && $permission >= AddressBookRule::PERM_FULL;
+        $actor = auth()->user();
 
         return view('livewire.address-book-manager', [
             'books' => $books,
@@ -628,9 +634,9 @@ class AddressBookManager extends Component
             'tags' => $tags,
             'tagMap' => $tags->keyBy('id'),
             'entries' => $entries,
-            'bookRules' => $rules,
-            'users' => User::orderBy('username')->get(['id', 'username', 'name']),
-            'userGroups' => UserGroup::orderBy('name')->get(['id', 'name']),
+            'bookRules' => $share ? $book->rules()->visibleTo($actor)->orderBy('id')->get() : collect(),
+            'users' => $share ? AddressBookRule::subjectsFor($actor, 'user')->orderBy('username')->get(['id', 'username', 'name']) : collect(),
+            'userGroups' => $share ? AddressBookRule::subjectsFor($actor, 'group')->orderBy('name')->get(['id', 'name']) : collect(),
             'permissionLabels' => [
                 AddressBookRule::PERM_READ => __('api_tokens.read'),
                 AddressBookRule::PERM_READ_WRITE => __('api_tokens.read_write'),

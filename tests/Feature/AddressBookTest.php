@@ -168,6 +168,29 @@ it('saves, shows and clears a note on an entry (#167)', function () {
     $component->call('openAddEntry')->assertSet('entryNote', '');
 });
 
+it('localizes tag validation errors and accepts a 64-character name', function (string $locale, string $nameError, string $colorError) {
+    app()->setLocale($locale);
+    $this->user->update(['locale' => $locale]);
+
+    Livewire::actingAs($this->user)
+        ->test(AddressBookManager::class)
+        ->call('openAddTag')
+        ->set('tagName', str_repeat('签', 65))
+        ->set('tagColor', '#123')
+        ->call('addTag')
+        ->assertHasErrors(['tagName' => 'max', 'tagColor' => 'regex'])
+        ->assertSee($nameError)
+        ->assertSee($colorError)
+        ->set('tagName', str_repeat('签', 64))
+        ->set('tagColor', '#2563EB')
+        ->call('addTag')
+        ->assertHasNoErrors()
+        ->assertSet('modal', null);
+})->with([
+    ['zh', '标签名称 不能多于 64 个字符。', '标签颜色 格式无效。'],
+    ['en', 'The tag name field must not be greater than 64 characters.', 'The tag colour field format is invalid.'],
+]);
+
 it('round-trips tag colors between hex and u32 ARGB', function () {
     // hex → u32: opaque alpha ORed in
     expect(AddressBookManager::hexToColor('#2196F3'))->toBe(0xFF2196F3)
