@@ -7,10 +7,11 @@ use App\Models\AuditConnection;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 class ActiveSessions extends Component
 {
-    use AuthorizesConsole;
+    use AuthorizesConsole, WithPagination;
 
     public function mount(): void
     {
@@ -75,15 +76,16 @@ class ActiveSessions extends Component
             ? null
             : Device::query()->visibleTo($user)->pluck('rustdesk_id')->all();
 
-        $sessions = AuditConnection::query()
+        $query = AuditConnection::query()
             ->when($visibleIds !== null, fn ($q) => $q->whereIn('rustdesk_id', $visibleIds))
-            ->whereNull('closed_at')
-            ->whereNotNull('from_peer')
-            ->where('from_peer', '!=', '')
-            ->where('created_at', '>=', now()->subDay())
-            ->latest('id')
-            ->limit(8)
-            ->get();
+            ->liveSession()
+            ->latest('id');
+        $sessions = (clone $query)->paginate(8, pageName: 'activeSessionsPage');
+        // Polling can remove the last session on a page while it is open.
+        if ($sessions->currentPage() > $sessions->lastPage()) {
+            $this->resetPage('activeSessionsPage');
+            $sessions = $query->paginate(8, pageName: 'activeSessionsPage', page: 1);
+        }
 
         // Aliases (#154), from devices this user can see. The target is already
         // scoped by the query above; a controlling peer may be any device.
@@ -96,7 +98,7 @@ class ActiveSessions extends Component
             'sessions' => $sessions,
             'devices' => $devices,
             'canDisconnect' => $user->consoleAllows('device', 'rw'),
-            'activeCount' => $sessions->count(),
+            'activeCount' => $sessions->total(),
         ]);
     }
 }

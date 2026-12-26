@@ -291,6 +291,24 @@ it('excludes personal books even when a shared book has the same name', function
     expect($shared->entries()->sole()->rustdesk_id)->toBe('777')->and($personal->entries()->count())->toBe(0);
 });
 
+it('fails ambiguous assignments atomically and accepts a unique shared GUID', function () {
+    $headers = assignHeaders(assignToken(['device' => 'rw', 'address_book' => 'rw']));
+    $owner = User::factory()->create();
+    $first = AddressBook::create(['name' => 'Twin', 'owner_user_id' => $owner->id]);
+    $second = AddressBook::create(['name' => 'Twin', 'owner_user_id' => $owner->id]);
+    $body = ['id' => '77123', 'uuid' => 'device-77123', 'address_book_tag' => 'local', 'address_book_password' => 'example'];
+    $this->postJson('/api/devices/cli', $body + ['address_book_name' => 'Twin'], $headers)->assertStatus(409);
+    $this->postJson('/api/devices/cli', $body + ['address_book_guid' => 'bad'], $headers)->assertStatus(400);
+    $this->postJson('/api/devices/cli', $body + ['address_book_guid' => $second->guid], assignHeaders(assignToken()))->assertForbidden();
+    $this->postJson('/api/devices/cli', $body + ['address_book_name' => 'Twin', 'address_book_guid' => $second->guid], $headers)->assertStatus(400);
+    $this->assertDatabaseMissing('devices', ['rustdesk_id' => '77123']);
+    foreach ([$first, $second] as $book) {
+        expect($book->tags()->count())->toBe(0)->and($book->entries()->count())->toBe(0);
+    }
+    $this->postJson('/api/devices/cli', $body + ['address_book_guid' => $second->guid], $headers)->assertOk();
+    expect($second->entries()->sole()->rustdesk_id)->toBe('77123')->and($first->entries()->count())->toBe(0);
+});
+
 it('adds the device to an address book (device + address_book rw)', function () {
     $token = assignToken(['device' => 'rw', 'address_book' => 'rw']);
     $device = existingDevice();
@@ -328,12 +346,24 @@ it('allows an entry editor to reuse a tag in the selected book but not create on
     [, $plain] = ApiToken::issue($actor, 'assign entries', $rights);
     $device = existingDevice(['user_id' => $actor->id, 'note' => 'Original']);
     $owner = User::factory()->create();
+    $hidden = AddressBook::create(['name' => 'Shared', 'owner_user_id' => $owner->id]);
+    $this->postJson('/api/devices/cli', [
+        'id' => $device->rustdesk_id, 'uuid' => $device->uuid, 'address_book_name' => 'Shared',
+    ], assignHeaders($plain))->assertForbidden();
     $book = AddressBook::create(['name' => 'Shared', 'owner_user_id' => $owner->id]);
     $book->rules()->create(['subject_type' => 'user', 'subject_id' => $actor->id, 'permission' => AddressBookRule::PERM_READ_WRITE]);
     $other = AddressBook::create(['name' => 'Other', 'owner_user_id' => $owner->id]);
     $other->tags()->create(['name' => 'remote']);
     $tag = $book->tags()->create(['name' => 'local']);
     $body = ['id' => $device->rustdesk_id, 'uuid' => $device->uuid, 'address_book_name' => $book->name, 'note' => 'Changed'];
+
+    $this->postJson('/api/devices/cli', [
+        'id' => $device->rustdesk_id, 'uuid' => $device->uuid,
+        'address_book_guid' => $hidden->guid, 'note' => 'Changed',
+    ], assignHeaders($plain))->assertForbidden();
+    expect($hidden->entries()->count())->toBe(0)
+        ->and($book->entries()->count())->toBe(0)
+        ->and($device->fresh()->note)->toBe('Original');
 
     $this->postJson('/api/devices/cli', $body + ['address_book_tag' => 'remote'], assignHeaders($plain))->assertForbidden();
     expect($device->fresh()->note)->toBe('Original')

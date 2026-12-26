@@ -41,14 +41,7 @@ class LiveStats extends Component
 
         // Deliberately the same predicate as App\Livewire\ActiveSessions, so the
         // tile and the table underneath it can never disagree.
-        $sessions = $canAudit
-            ? $connections()
-                ->whereNull('closed_at')
-                ->whereNotNull('from_peer')
-                ->where('from_peer', '!=', '')
-                ->where('created_at', '>=', now()->subDay())
-                ->count()
-            : null;
+        $sessions = $canAudit ? $connections()->liveSession()->count() : null;
 
         $alarms = fn () => AlarmLog::query()
             ->when($visibleIds !== null, fn ($q) => $q->whereIn('rustdesk_id', $visibleIds))

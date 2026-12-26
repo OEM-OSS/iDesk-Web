@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\ActiveSessions;
+use App\Livewire\LiveStats;
 use App\Models\AuditConnection;
 use App\Models\Device;
 use App\Models\User;
@@ -28,6 +29,25 @@ function liveSession(array $attrs = []): AuditConnection
         'conn_type' => 0,
     ], $attrs));
 }
+
+it('counts all open sessions and keeps a long-running session reachable across pages', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $old = liveSession(['from_name' => 'long-running']);
+    $old->forceFill(['created_at' => now()->subHours(25)])->save();
+    foreach (range(1, 10) as $id) {
+        liveSession(['conn_id' => $id]);
+    }
+    liveSession(['from_peer' => null, 'conn_id' => 11]);
+    liveSession(['closed_at' => now(), 'conn_id' => 12]);
+    Livewire::actingAs($admin)->test(LiveStats::class)->assertViewHas('sessions', 11);
+    Livewire::actingAs($admin)->test(ActiveSessions::class)
+        ->assertViewHas('activeCount', 11)
+        ->assertDontSee('long-running')
+        ->call('gotoPage', 2, 'activeSessionsPage')
+        ->assertSee('long-running')
+        ->call('disconnect', $old->id);
+    expect($old->fresh()->disconnect_requested_at)->not->toBeNull();
+});
 
 it('records a disconnect request from the sessions list', function () {
     $admin = User::factory()->create(['is_admin' => true]);

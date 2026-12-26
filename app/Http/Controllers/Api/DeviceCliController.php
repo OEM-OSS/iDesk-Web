@@ -21,6 +21,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * RustDesk client `--assign` support (PLAN B2).
@@ -47,6 +48,7 @@ class DeviceCliController extends Controller
         'user_name',
         'strategy_name',
         'address_book_name',
+        'address_book_guid',
         'device_group_name',
         'note',
         'device_username',
@@ -56,6 +58,7 @@ class DeviceCliController extends Controller
     /** Address-book sub-fields that require an address_book rw token. */
     private const AB_FIELDS = [
         'address_book_name',
+        'address_book_guid',
         'address_book_tag',
         'address_book_alias',
         'address_book_password',
@@ -95,6 +98,12 @@ class DeviceCliController extends Controller
         }
         if ($usesAb && ! $this->tokenAllows($request, 'address_book')) {
             return $this->message("Token lacks 'rw' permission on 'address_book'.", 403);
+        }
+        $byGuid = $request->filled('address_book_guid');
+        if ($usesAb && ($request->filled('address_book_name') === $byGuid
+            || ! is_string($request->input($byGuid ? 'address_book_guid' : 'address_book_name'))
+            || ($byGuid && ! Str::isUuid($request->input('address_book_guid'))))) {
+            return $this->message('Specify exactly one address_book_name or address_book_guid.', 400);
         }
 
         // Same reasoning for `strategy_name`: pushing a policy is a strategy
@@ -150,12 +159,29 @@ class DeviceCliController extends Controller
         }
 
         // Resolve the address book (if any) before mutating.
+        $actor = $request->attributes->get('api_token')->user;
         $book = null;
-        if ($request->filled('address_book_name')) {
-            $book = AddressBook::where('name', $request->input('address_book_name'))
-                ->where('is_personal', false)->lockForUpdate()->first();
+        $bookPermission = 0;
+        if ($request->filled('address_book_name') || $request->filled('address_book_guid')) {
+            $column = $request->filled('address_book_guid') ? 'guid' : 'name';
+            $matches = AddressBook::where($column, $request->input('address_book_'.$column))
+                ->where('is_personal', false)->orderBy('id')->lockForUpdate()->get();
+            if ($matches->isEmpty()) {
+                return $this->message('Address book not found.', 404);
+            }
+            foreach ($matches as $candidate) {
+                $permission = $candidate->permissionFor($actor);
+                if ($permission < AddressBookRule::PERM_READ_WRITE) {
+                    continue;
+                }
+                if ($book !== null) {
+                    return $this->message('Ambiguous address book name. Specify address_book_guid.', 409);
+                }
+                $book = $candidate;
+                $bookPermission = $permission;
+            }
             if (! $book) {
-                return $this->message("Address book '".$request->input('address_book_name')."' not found.", 404);
+                return $this->message('Address book outside your scope.', 403);
             }
         }
 
@@ -163,11 +189,6 @@ class DeviceCliController extends Controller
         // is the unique registered identifier in our schema, so it is the match
         // key; `uuid` is stored/refreshed alongside it (a reinstall can rotate
         // the machine uuid while keeping the same id).
-        $actor = $request->attributes->get('api_token')->user;
-        $bookPermission = $book?->permissionFor($actor) ?? 0;
-        if ($book && $bookPermission < AddressBookRule::PERM_READ_WRITE) {
-            return $this->message('Address book outside your scope.', 403);
-        }
         $device = Device::withTrashed()->where('rustdesk_id', $id)->lockForUpdate()->first();
         if (! $device && $groupChange === null) {
             $groupChange = DeviceEnrollment::defaultGroup()?->id;
