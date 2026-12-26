@@ -1047,6 +1047,9 @@
    pane it becomes a plain filling child, and the pane shell owns closing. */
 .rd-pane [id='rd-ft-overlay'] {
   position: static !important;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   inset: auto !important;
   width: 100% !important;
   height: 100% !important;
@@ -1939,6 +1942,9 @@
 .rd-pane .rd-ft-panes {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr auto 1fr;
+  /* Reserve both file lists, including their sticky headings and a usable row.
+     On shorter screens the Files panel scrolls instead of clipping its rows. */
+  min-height: 444px;
   gap: 8px;
 }
 .rd-pane .rd-ft-mid {
@@ -1960,8 +1966,8 @@
   display: none; /* three columns cannot breathe at this width */
 }
 .rd-pane .rd-ft-bottom {
-  height: 130px;
-  flex: 0 0 auto;
+  flex: 0 1 130px;
+  min-height: 88px;
 }
 .rd-pane .rd-ft-head {
   padding: 8px 10px;
@@ -1975,6 +1981,23 @@
 }
 .rd-pane .rd-ft-pathrow {
   padding: 6px 8px;
+}
+.rd-pane .rd-ft-empty {
+  position: static;
+}
+
+@media (max-height: 800px) {
+  .rd-pane #rd-ft-overlay {
+    padding-block: 6px;
+    gap: 6px;
+  }
+  .rd-pane .rd-ft-head {
+    padding-block: 2px;
+  }
+  .rd-pane .rd-ft-pane-head,
+  .rd-pane .rd-ft-foot {
+    padding-block: 3px;
+  }
 }
 
 /* Dark, thin scrollbars — the UA default renders as white slabs here. */

@@ -2,6 +2,24 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as common from './common';
 
+describe('file transfer side panel', () => {
+  it('lets the panel scroll before either file list collapses behind its sticky header', () => {
+    const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8');
+    const panel = css.match(/\.rd-pane \[id='rd-ft-overlay'\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const panes = css.match(/\.rd-pane \.rd-ft-panes\s*\{([^}]*)\}/)?.[1] ?? '';
+    const jobs = css.match(/\.rd-pane \.rd-ft-bottom\s*\{([^}]*)\}/)?.[1] ?? '';
+
+    expect(panel).toMatch(/overflow-y:\s*auto/);
+    expect(panel).toMatch(/box-sizing:\s*border-box/);
+    expect(panes).toMatch(/grid-template-rows:\s*1fr auto 1fr/);
+    // Two panes with controls, column headings and at least one selectable row,
+    // plus the transfer buttons between them.
+    const height = Number(panes.match(/min-height:\s*(\d+)px/)?.[1]);
+    expect(height).toBeGreaterThanOrEqual(2 * 184 + 52);
+    expect(jobs).toMatch(/flex:\s*0 1 /);
+  });
+});
+
 describe('integrated popover layout', () => {
   it('keeps the combined controls menu bounded and scrollable inside the viewport', () => {
     const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8');

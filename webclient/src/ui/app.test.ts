@@ -135,6 +135,17 @@ describe('newSessionId', () => {
 });
 
 describe('buildSessionConfig', () => {
+  it('passes the page translations to the desktop and each side panel worker', () => {
+    const messages = { connect_timeout: ':stage超时。', stage_contacting_server: '联系服务器' };
+    const page: RdGlobalConfig = {
+      serverKeyB64: 'key', wsIdUrl: 'wss://s/ws/id', wsRelayUrl: 'wss://s/ws/relay',
+      myId: 'web-1', myName: 'iDesk', messages,
+    };
+    for (const type of [undefined, 'fileTransfer', 'viewCamera', 'terminal'] as const) {
+      expect(buildSessionConfig(page, '123', '', undefined, type).messages).toEqual(messages);
+    }
+  });
+
   it('maps global config + peer id + password to SessionConfig', () => {
     const g: RdGlobalConfig = {
       serverKeyB64: 'k'.repeat(43) + '=',

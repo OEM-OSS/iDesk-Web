@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { setCatalog } from '../i18n';
 import type {
   SessionConfig,
   SessionState,
@@ -308,6 +309,22 @@ async function connectWithRelay(rig: Rig): Promise<void> {
 }
 
 describe('connect flow', () => {
+  it('uses the file channel catalog for both the timeout and its connection stage', async () => {
+    vi.useFakeTimers();
+    try {
+      const rig = makeRig();
+      const messages = { connect_timeout: ':stage超时。', stage_contacting_server: '联系服务器' };
+      rig.host.handle({ c: 'connectFile', config: { ...CONFIG, connType: 'fileTransfer', messages } });
+      await vi.advanceTimersByTimeAsync(0);
+      rig.session().state = 'rendezvous';
+      vi.runOnlyPendingTimers();
+      expect(rig.states().at(-1)).toEqual({ state: 'error', detail: '联系服务器超时。' });
+    } finally {
+      setCatalog(undefined);
+      vi.useRealTimers();
+    }
+  });
+
   it('readies crypto, probes codecs, opens ws1 and starts the session in order', async () => {
     const rig = makeRig();
     await connect(rig);

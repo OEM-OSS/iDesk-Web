@@ -342,7 +342,7 @@ class AddressBookManager extends Component
                 Rule::unique('tags', 'name')->where('address_book_id', $book->id),
             ],
             'tagColor' => ['required', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-        ], [], ['tagName' => 'tag name', 'tagColor' => 'color']);
+        ]);
 
         $tag = Tag::create([
             'address_book_id' => $book->id,

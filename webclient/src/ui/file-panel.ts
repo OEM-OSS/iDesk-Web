@@ -238,7 +238,7 @@ export class FilePanel {
     };
     worker.onerror = (e: ErrorEvent) => {
       this.state = 'error';
-      this.setStatus('error', e.message || 'session worker failed');
+      this.setStatus('error', e.message || tl('session_worker_failed'));
     };
     withTicket(this.opts.tickets, config, () => this.worker === worker,
       () => this.post({ c: 'connectFile', config }),
@@ -260,7 +260,7 @@ export class FilePanel {
     for (const job of this.jobs) {
       if (job.status === 'running' || job.status === 'starting') {
         job.status = 'error';
-        job.error = 'connection closed';
+        job.error = tl('connection_closed');
         job.confirmWaiter?.('cancelled');
         job.sentWaiter?.(0);
         void this.closeJobFile(job, false);
@@ -292,7 +292,7 @@ export class FilePanel {
         <div class="rd-ft-pathrow">
           ${pathBtns}
           <input id="rd-ft-${side}-path" class="rd-ft-path" type="text" spellcheck="false" autocomplete="off"
-                 placeholder="${side === 'remote' ? 'Remote path' : ''}" ${side === 'local' ? 'readonly' : ''}>
+                 placeholder="${side === 'remote' ? htl('remote_path') : ''}" ${side === 'local' ? 'readonly' : ''}>
           <button type="button" class="rd-btn" id="rd-ft-${side}-refresh" title="${htl('refresh')}">${iconHtml('refresh')}</button>
         </div>
         <div class="rd-ft-listwrap">
@@ -521,7 +521,7 @@ export class FilePanel {
         this.state = ev.state;
         switch (ev.state) {
           case 'streaming':
-            this.setStatus('ok', `Connected · ${this.peerLabel}`);
+            this.setStatus('ok', `${tl('connected')} · ${this.peerLabel}`);
             this.log(tl('file_channel_established', { peer: this.peerLabel }));
             if (!this.remotePathValue) this.readRemote('');
             break;
@@ -800,7 +800,7 @@ export class FilePanel {
     files.sort(cmp);
     this.localEntries = [...dirs, ...files];
     this.el.localPath.value = this.dirStack.map((d) => d.name).join('/');
-    this.el.localSub.textContent = `browser · ${this.rootHandle?.name ?? ''}`;
+    this.el.localSub.textContent = tl('browser_folder', { name: this.rootHandle?.name ?? '' });
     this.renderLocal();
     this.updateButtons();
   }
@@ -938,7 +938,7 @@ export class FilePanel {
         includeHidden: this.showHidden,
         fileNum: 0,
       });
-      this.log(`Receiving "${entry.name}"…`);
+      this.log(tl('receiving_file', { name: entry.name }));
       if (!destDir && entry.size > MEM_DOWNLOAD_WARN) {
         this.log(tl('buffered_warning', { name: entry.name, size: formatBytes(entry.size) }));
       }
@@ -1017,7 +1017,7 @@ export class FilePanel {
         job.doneBytes += ev.data.length;
       } catch (e) {
         job.status = 'error';
-        job.error = `write failed: ${(e as Error).message}`;
+        job.error = tl('file_write_failed', { message: (e as Error).message });
         this.post({ c: 'ftCancel', id: job.id });
         this.log(tl('receive_failed', { label: job.label, error: job.error }));
         this.renderJobs();
@@ -1082,7 +1082,7 @@ export class FilePanel {
         if (job.status !== 'error' && job.status !== 'cancelled') {
           job.status = 'done';
           job.doneBytes = Math.max(job.doneBytes, job.totalSize);
-          this.log(`Received "${job.label}" (${formatBytes(job.doneBytes)}).`);
+          this.log(tl('received_file', { label: job.label, size: formatBytes(job.doneBytes) }));
           this.opts.toast(tl('received_label', { label: job.label }));
           if (this.fsMode) void this.refreshLocal();
         }
@@ -1093,7 +1093,7 @@ export class FilePanel {
       job.peerDone = true;
       if (job.status === 'running' || job.status === 'starting') {
         job.status = 'done';
-        this.log(`Sent "${job.label}" (${formatBytes(job.doneBytes)}).`);
+        this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
         this.opts.toast(tl('sent_label', { label: job.label }));
         this.readRemote(this.remotePathValue);
       }
@@ -1124,7 +1124,9 @@ export class FilePanel {
     job.confirmWaiter?.('cancelled');
     job.sentWaiter?.(0);
     void this.closeJobFile(job, false);
-    this.log(`Transfer "${job.label}" failed${fileNum >= 0 ? ` (file ${fileNum + 1})` : ''}: ${error}`);
+    this.log(fileNum >= 0
+      ? tl('transfer_failed_file', { label: job.label, number: fileNum + 1, error })
+      : tl('transfer_failed', { label: job.label, error }));
     this.renderJobs();
   }
 
@@ -1383,7 +1385,7 @@ export class FilePanel {
     job.confirmWaiter?.('cancelled');
     job.sentWaiter?.(0);
     void this.closeJobFile(job, false);
-    this.log(`Cancelled "${job.label}".`);
+    this.log(tl('transfer_cancelled', { label: job.label }));
     this.renderJobs();
   }
 
