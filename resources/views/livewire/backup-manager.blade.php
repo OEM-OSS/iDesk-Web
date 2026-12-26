@@ -204,7 +204,7 @@
                                 <div class="col-sm-6">
                                     <label class="form-label">{{ __('common.password') }}</label>
                                     <input type="password" class="form-control" wire:model="ftpPassword" autocomplete="new-password"
-                                           placeholder="{{ $ftpPasswordSet ? '•••••••• (stored, blank keeps it)' : '' }}" @disabled(! $canManage)>
+                                           placeholder="{{ $ftpPasswordSet ? '•••••••• '.__('backups.secret_saved') : '' }}" @disabled(! $canManage)>
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label">{{ __('backups.directory') }}</label>
@@ -247,7 +247,7 @@
                                 <div class="col-sm-6">
                                     <label class="form-label">{{ __('backups.secret_access_key') }}</label>
                                     <input type="password" class="form-control" wire:model="s3SecretKey" autocomplete="new-password"
-                                           placeholder="{{ $s3SecretKeySet ? '•••••••• (stored, blank keeps it)' : '' }}" @disabled(! $canManage)>
+                                           placeholder="{{ $s3SecretKeySet ? '•••••••• '.__('backups.secret_saved') : '' }}" @disabled(! $canManage)>
                                 </div>
                                 <div class="col-12">
                                     <div class="form-check form-switch">
@@ -257,6 +257,7 @@
                                     <div class="form-text">{{ __('backups.bucket_in_path_instead_of') }}</div>
                                 </div>
                             </div>
+                            <div class="form-text">{{ __('backups.s3_probe_hint') }}</div>
                         @endif
 
                         <div class="d-flex gap-2 mt-3">

@@ -8,6 +8,8 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Support\SessionTime;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -102,6 +104,96 @@ it('clips sessions to the period, counts open ones apart and merges overlaps', f
         ->and($r->viewData('breakdown'))->toHaveCount(1)
         ->and($r->viewData('operators'))->toHaveCount(1);
 });
+
+it('keeps summary and detail consistent when another connection closes a session during the scan', function (string $output) {
+    $component = connectionReport($this->admin)->instance();
+    // The normal fixtures live in the test transaction. Use two independent
+    // connections to isolated tables so the concurrent close really commits.
+    $default = DB::getDefaultConnection();
+    $config = config("database.connections.$default");
+    $config['prefix'] = 'report_'.bin2hex(random_bytes(6)).'_';
+    $file = null;
+    if ($config['driver'] === 'sqlite') {
+        $config['database'] = $file = tempnam(sys_get_temp_dir(), 'report-db-');
+    }
+    config(['database.connections.report_reader' => $config, 'database.connections.report_writer' => $config]);
+    DB::setDefaultConnection('report_reader');
+    $db = DB::connection();
+    $schema = $db->getSchemaBuilder();
+    try {
+        if ($file !== null) {
+            $db->statement('PRAGMA journal_mode=WAL');
+        } else {
+            // Do not let the MySQL/MariaDB default mask a missing isolation override.
+            $db->statement('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        }
+        $schema->create('devices', function (Blueprint $table) {
+            $table->id();
+            $table->string('rustdesk_id');
+            $table->string('status');
+            $table->string('alias')->nullable();
+            $table->string('hostname')->nullable();
+            $table->unsignedBigInteger('device_group_id')->nullable();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->softDeletes();
+        });
+        $schema->create('audit_connections', function (Blueprint $table) {
+            $table->id();
+            $table->string('rustdesk_id');
+            $table->string('from_peer');
+            $table->string('from_name')->nullable();
+            $table->integer('conn_type')->default(0);
+            $table->string('note');
+            $table->dateTime('created_at');
+            $table->dateTime('closed_at')->nullable();
+        });
+        $db->table('devices')->insert(['rustdesk_id' => 'target', 'status' => 'active']);
+        $db->table('audit_connections')->insert([
+            'rustdesk_id' => 'target', 'from_peer' => 'source1',
+            'created_at' => '2026-11-01 12:00:00', 'note' => 'Before close',
+        ]);
+        $changed = false;
+        AuditConnection::retrieved(function (AuditConnection $row) use (&$changed) {
+            if (! $changed && $row->getConnection()->getName() === 'report_reader') {
+                $changed = true;
+                DB::connection('report_writer')->table('audit_connections')->where('rustdesk_id', 'target')->update([
+                    'closed_at' => '2026-11-01 12:05:00', 'note' => 'After close',
+                ]);
+            }
+        });
+
+        if ($output === 'page') {
+            $data = $component->render()->getData();
+            expect($data['active'])->toBe(1)->and($data['total'])->toBe(0)
+                ->and($data['rows']->total())->toBe(1)->and($data['rows']->first()->closed_at)->toBeNull();
+        } else {
+            $path = tempnam(sys_get_temp_dir(), 'report-');
+            $response = $component->exportXlsx();
+            ob_start();
+            $response->sendContent();
+            file_put_contents($path, ob_get_clean());
+            $zip = new ZipArchive;
+            expect($zip->open($path))->toBeTrue();
+            $summary = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $strings = $zip->getFromName('xl/sharedStrings.xml');
+            $zip->close();
+            unlink($path);
+            expect($summary)->toMatch('/\br="B8"[^>]*>\s*<v>1<\/v>/')
+                ->and($strings)->toContain('Before close')->not->toContain('After close');
+        }
+        expect($changed)->toBeTrue()
+            ->and($db->table('audit_connections')->value('closed_at'))->toBe('2026-11-01 12:05:00');
+    } finally {
+        DB::setDefaultConnection($default);
+        $schema->dropIfExists('audit_connections');
+        $schema->dropIfExists('devices');
+        DB::purge('report_writer');
+        DB::purge('report_reader');
+        if ($file !== null) {
+            unlink($file);
+        }
+    }
+})->with(['page', 'xlsx']);
 
 it('filters both sides by owner, user group and device', function () {
     $target = ['device_group_id' => (string) $this->customer->id];

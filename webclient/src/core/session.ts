@@ -325,9 +325,9 @@ export class Session {
   }
 
   relayOpened(): void {
-    // WebRTC already won: a relay socket that finishes opening only now is
-    // not wanted, and its RequestRelay must not go down the data channel.
-    if (this.transport === 'webrtc') {
+    // Keep the WSS fallback until the device identity is verified. The
+    // worker still routes RequestRelay to WSS during the provisional handshake.
+    if (this.transport === 'webrtc' && this.cipher) {
       this.sinks.closeRelay?.();
       return;
     }
@@ -344,7 +344,11 @@ export class Session {
 
   async onRelayBytes(b: Uint8Array): Promise<void> {
     if (this.state === 'error' || this.state === 'closed') return;
-    if (this.transport === 'webrtc') return; // the raced relay, kept only as a fallback
+    if (this.relayGone) return;
+    if (this.transport === 'webrtc') {
+      if (!this.cipher) this.holdRelay(b);
+      return;
+    }
     if (!this.cipher) {
       if (this.rtc && !this.rtc.done) {
         this.holdRelay(b);
@@ -462,6 +466,10 @@ export class Session {
       this.commitWebRtc('webrtc');
       return;
     }
+    if (this.relayGone) {
+      this.commitWebRtc('webrtc-turn');
+      return;
+    }
     this.heldTurnAt = ++this.heldSeq;
     this.armRaceTimer();
   }
@@ -487,8 +495,13 @@ export class Session {
   /** The relay socket closed. True when that ends the session. */
   onRelayClosed(): boolean {
     this.relayGone = true;
+    // A cached SignedId cannot make a closed socket usable again.
+    this.heldRelayFrame = undefined;
     if (this.transport === 'webrtc') return false;
-    if (this.transport === undefined && this.rtc && !this.rtc.done) return false;
+    if (this.transport === undefined && this.rtc && !this.rtc.done) {
+      if (this.heldTurnAt) this.commitWebRtc('webrtc-turn');
+      return false;
+    }
     return true;
   }
 
@@ -581,7 +594,12 @@ export class Session {
     if (this.raceTimer !== undefined) return;
     this.raceTimer = setTimeout(() => {
       this.raceTimer = undefined;
-      if (this.transport !== undefined || this.state === 'error' || this.state === 'closed') return;
+      if (this.state === 'error' || this.state === 'closed') return;
+      if (this.transport === 'webrtc' && !this.cipher && this.heldRelayFrame) {
+        this.fallBackToRelay();
+        return;
+      }
+      if (this.transport !== undefined) return;
       // The first result to arrive wins once the window is up.
       if (this.heldRelayFrame && (!this.heldTurnAt || this.heldRelayAt <= this.heldTurnAt)) this.commitRelay();
       else if (this.heldTurnAt) this.commitWebRtc('webrtc-turn');
@@ -591,9 +609,10 @@ export class Session {
   /** Stop exchanging candidates; the outcome is settled. */
   private endRace(): void {
     const rtc = this.rtc;
-    if (!rtc || rtc.done) return;
-    rtc.done = true;
-    for (const t of rtc.timers.splice(0)) clearTimeout(t);
+    if (rtc && !rtc.done) {
+      rtc.done = true;
+      for (const t of rtc.timers.splice(0)) clearTimeout(t);
+    }
     if (this.raceTimer !== undefined) {
       clearTimeout(this.raceTimer);
       this.raceTimer = undefined;
@@ -606,12 +625,12 @@ export class Session {
     this.endRace();
     this.transport = 'webrtc';
     this.webRtcKind = kind;
-    this.sinks.selectTransport?.('webrtc');
     this.setState('handshake');
     // The device speaks first: its SignedId arrives on the channel.
     const held = this.heldRtcFrame;
     this.heldRtcFrame = undefined;
     if (held) this.onFirstWebRtcFrame(held);
+    else if (this.heldRelayFrame) this.armRaceTimer();
   }
 
   private commitRelay(): void {
@@ -664,6 +683,9 @@ export class Session {
       return;
     }
     const { bytes } = buildPublicKeyMessage(boxPk);
+    this.endRace();
+    this.heldRelayFrame = undefined;
+    this.sinks.selectTransport?.('webrtc');
     this.sinks.sendRelay(bytes);
     this.cipher = new PlainChannel();
     this.sinks.closeRelay?.();

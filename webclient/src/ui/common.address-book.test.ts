@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { RdApp } from './app';
 import { addressBookReady, buildSessionConfig, type RdGlobalConfig } from './common';
 
 const g: RdGlobalConfig = {
@@ -12,6 +13,35 @@ const g: RdGlobalConfig = {
 };
 
 describe('address-book session config', () => {
+  it('asks again on the refused peer but still looks up a different peer in the same page', () => {
+    const app = Object.create(RdApp.prototype) as any;
+    app.cfg = g;
+    app.refusedAddressBookPeers = new Set<string>();
+    app.el = {
+      saveCheckbox: { checked: false },
+      peerIdInput: { value: '123 456 789' },
+      passwordInput: { value: '', focus: vi.fn(), select: vi.fn() },
+    };
+    for (const name of [
+      'clearRestartFlow', 'teardown', 'hideTwoFactor', 'showOverlay', 'setOverlayBusy',
+      'setOverlayError', 'setLoggedOutFlag', 'secureContextProblem', 'startSession',
+    ]) app[name] = vi.fn();
+    const connect = (id: string) => {
+      app.el.peerIdInput.value = id;
+      app.onConnectClick();
+      return app.startSession.mock.calls.at(-1)[0];
+    };
+    expect(connect('123 456 789').addressBook).toBeDefined();
+    app.connectedWithAddressBook = true;
+    app.onEvent({ t: 'loginError', message: 'wrong password' });
+    const prompt = app.el.passwordInput.placeholder;
+    app.hydrateSavedPassword('123456789');
+    expect(app.el.passwordInput.placeholder).toBe(prompt);
+    expect(connect('123456789').addressBook).toBeUndefined();
+    expect(connect('987 654 321').addressBook).toBeDefined();
+    expect(connect('123 456 789').addressBook).toBeUndefined();
+  });
+
   it('asks the address book only for a password nobody gave', () => {
     expect(buildSessionConfig(g, '123456789', '').addressBook).toEqual({
       url: '/webclient/address-book-password',

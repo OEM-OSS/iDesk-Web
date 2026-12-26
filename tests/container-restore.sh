@@ -17,12 +17,24 @@ wait_ready() {
         if docker exec "$container" curl -fs --noproxy '*' --max-time 4 \
             -w '\n%{http_code}' http://127.0.0.1:8080/health/ready |
             jq -es 'length == 2 and .[1] == 200 and .[0].ready == true' >/dev/null; then
-            docker exec "$container" test -s /data/idesk-server/db_v2.sqlite3 && return 0
+            docker exec "$container" sh -ec 'test -s /data/idesk-server/db_v2.sqlite3 && test -f /data/.idesk-installed && test ! -e /data/.idesk-initializing' && return 0
         fi
         sleep 3
     done
     echo "Readiness timed out" >&2
     return 1
+}
+
+# Laravel's CLI exception handler can print an error and return status 0
+# when PHP reads a script from stdin. Require proof it reached the last line.
+laravel_check() {
+    local output
+    output=$(docker exec -i -u www-data "$container" php) || {
+        printf '%s\n' "$output" >&2
+        return 1
+    }
+    printf '%s\n' "$output"
+    [[ "${output##*$'\n'}" == "$1" ]]
 }
 
 check_headers() {
@@ -100,6 +112,32 @@ before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 # Construct a pre-session-version SQLite fixture in the anonymous volume
 # while the daemons are stopped. Only the two named migrations may roll back.
 docker stop "$container" >/dev/null
+fixture_files() {
+    docker run --rm --network none --volumes-from "$container" -u www-data \
+        --entrypoint /bin/sh idesk-local:restore-test -ec "cd /data/idesk-server && $1"
+}
+fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.saved'
+for peer_state in missing empty unrelated; do
+    expected='Missing or empty peer database'
+    if [[ $peer_state == empty ]]; then fixture_files 'touch db_v2.sqlite3'; fi
+    if [[ $peer_state == unrelated ]]; then
+        fixture_files 'cp /data/idesk.sqlite db_v2.sqlite3'
+        expected='Invalid peer database schema'
+    fi
+    (
+        probe=$(docker run -d --network none --volumes-from "$container" idesk-local:restore-test)
+        trap 'docker rm -f "$probe" >/dev/null' EXIT
+        [[ "$(timeout 45s docker wait "$probe")" == 1 ]]
+        docker logs "$probe" 2>&1 | grep -F "$expected" >/dev/null
+    )
+    if [[ $peer_state == unrelated ]]; then
+        fixture_files 'cmp /data/idesk.sqlite db_v2.sqlite3'
+    else
+        fixture_files 'test ! -s db_v2.sqlite3'
+    fi
+done
+fixture_files 'mv -f db_v2.sqlite3.saved db_v2.sqlite3'
+echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
@@ -119,34 +157,49 @@ SH
 docker start "$container" >/dev/null
 wait_ready
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
-docker exec -i -u www-data "$container" php <<'PHP'
+laravel_check 'Restore staged and verified.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 $service = app(App\Services\Backups\BackupService::class);
-$users = Illuminate\Support\Facades\DB::table('users');
-if ($users->value('name') !== 'Before upgrade' || ! $users->value('browser_session_version')
+// value() sets a limit. Reusing that builder for an SQLite update can
+// change its selected columns to rowid and invalidate the next read.
+$users = static fn () => Illuminate\Support\Facades\DB::table('users');
+if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version')
     || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
     throw new RuntimeException('Upgrade did not preserve the account and initialize both migrations.');
 }
 echo "SQLite fixture upgraded with the original account and public identity.\n";
-$users->update(['name' => 'Before backup']);
+$users()->update(['name' => 'Before backup']);
 App\Models\Setting::put('server_access_mode', 'approved');
 $backup = $service->create();
 App\Models\Setting::put('server_access_mode', 'open');
-$users->update(['name' => 'After backup']);
+$users()->update(['name' => 'After backup']);
+if ($users()->value('name') !== 'After backup') {
+    throw new RuntimeException('Could not prepare the modified account.');
+}
 $peer = new PDO('sqlite:/data/idesk-server/db_v2.sqlite3');
 $peer->exec('CREATE TABLE after_backup (marker INTEGER)');
 $result = $service->restore($backup['path']);
-if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)
-    || $users->value('name') !== 'Before backup'
-    || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 1
-    || $peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
-    throw new RuntimeException('Expected restored console rows and pending server files.');
+if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)) {
+    throw new RuntimeException('Restore did not report a staged peer database.');
 }
+if ($users()->value('name') !== 'Before backup') {
+    throw new RuntimeException('The original user was not restored before restart.');
+}
+if (Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 1) {
+    throw new RuntimeException('Expected exactly one pending restore.');
+}
+if ($peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
+    throw new RuntimeException('The running peer database changed before restart.');
+}
+echo "Restore staged and verified.\n";
 PHP
-docker restart "$container" >/dev/null
+docker stop "$container" >/dev/null
+# A committed, complete restore is allowed to replace a missing live file.
+fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
+docker start "$container" >/dev/null
 wait_ready
 check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
@@ -179,7 +232,7 @@ echo "Container ready after restore with the same public identity."
     unset IDESK_ADMIN_PASSWORD
     wait_ready
     check_bridges
-    docker exec -i -u www-data "$container" php <<'PHP'
+    laravel_check 'Custom ports verified.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
@@ -190,6 +243,7 @@ if (config('idesk.id_server') !== '127.0.0.1:22116'
     || ! str_contains((string) app(App\Contracts\RelayConsole::class)->command('sb'), 'Mb/s')) {
     throw new RuntimeException('Custom ID or relay port did not reach the running services.');
 }
+echo "Custom ports verified.\n";
 PHP
     echo "Custom ports, readiness, console commands, relay announcement and both WebSocket bridges verified."
 )

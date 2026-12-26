@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AuditConnection;
 use App\Models\RelaySession;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * How a connection got through: relayed, direct, or on the LAN (issue #130).
@@ -58,66 +59,148 @@ class ConnectionPath
         return self::RELAY_TYPES[$relayConnType] ?? 0;
     }
 
-    /** Re-decide which connection, if any, this relay session carried. */
     public static function linkRelay(RelaySession $relay): void
     {
-        $best = null;
-        foreach (self::candidates($relay) as $row) {
-            if (self::carried($relay, $row)) {
-                $best = $row;
-                break;
-            }
-        }
-
-        AuditConnection::query()
-            ->where('relay_session_id', $relay->id)
-            ->when($best, fn ($q) => $q->whereKeyNot($best->id))
-            ->update(['relay_session_id' => null]);
-
-        if ($best && $best->relay_session_id !== $relay->id) {
-            $best->forceFill(['relay_session_id' => $relay->id])->saveQuietly();
-        }
+        self::reconcile($relay->rustdesk_id, $relay->started_at ?? $relay->created_at);
     }
 
-    /** A connection logged in or closed: re-decide the relay sessions around it. */
     public static function refresh(AuditConnection $row): void
     {
-        $at = $row->created_at ?? now();
-
-        RelaySession::query()
-            ->where('rustdesk_id', $row->rustdesk_id)
-            ->whereBetween('started_at', [
-                $at->copy()->subSeconds(self::MATCH_WINDOW_SECONDS),
-                $at->copy()->addSeconds(self::MATCH_WINDOW_SECONDS),
-            ])
-            ->get()
-            ->each(fn (RelaySession $relay) => self::linkRelay($relay));
+        self::reconcile($row->rustdesk_id, $row->created_at ?? now());
     }
 
     /**
-     * Rows that may be this session's, best first: logged in before not, then
-     * closest in time. A logged-in row must also be the same kind of session.
-     *
-     * @return iterable<AuditConnection>
+     * Two controllers can start a second apart. Reconsider overlapping reports
+     * together so retries and reversed delivery cannot overwrite another link.
+     * There is no shared connection UUID in the device audit.
      */
-    private static function candidates(RelaySession $relay): iterable
+    private static function reconcile(string $device, Carbon $at): void
     {
-        $start = $relay->started_at ?? $relay->created_at ?? now();
+        DB::transaction(function () use ($device, $at) {
+            $radius = self::MATCH_WINDOW_SECONDS * 2;
+            $relays = RelaySession::query()
+                ->where('rustdesk_id', $device)
+                ->whereBetween('started_at', [$at->copy()->subSeconds($radius), $at->copy()->addSeconds($radius)])
+                ->orderBy('started_at')->orderBy('uuid')
+                ->lockForUpdate()->get()->keyBy('id');
+            if ($relays->isEmpty()) {
+                return;
+            }
 
-        return AuditConnection::query()
-            ->where('rustdesk_id', $relay->rustdesk_id)
-            ->whereBetween('created_at', [
-                $start->copy()->subSeconds(self::MATCH_WINDOW_SECONDS),
-                $start->copy()->addSeconds(self::MATCH_WINDOW_SECONDS),
-            ])
-            ->get()
-            ->filter(fn (AuditConnection $row) => $row->from_peer === null || $row->from_peer === ''
-                || (int) $row->conn_type === $relay->conn_type)
-            ->sortBy(fn (AuditConnection $row) => [
-                $row->from_peer ? 0 : 1,
-                abs($row->created_at->diffInSeconds($start)),
-            ])
-            ->values();
+            // Include obsolete links for cleanup, but never claim a row
+            // already assigned to a session outside this reconciliation.
+            $start = $relays->first()->started_at->copy()->subSeconds(self::MATCH_WINDOW_SECONDS);
+            $end = $relays->last()->started_at->copy()->addSeconds(self::MATCH_WINDOW_SECONDS);
+            $rows = AuditConnection::query()
+                ->where('rustdesk_id', $device)
+                ->where(fn ($q) => $q->whereBetween('created_at', [$start, $end])
+                    ->orWhereIn('relay_session_id', $relays->keys()))
+                ->orderBy('id')->lockForUpdate()->get()
+                ->filter(fn ($row) => $row->relay_session_id === null || $relays->has($row->relay_session_id));
+
+            $candidates = [];
+            foreach ($relays as $relay) {
+                $scores = [];
+                $closedAttempts = [];
+                foreach ($rows as $row) {
+                    if (! $row->created_at) {
+                        continue;
+                    }
+                    $distance = abs($row->created_at->diffInSeconds($relay->started_at));
+                    if ($distance > self::MATCH_WINDOW_SECONDS
+                        || ($row->from_peer && (int) $row->conn_type !== $relay->conn_type)
+                        || ! self::carried($relay, $row)) {
+                        continue;
+                    }
+                    // IP is a hint only. Several controllers may share a NAT.
+                    $sameIp = $relay->controller_ip && $relay->controller_ip === $row->ip;
+                    $scores[$row->id] = [$row->from_peer ? 0 : 1, $sameIp ? 0 : 1, $distance, $row->id];
+
+                    // A small relay that closed alongside an unauthenticated
+                    // punch attempt can lose even a very short race. Keep the
+                    // normal clock tolerance when there is no competing row.
+                    if (! $row->from_peer && $sameIp && $distance <= 3
+                        && in_array($row->path, ['punch', 'punch-webrtc'], true)
+                        && $relay->bytes < self::CARRIED_BYTES
+                        && $relay->ended_at && $row->closed_at
+                        && abs($relay->started_at->diffInSeconds($relay->ended_at)) <= self::END_SLACK_SECONDS
+                        && abs($relay->ended_at->diffInSeconds($row->closed_at)) <= 1) {
+                        $closedAttempts[$row->path][$row->id] = true;
+                    }
+                }
+                if ($closedAttempts !== []) {
+                    $lost = [];
+                    $simultaneous = [];
+                    foreach ($rows as $row) {
+                        if (! isset($scores[$row->id]) || ! $row->from_peer
+                            || $row->ip !== $relay->controller_ip || $scores[$row->id][2] > 3
+                            || ! $row->closed_at) {
+                            continue;
+                        }
+                        if (abs($row->closed_at->diffInSeconds($relay->ended_at)) <= 1) {
+                            $simultaneous[$row->id] = true;
+                        } elseif ($row->closed_at->gt($relay->ended_at) && isset($closedAttempts[$row->path])) {
+                            $lost += $closedAttempts[$row->path];
+                        }
+                    }
+                    // Do not reassign a known lost race to an unrelated login
+                    // just because it also ended inside the clock tolerance.
+                    if ($lost !== []) {
+                        $scores = array_intersect_key($scores, $lost + $simultaneous);
+                    }
+                }
+                asort($scores);
+                $candidates[$relay->id] = $scores;
+            }
+            $assigned = [];
+            // Match logins first, then account for unauthenticated attempts.
+            foreach ([0, 1] as $tier) {
+                foreach ($candidates as $relayId => $scores) {
+                    if (! in_array($relayId, $assigned, true)) {
+                        self::assign($relayId, $tier, $candidates, $assigned);
+                    }
+                }
+            }
+            foreach ($rows as $row) {
+                $id = $assigned[$row->id] ?? null;
+                if ($row->relay_session_id !== $id) {
+                    $row->forceFill(['relay_session_id' => $id])->saveQuietly();
+                }
+            }
+        }, 3);
+    }
+
+    /**
+     * Prefer a free row. If the sole candidate is occupied, follow the
+     * earlier report to its alternatives and move it only if the entire
+     * chain can still be matched.
+     */
+    private static function assign(int $start, int $tier, array $candidates, array &$assigned): void
+    {
+        $queue = [$start];
+        $via = [$start => null];
+        for ($i = 0; isset($queue[$i]); $i++) {
+            $relayId = $queue[$i];
+            foreach ($candidates[$relayId] as $rowId => $score) {
+                if ($score[0] > $tier) {
+                    break;
+                }
+                $owner = $assigned[$rowId] ?? null;
+                if ($owner === null) {
+                    while (true) {
+                        $assigned[$rowId] = $relayId;
+                        if ($relayId === $start) {
+                            return;
+                        }
+                        [$relayId, $rowId] = $via[$relayId];
+                    }
+                }
+                if (! array_key_exists($owner, $via)) {
+                    $via[$owner] = [$relayId, $rowId];
+                    $queue[] = $owner;
+                }
+            }
+        }
     }
 
     /**

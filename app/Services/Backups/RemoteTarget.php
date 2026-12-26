@@ -9,8 +9,8 @@ namespace App\Services\Backups;
  */
 interface RemoteTarget
 {
-    /** Upload a local file under the given name. */
-    public function put(string $localPath, string $name): void;
+    /** Create a copy, or retry an interrupted upload of the specified size. */
+    public function put(string $localPath, string $name, ?int $partialSize = null): void;
 
     /**
      * The files present at the target, directory prefix stripped, with their

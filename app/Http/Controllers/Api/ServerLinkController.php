@@ -31,7 +31,7 @@ class ServerLinkController extends Controller
     public function policy(Request $request, ServerLink $link): Response
     {
         $response = response()->json($link->policy());
-        ServerLink::recordPull((string) $request->userAgent());
+        ServerLink::recordPull((string) $request->userAgent(), $request->header('X-IDesk-Policy-Interval'));
         $response->setEtag(hash('sha256', (string) $response->getContent()));
         $response->isNotModified($request);
 
@@ -54,27 +54,40 @@ class ServerLinkController extends Controller
         $now = now();
         $updated = 0;
 
-        foreach ($data['addrs'] as $addr) {
+        // Check existence before writing so registration racing this request
+        // cannot turn a missed update into a false acknowledgement. Recycled
+        // IDs and stale timestamps are terminal, not registration races.
+        $rows = array_values($data['addrs']);
+        $known = array_fill_keys(Device::withTrashed()
+            ->whereIn('rustdesk_id', array_column($rows, 'id'))
+            ->pluck('rustdesk_id')->all(), true);
+        $missing = [];
+        foreach ($rows as $index => $addr) {
             $seen = isset($addr['seen_at']) ? Carbon::createFromTimestamp($addr['seen_at']) : $now;
             if ($seen->gt($now)) {
                 $seen = $now;
             }
 
-            $device = Device::query()->where('rustdesk_id', $addr['id'])->first();
-            if ($device === null) {
-                continue;
+            // Check the timestamp in the write itself. A slower request must
+            // not overwrite a newer observation committed by another worker.
+            $written = Device::query()
+                ->where('rustdesk_id', $addr['id'])
+                ->where(fn ($q) => $q->whereNull('lan_ip_seen_at')->orWhere('lan_ip_seen_at', '<=', $seen))
+                ->update(['lan_ip' => $addr['ip'], 'lan_ip_seen_at' => $seen]);
+            $updated += $written;
+            if (! $written && ! isset($known[$addr['id']])) {
+                $missing[] = $index;
             }
-
-            // Out-of-order batches must not roll the address back.
-            if ($device->lan_ip_seen_at !== null && $device->lan_ip_seen_at->gt($seen)) {
-                continue;
-            }
-
-            $device->forceFill(['lan_ip' => $addr['ip'], 'lan_ip_seen_at' => $seen])->saveQuietly();
-            $updated++;
         }
 
-        return response()->json(['updated' => $updated]);
+        // An optional list of zero-based positions, local to this HTTP batch.
+        // Old hbbs versions continue to see the original status and body.
+        $response = response()->json(['updated' => $updated]);
+        if ($missing !== []) {
+            $response->headers->set('X-IDesk-Unregistered', implode(',', $missing));
+        }
+
+        return $response;
     }
 
     /**

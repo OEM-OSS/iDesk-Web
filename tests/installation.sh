@@ -6,6 +6,23 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 EMBEDDED=1
 
+# No PHP installation in this job. The real SQLite probe runs in Pest and
+# against the stopped container volume before an image can be published.
+idesk_peer_state() {
+    case "$(cat "$1")" in
+        peers) echo ready ;;
+        header) echo empty ;;
+        *) echo invalid ;;
+    esac
+}
+
+# Every peer-restore probe stays local to these fixtures. Only the explicit
+# committed-batch case may pass without a live peer database.
+php() {
+    [ "$1" = artisan ] && [ "$2" = idesk:apply-server-restore ] && [ "$3" = --check-peer-restore ] &&
+        [ "${committed_restore:-0}" = 1 ]
+}
+
 reject() {
     if ( "$@" ) 2>/dev/null; then
         echo "Expected refusal in $1 ($case_name)" >&2
@@ -76,10 +93,18 @@ reject() {
 (
     # Inspect before generating a key, including when only DB_URL sets the driver.
     php() {
-        [ "$1" = artisan ] && [ "$2" = idesk:inspect-console-database ] || exit 1
-        printf '%s\n' "$database_state"
+        [ "$1" = artisan ] && [ "$2" = idesk:inspect-console-database ] && [ "$3" = --with-target ] || exit 1
+        printf '%s:%s\n' "$database_state" "$database_target"
     }
     DB_CONNECTION=mysql DB_DATABASE=previous
+    database_target=$(printf '%064d' 1)
+    database_state=foreign
+    case_name=non-console-schema
+    reject idesk_check_database
+    database_state=partial
+    idesk_check_database
+    case_name=partial-without-matching-initialization
+    APP_KEY=original EMBEDDED=0 reject idesk_select_storage "$root"
     database_state=existing
     idesk_check_database
     case_name=existing-external-database-empty-volume
@@ -97,8 +122,95 @@ reject() {
     database_state=empty
     EMBEDDED=1
     idesk_check_database
-    idesk_select_storage "$root"
-    [ "$DB_DATABASE" = previous ] && [ "$_resume" = 0 ] && [ "$_new_sqlite" = 0 ] || exit 1
+    fresh="$root/external"
+    mkdir "$fresh"
+    idesk_select_storage "$fresh"
+    [ "$DB_DATABASE" = previous ] && [ "$_resume" = 0 ] && [ ! -e "$fresh/.idesk-initializing" ] || exit 1
+    idesk_begin_install "$fresh"
+    [ "$(cat "$fresh/.idesk-initializing")" = "external:1:$database_target" ]
+    mkdir "$RD_DIR"
+    head -c 64 /dev/zero | base64 | tr -d '\n' > "$RD_DIR/id_ed25519"
+    idesk_write_private "$fresh/.server_secret" link
+    idesk_select_storage "$fresh"
+    idesk_write_private "$fresh/.app_key" original
+    idesk_select_storage "$fresh"
+    [ "$_resume" = 0 ] && [ -z "$_new_install" ] || exit 1
+    case_name=interrupted-external-upgrade
+    IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$fresh"
+    case_name=interrupted-changed-embedded
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    database_target=$(printf '%064d' 2)
+    idesk_check_database
+    case_name=interrupted-different-external-database
+    reject idesk_select_storage "$fresh"
+    database_target=$(printf '%064d' 1)
+    database_state=partial
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 1 ]
+    case_name=partial-upgrade
+    IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$fresh"
+    database_state=existing
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    [ "$_resume" = 1 ]
+    touch "$fresh/.idesk-installed"
+    case_name=missing-peers-with-stale-marker
+    reject idesk_select_storage "$fresh"
+    database_state=partial
+    idesk_check_database
+    case_name=completed-with-partial-external-database
+    reject idesk_select_storage "$fresh"
+    database_state=empty
+    idesk_check_database
+    case_name=completed-with-stale-initializing-marker
+    reject idesk_select_storage "$fresh"
+    rm "$fresh/.idesk-initializing"
+    case_name=completed-with-empty-external-database
+    reject idesk_select_storage "$fresh"
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    printf peers > "$RD_DIR/db_v2.sqlite3"
+    database_state=existing
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    IDESK_INSTALL_MODE=upgrade idesk_select_storage "$fresh"
+    [ "$(cat "$fresh/.app_key")" = original ] && [ "$(cat "$RD_DIR/db_v2.sqlite3")" = peers ] || exit 1
+    # An upgraded installation stays bound to its database across a change
+    # of hostname or credentials. A different valid console must not pass.
+    _console_id=$(printf '%064d' 5)
+    idesk_finish_install
+    case_name=installed-with-another-unbound-console
+    idesk_check_database
+    reject idesk_select_storage "$fresh"
+    database_target="$(printf '%064d' 2):$(printf '%064d' 4)"
+    idesk_check_database
+    case_name=installed-with-different-console
+    reject idesk_select_storage "$fresh"
+    database_target="$(printf '%064d' 2):$(printf '%064d' 5)"
+    idesk_check_database
+    idesk_select_storage "$fresh"
+    IDESK_INSTALL_MODE=upgrade idesk_select_storage "$fresh"
+    (
+        printf stale > "$fresh/idesk.sqlite"
+        unset DB_CONNECTION DB_DATABASE DB_URL
+        idesk_check_database
+        case_name=external-configuration-missing-with-old-sqlite
+        reject idesk_select_storage "$fresh"
+        EMBEDDED=0 IDESK_INSTALL_MODE=upgrade DB_DATABASE="$fresh/idesk.sqlite" reject idesk_select_storage "$fresh"
+        [ "$(cat "$fresh/idesk.sqlite")" = stale ] && [ "$(cat "$fresh/.idesk-installed")" = "external:$(printf '%064d' 5)" ] || exit 1
+        rm "$fresh/idesk.sqlite"
+    )
+    database_target=$(printf '%064d' 1)
+    rm "$fresh/.idesk-installed"
+    database_state=empty
+    idesk_check_database
+    case_name=legacy-console-with-empty-external-database
+    reject idesk_select_storage "$fresh"
+    # A standalone server directory alone is an explicitly supported first install.
+    mkdir "$root/adopt"
+    cp -R "$RD_DIR" "$root/adopt/rustdesk"
+    idesk_select_storage "$root/adopt"
+    [ "$RD_DIR" = "$root/adopt/rustdesk" ] && [ "$_resume" = 0 ] || exit 1
     database_state=unknown
     case_name=unexpected-database-state
     reject idesk_check_database
@@ -122,6 +234,60 @@ reject() {
     touch "$fresh/.idesk-installed"
     case_name=completed-without-database
     reject idesk_select_storage "$fresh"
+    rm "$fresh/.idesk-installed"
+    printf db > "$DB_DATABASE"
+    mkdir "$RD_DIR"
+    head -c 64 /dev/zero | base64 | tr -d '\n' > "$RD_DIR/id_ed25519"
+    idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 1 ]
+    touch "$RD_DIR/db_v2.sqlite3"
+    idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 1 ]
+    printf header > "$RD_DIR/db_v2.sqlite3"
+    idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 1 ]
+    printf foreign > "$RD_DIR/db_v2.sqlite3"
+    case_name=interrupted-first-boot-foreign-peer-database
+    reject idesk_select_storage "$fresh"
+    : > "$RD_DIR/db_v2.sqlite3"
+    touch "$fresh/.idesk-installed"
+    case_name=completed-with-empty-peer-database
+    reject idesk_select_storage "$fresh"
+    case_name=change-mode-with-stale-embedded-marker
+    EMBEDDED=0 reject idesk_select_storage "$fresh"
+    # A completed install has no remaining first-boot marker. Only then
+    # can a console-only start ignore the absent embedded database.
+    rm "$fresh/.idesk-initializing"
+    EMBEDDED=0 idesk_select_storage "$fresh"
+    committed_restore=1 idesk_select_storage "$fresh"
+    [ "$_initial_peers" = 0 ]
+)
+(
+    _peers="$root/wait.sqlite"
+    _marker="$root/wait.init"
+    _installed="$root/wait.done"
+    _external_db=0
+    printf starting > "$_marker"
+    printf header > "$_peers"
+    elapsed=0
+    calls=0
+    publish=0
+    sleep() {
+        calls=$((calls + 1))
+        [ "$calls" -lt 40 ] || exit 1
+        elapsed=$((elapsed + $1))
+        if [ "$publish" = 1 ] && [ "$elapsed" -ge 15 ]; then printf peers > "$_peers"; fi
+    }
+    if idesk_finish_first_boot 2>"$root/wait.log"; then exit 1; fi
+    grep -q 'First boot is incomplete' "$root/wait.log"
+    [ "$elapsed" -eq 120 ] && [ "$calls" -eq 32 ] || exit 1
+    [ -s "$_marker" ] && [ ! -e "$_installed" ] || exit 1
+    elapsed=0
+    calls=0
+    publish=1
+    idesk_finish_first_boot
+    [ "$elapsed" -eq 15 ] && [ "$calls" -eq 11 ] || exit 1
+    [ ! -e "$_marker" ] && [ -e "$_installed" ] || exit 1
 )
 printf db > "$root/cortendesk.sqlite"
 case_name=missing-app-key
@@ -136,8 +302,29 @@ reject idesk_select_storage "$root"
 # Synthetic byte-count fixture only. No keypair is generated or used.
 head -c 64 /dev/zero | base64 | tr -d '\n' > "$root/rustdesk/id_ed25519"
 (
+    case_name=missing-peer-db-auto
+    reject idesk_select_storage "$root"
+    touch "$root/rustdesk/db_v2.sqlite3"
+    case_name=empty-peer-db-auto
+    reject idesk_select_storage "$root"
+    case_name=invalid-peer-sidecar
+    ln -s "$root/idesk.sqlite" "$root/rustdesk/db_v2.sqlite3-journal"
+    reject idesk_select_storage "$root"
+    rm "$root/rustdesk/db_v2.sqlite3-journal"
+    for contents in header foreign; do
+        printf '%s' "$contents" > "$root/rustdesk/db_v2.sqlite3"
+        case_name=wrong-peer-db
+        reject idesk_select_storage "$root"
+        IDESK_INSTALL_MODE=upgrade reject idesk_select_storage "$root"
+        committed_restore=1 idesk_select_storage "$root"
+        [ "$_initial_peers" = 0 ]
+    done
+    : > "$root/rustdesk/db_v2.sqlite3"
     IDESK_INSTALL_MODE=upgrade
-    case_name=missing-peer-db
+    case_name=empty-peer-db-upgrade
+    reject idesk_select_storage "$root"
+    rm "$root/rustdesk/db_v2.sqlite3"
+    case_name=missing-peer-db-upgrade
     reject idesk_select_storage "$root"
 )
 printf peers > "$root/rustdesk/db_v2.sqlite3"

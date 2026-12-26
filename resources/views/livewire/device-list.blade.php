@@ -231,7 +231,7 @@
                     @if ($cols['os'])<x-sortable-th field="os" :sort="$sortField" :dir="$sortDirection">OS</x-sortable-th>@endif
                     @if ($cols['username'])<th>User</th>@endif
                     @if ($cols['ip'])<x-sortable-th field="ip" :sort="$sortField" :dir="$sortDirection">IP</x-sortable-th>@endif
-                    @if ($cols['lan_ip'])<th title="Last seen during a connection">LAN IP</th>@endif
+                    @if ($cols['lan_ip'])<th title="{{ __('devices.lan_seen_hint') }}">LAN IP</th>@endif
                     @if ($cols['cpu'])<th>CPU</th>@endif
                     @if ($cols['memory'])<th>Memory</th>@endif
                     @if ($cols['uuid'])<th>UUID</th>@endif

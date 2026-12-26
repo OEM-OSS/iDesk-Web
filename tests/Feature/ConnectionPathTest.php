@@ -128,6 +128,55 @@ it('does not count a relay attempt that lost the race to a direct one', function
         ->and(connRow(1)->relay_session_id)->toBeNull();
 });
 
+it('keeps a short direct login separate from a relay that closed with the other attempt', function (bool $late) {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch');
+    connNew(2, 'cd1/punch');
+    connAuthorized(1);
+    $this->travel(3)->seconds();
+    connClose(2);
+    $report = ['started_at' => $start, 'ended_at' => now()->timestamp, 'bytes' => 2000];
+    if (! $late) {
+        relayReport($report)->assertOk();
+    }
+    $this->travel(5)->seconds();
+    connClose(1);
+    relayReport($report)->assertOk();
+    expect(connRow(1)->transport())->toBe('direct')
+        ->and(connRow(1)->relay_session_id)->toBeNull()
+        ->and(connRow(2)->relay_session_id)->toBe(RelaySession::sole()->id);
+})->with([true, false]);
+
+it('does not transfer the losing relay to an independent short login', function () {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch-webrtc');
+    connNew(2, 'cd1/punch-webrtc');
+    connAuthorized(1);
+    connNew(3, 'cd1/punch');
+    connAuthorized(3);
+    connRow(3)->forceFill(['ip' => '203.0.113.8'])->saveQuietly();
+    $this->travel(3)->seconds();
+    connClose(2);
+    $this->travel(4)->seconds();
+    connClose(3);
+    $this->travel(1)->second();
+    connClose(1);
+    relayReport(['started_at' => $start, 'ended_at' => $start + 3, 'bytes' => 2000])->assertOk();
+    expect(connRow(1)->transport())->toBe('direct-webrtc')
+        ->and(connRow(3)->transport())->toBe('direct')
+        ->and(connRow(2)->relay_session_id)->toBe(RelaySession::sole()->id);
+});
+
+it('keeps clock tolerance for a short relay with no competing attempt', function () {
+    $start = now()->timestamp;
+    connNew(1, 'cd1/punch');
+    connAuthorized(1);
+    $this->travel(8)->seconds();
+    connClose(1);
+    relayReport(['started_at' => $start, 'ended_at' => $start + 3, 'bytes' => 2000])->assertOk();
+    expect(connRow(1)->transport())->toBe('relay');
+});
+
 it('keeps the relay when the device closes before the relay reports it', function () {
     connNew(1, 'cd1/relay');
     connAuthorized(1, 1);
@@ -163,6 +212,60 @@ it('does not match a relay session of another kind or another device', function 
     relayReport(['uuid' => 'r-2', 'id' => '999999999']);
 
     expect(connRow(1)->relay_session_id)->toBeNull();
+});
+
+it('keeps nearby relay sessions on distinct logins across late closes and retries', function (bool $reverse) {
+    $t = now()->timestamp;
+    $this->travel(1)->second();
+    connNew(11, 'cd1/punch');
+    connAuthorized(11);
+    $this->travel(1)->second();
+    connNew(12, 'cd1/punch');
+    connAuthorized(12);
+
+    $reports = [
+        ['uuid' => 'first', 'started_at' => $t],
+        ['uuid' => 'second', 'started_at' => $t + 1],
+    ];
+    foreach ($reverse ? array_reverse($reports) : $reports as $report) {
+        relayReport($report)->assertOk();
+    }
+    $this->travel(2)->minutes();
+    foreach (array_reverse($reports) as $report) {
+        relayReport($report + ['ended_at' => now()->timestamp, 'bytes' => 2000000])->assertOk();
+        relayReport($report)->assertOk();
+    }
+    ConnectionPath::refresh(connRow(12));
+    expect(connRow(11)->relaySession->uuid)->toBe('first')
+        ->and(connRow(12)->relaySession->uuid)->toBe('second');
+})->with([true, false]);
+
+it('reassigns a nearby login when it is the only match for another relay', function () {
+    $t = now()->timestamp;
+    connNew(31, 'cd1/punch');
+    connAuthorized(31);
+    $this->travel(26)->seconds();
+    connNew(32, 'cd1/punch');
+    connAuthorized(32);
+    $this->travel(19)->seconds();
+
+    relayReport(['uuid' => 'earlier', 'started_at' => $t + 25])->assertOk();
+    relayReport(['uuid' => 'later', 'started_at' => $t + 45])->assertOk();
+    expect(connRow(31)->relaySession->uuid)->toBe('earlier')
+        ->and(connRow(32)->relaySession->uuid)->toBe('later');
+});
+
+it('uses matching controller addresses to separate otherwise identical reports', function () {
+    connNew(21, 'cd1/punch');
+    connAuthorized(21);
+    connNew(22, 'cd1/punch');
+    connAuthorized(22);
+    connRow(22)->forceFill(['ip' => '203.0.113.8'])->saveQuietly();
+
+    relayReport(['uuid' => 'a', 'controller_ip' => '203.0.113.8'])->assertOk();
+    relayReport(['uuid' => 'b'])->assertOk();
+    expect(connRow(21)->relaySession->uuid)->toBe('b')
+        ->and(connRow(22)->relaySession->uuid)->toBe('a');
 });
 
 it('filters and exports the connection log by path', function () {

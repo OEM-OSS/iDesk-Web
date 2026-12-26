@@ -226,10 +226,17 @@ class BackupManager extends Component
 
         $this->allowArchiveTime();
         $code = Artisan::call('idesk:backup');
-        $output = trim(Artisan::output());
-
-        // The command writes the console log entry, with the outcome.
-        $this->notice = ['tone' => $code === 0 ? 'success' : 'danger', 'text' => $output];
+        // Keep CLI diagnostics in the audit log. The result below is
+        // rendered in the viewer's locale, including for scheduled runs.
+        $result = $code === 0 ? null : json_decode((string) Setting::get('backup_last_result'), true);
+        $this->notice = [
+            'tone' => $code === 0 ? 'success' : 'danger',
+            'text' => match ($result['failed_stage'] ?? '') {
+                'copy_conflict' => __('backups.copy_conflict'),
+                'size_unknown' => __('backups.size_unknown'),
+                default => __($code === 0 ? 'backups.run_success' : 'backups.run_failed'),
+            },
+        ];
     }
 
     public function delete(string $name): void
@@ -237,8 +244,10 @@ class BackupManager extends Component
         $this->authorizeConsole('setting', 'rw');
         $this->saved = false;
 
+        $backups = app(BackupService::class);
+        $target = BackupService::target();
         try {
-            app(BackupService::class)->delete($name);
+            $backups->delete($name, $target);
             ConsoleAudit::record('backup.delete', 'Deleted backup '.$name, 'backup', $name);
         } catch (Throwable $e) {
             $this->notice = ['tone' => 'danger', 'text' => $e->getMessage()];
@@ -248,16 +257,13 @@ class BackupManager extends Component
 
         // The off-site copy mirrors this list; take the file down there too.
         // If that fails the next run's sync removes it.
-        $target = BackupService::target();
         if ($target === null) {
             $this->notice = ['tone' => 'info', 'text' => __('messages.backup_deleted', ['name' => $name])];
 
             return;
         }
         try {
-            if (array_key_exists($name, $target->list())) {
-                $target->delete($name);
-            }
+            $backups->deleteRemote($target, $name);
             $this->notice = ['tone' => 'info', 'text' => __('messages.backup_deleted_both', ['name' => $name, 'target' => $target->label()])];
         } catch (Throwable $e) {
             $this->notice = ['tone' => 'warning', 'text' => __('messages.backup_deleted_copy_left', ['name' => $name, 'target' => $target->label(), 'error' => $e->getMessage()])];
@@ -404,6 +410,21 @@ class BackupManager extends Component
             $decoded = json_decode($raw, true);
             if (is_array($decoded)) {
                 $last = $decoded;
+                $last['message'] = match (true) {
+                    ($decoded['failed_stage'] ?? '') === 'retention' => __('backups.retention_failed'),
+                    ($decoded['failed_stage'] ?? '') === 'copy_conflict' => __('backups.copy_conflict'),
+                    ($decoded['failed_stage'] ?? '') === 'size_unknown' => __('backups.size_unknown'),
+                    ($decoded['failed_stage'] ?? '') === 'copy' => __('backups.copy_failed'),
+                    empty($decoded['ok']) => __('backups.run_failed'),
+                    ! empty($decoded['name']) => __('backups.archive_created', ['name' => $decoded['name']]),
+                    default => __('backups.run_success'),
+                };
+                $target = $decoded['copied_to'] ?? null;
+                if (is_string($target) && isset(BackupService::TARGETS[$target])) {
+                    $last['message'] .= ' '.__('backups.copy_completed', [
+                        'target' => Label::get('backup_target', $target, BackupService::TARGETS[$target]),
+                    ]);
+                }
                 try {
                     $last['at'] = Carbon::parse((string) ($decoded['at'] ?? ''));
                 } catch (Throwable) {

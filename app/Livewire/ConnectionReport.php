@@ -6,6 +6,7 @@ use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AuditConnection;
 use App\Models\Device;
 use App\Support\Csv;
+use App\Support\DatabaseSnapshot;
 use App\Support\SessionTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -214,13 +215,26 @@ class ConnectionReport extends Component
 
     public function exportXlsx(): StreamedResponse
     {
-        $data = $this->reportData();
-        $this->skipRender();
         // "\0" makes SimpleXLSXGen store the value as literal text: no formulas,
         // markup or links from client data.
         $text = fn ($value) => "\0".(string) $value;
         $duration = fn (int $seconds) => '<style nf="[h]:mm:ss">'.($seconds / 86400).'</style>';
         $heading = fn (array $cells) => array_map(fn ($cell) => '<b>'.$cell.'</b>', $cells);
+        // Keep the full scan narrow and only load notes for the capped sheet.
+        // Both reads must see the same session closures. Build the workbook after commit.
+        [$data, $sessions] = DatabaseSnapshot::read(function () use ($text, $duration, $heading) {
+            $data = $this->reportData();
+            $sessions = [$heading(['From ID', 'From name', 'To ID', 'Started', 'Closed', 'Time in period', 'Type', 'Note'])];
+            foreach ($this->exportRows($data['start'], $data['end']) as $row) {
+                $sessions[] = [$text($row->from_peer), $text($row->from_name), $text($row->rustdesk_id),
+                    $row->created_at?->toDateTimeString(), $row->closed_at?->toDateTimeString(),
+                    $row->closed_at ? $duration(self::secondsIn($row, $data['start'], $data['end'])) : null,
+                    $text(AuditConnection::englishTypeLabel((int) $row->conn_type)), $text($row->note)];
+            }
+
+            return [$data, $sessions];
+        });
+        $this->skipRender();
         $summary = [
             $heading(['Connection report', 'Value']),
             ['From date', $text($this->dateFrom)],
@@ -246,13 +260,6 @@ class ConnectionReport extends Component
             }
             $xlsx->addSheet($rows, $name)->setColWidth(1, 40)->setColWidth(2, 22)->setColWidth(3, 24)->freezePanes('A2');
         }
-        $sessions = [$heading(['From ID', 'From name', 'To ID', 'Started', 'Closed', 'Time in period', 'Type', 'Note'])];
-        foreach ($this->exportRows($data['start'], $data['end']) as $row) {
-            $sessions[] = [$text($row->from_peer), $text($row->from_name), $text($row->rustdesk_id),
-                $row->created_at?->toDateTimeString(), $row->closed_at?->toDateTimeString(),
-                $row->closed_at ? $duration(self::secondsIn($row, $data['start'], $data['end'])) : null,
-                $text(AuditConnection::englishTypeLabel((int) $row->conn_type)), $text($row->note)];
-        }
         $xlsx->addSheet($sessions, 'Sessions')->freezePanes('A2')->autoFilter('A1:H'.count($sessions))
             ->setColWidth('A:C', 24)->setColWidth('D:E', 22)->setColWidth('F:G', 22)->setColWidth('H', 60);
 
@@ -264,8 +271,13 @@ class ConnectionReport extends Component
     public function render()
     {
         try {
-            $data = $this->reportData();
-            $data['rows'] = $this->query($data['start'], $data['end'])->orderByDesc('created_at')->orderByDesc('id')->paginate(25);
+            $data = DatabaseSnapshot::read(function () {
+                $data = $this->reportData();
+                $data['rows'] = $this->query($data['start'], $data['end'])
+                    ->orderByDesc('created_at')->orderByDesc('id')->paginate(25, total: $data['count']);
+
+                return $data;
+            });
         } catch (ValidationException $e) {
             // Mid-edit dates (the end before the start): show the field error
             // over an empty report rather than failing the render.

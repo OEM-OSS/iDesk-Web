@@ -6,6 +6,8 @@ use App\Models\ConsoleAudit;
 use App\Models\Setting;
 use App\Services\AppriseNotifications;
 use App\Services\Backups\BackupService;
+use App\Services\Backups\RemoteConflict;
+use App\Services\Backups\RemoteSizeUnknown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -69,28 +71,46 @@ class Backup extends Command
             Setting::put('backup_last_scheduled_at', now()->toIso8601String());
         }
 
-        foreach ($backups->applyRetention($settings['keep']) as $name) {
-            $this->line("Removed {$name} (retention)");
+        // Even --no-copy records the intended removals for the next sync.
+        $target = BackupService::target();
+        try {
+            $removed = $backups->applyRetention($settings['keep'], $target, $backup['name']);
+            foreach ($removed as $name) {
+                $this->line("Removed {$name} (retention)");
+            }
+        } catch (Throwable $e) {
+            $this->error('Backup failed: '.$e->getMessage());
+            Log::error('Backup retention failed', ['error' => $e->getMessage()]);
+            $summary['ok'] = false;
+            $summary['failed_stage'] = 'retention';
+            $summary['message'] .= '. Backup failed: '.$e->getMessage();
+            $this->record($summary);
+
+            return self::FAILURE;
         }
 
-        // The off-site copy mirrors the local list, so it is brought in line
-        // after retention: the new archive goes up, anything pruned or
-        // deleted here comes down.
-        $target = $this->option('no-copy') ? null : BackupService::target();
-        if ($target !== null) {
+        if (! $this->option('no-copy') && $target !== null) {
             try {
-                $sync = $backups->syncRemote($target);
+                // A weekly-only policy can legitimately prune today's copy.
+                $created = in_array($backup['name'], $removed, true) ? null : $backup['name'];
+                $sync = $backups->syncRemote($target, $created);
                 foreach ($sync['uploaded'] as $name) {
                     $this->line("Copied {$name} to ".$target->label());
                 }
                 foreach ($sync['deleted'] as $name) {
                     $this->line("Removed {$name} from ".$target->label());
                 }
+                $summary['copied_to'] = $settings['target'];
                 $summary['message'] .= ', copied to '.$target->label();
             } catch (Throwable $e) {
                 $this->warn('Off-site copy failed: '.$e->getMessage());
                 Log::warning('Backup off-site copy failed', ['target' => $target->label(), 'error' => $e->getMessage()]);
                 $summary['ok'] = false;
+                $summary['failed_stage'] = match (true) {
+                    $e instanceof RemoteConflict => 'copy_conflict',
+                    $e instanceof RemoteSizeUnknown => 'size_unknown',
+                    default => 'copy',
+                };
                 $summary['message'] .= '. Off-site copy failed: '.$e->getMessage();
             }
         }

@@ -33,7 +33,7 @@ class ServerLink
      */
     public const SHARE_TICKET_TTL_SECONDS = 60;
 
-    /** A pull older than this means hbbs is not following the console. */
+    /** Minimum freshness window, also used by older hbbs builds. */
     public const STALE_SECONDS = 60;
 
     private const PULL_CACHE_KEY = 'idesk:server-link:last-pull';
@@ -157,9 +157,14 @@ class ServerLink
         return $signed.'.'.hash_hmac('sha256', $signed, self::secret());
     }
 
-    public static function recordPull(string $agent): void
+    public static function recordPull(string $agent, ?string $interval = null): void
     {
+        // hbbs sleeps after each response. Allow time for the request and a retry.
+        $seconds = filter_var($interval, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 300],
+        ]);
         Cache::forever(self::PULL_CACHE_KEY, [
+            'stale_after' => max(self::STALE_SECONDS, (int) $seconds + 30),
             'at' => now()->toIso8601String(),
             'agent' => mb_substr($agent, 0, 80),
         ]);
@@ -176,7 +181,8 @@ class ServerLink
     {
         $pull = Cache::get(self::PULL_CACHE_KEY);
         $at = is_array($pull) && is_string($pull['at'] ?? null) ? $pull['at'] : null;
-        $fresh = $at !== null && Carbon::parse($at)->gt(now()->subSeconds(self::STALE_SECONDS));
+        $window = $pull['stale_after'] ?? self::STALE_SECONDS;
+        $fresh = $at !== null && Carbon::parse($at)->gt(now()->subSeconds($window));
         $needed = self::mode() === self::MODE_APPROVED
             || Device::query()->approved()->where('can_initiate', false)->exists();
         $configured = self::configured();

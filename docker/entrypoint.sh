@@ -425,6 +425,15 @@ fi
 # First boot: create the admin account (no-op once any user exists).
 php artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
 
+if [ "$_external_db" = 1 ]; then
+    _bound_id="$(php artisan idesk:inspect-console-database --initialize-id --no-interaction)" ||
+        idesk_error 'Could not bind the external console database to the data volume.'
+    idesk_check_id "$_bound_id"
+    [ -z "$_console_id" ] || [ "$_console_id" = "$_bound_id" ] ||
+        idesk_error 'External console database changed during startup.'
+    _console_id=$_bound_id
+fi
+
 # The relay list saved on Settings -> Server, for hbbs (see idesk-server.conf).
 # Written as root here; the console rewrites the file as www-data on a save.
 if [ "$EMBEDDED" = 1 ]; then
@@ -493,6 +502,13 @@ else
     echo "[idesk] ready — listening on :$IDESK_HTTP_PORT (ws bridge -> ${IDESK_WS_HOST}:$IDESK_HBBS_WS_PORT/$IDESK_HBBR_WS_PORT)"
 fi
 echo "[idesk] php-fpm ${_fpm_max} workers, nginx ${NGINX_WORKER_CONNECTIONS} connections per worker, ${FD_LIMIT} open files"
-touch /data/.idesk-installed
-rm -f /data/.idesk-initializing
+if [ "$EMBEDDED" = 1 ] && [ "$_initial_peers" = 1 ]; then
+    idesk_finish_first_boot &
+else
+    if [ "$EMBEDDED" = 1 ] && [ "$_peer_state" != ready ]; then
+        [ -s "$_peers" ] && [ "$(idesk_peer_state "$_peers")" = ready ] ||
+            idesk_error 'The peer database is missing or invalid after restore.'
+    fi
+    idesk_finish_install
+fi
 exec supervisord -c /etc/supervisord.conf

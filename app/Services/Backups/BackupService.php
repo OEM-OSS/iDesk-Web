@@ -6,8 +6,8 @@ use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\OidcService;
+use App\Support\DatabaseSnapshot;
 use Carbon\CarbonInterface;
-use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -258,10 +258,19 @@ class BackupService
         $dir = $this->directory();
         $rows = [];
 
-        foreach (glob($dir.'/*-backup-*.tar') ?: [] as $path) {
-            $name = basename($path);
-            if (! preg_match(self::NAME_PATTERN, $name) || ! is_file($path)) {
+        // A directory name can contain glob metacharacters. A failed scan
+        // must never be mistaken for a successful scan of an empty directory.
+        $names = @scandir($dir, SCANDIR_SORT_NONE);
+        if ($names === false) {
+            throw new RuntimeException("Cannot list the backup directory {$dir}.");
+        }
+        foreach ($names as $name) {
+            if (! preg_match(self::NAME_PATTERN, $name)) {
                 continue;
+            }
+            $path = $dir.'/'.$name;
+            if (! is_file($path) || ($size = @filesize($path)) === false) {
+                throw new RuntimeException("Cannot inspect backup {$name}.");
             }
 
             // A sidecar another user wrote (artisan run as root) is skipped,
@@ -284,7 +293,7 @@ class BackupService
             $rows[] = [
                 'name' => $name,
                 'path' => $path,
-                'size' => (int) filesize($path),
+                'size' => $size,
                 'created_at' => $created ?? self::createdAtFromName($name) ?? Carbon::createFromTimestamp((int) filemtime($path)),
                 'manifest' => $manifest,
             ];
@@ -307,16 +316,89 @@ class BackupService
         return is_file($path) ? $path : null;
     }
 
-    public function delete(string $name): void
+    public function delete(string $name, ?RemoteTarget $target = null): void
     {
         $path = $this->path($name);
         if ($path === null) {
             throw new RuntimeException("No backup named {$name}.");
         }
-        @unlink($path.'.json');
+        $size = @filesize($path);
+        if ($target !== null && $size === false) {
+            throw new RuntimeException("Cannot inspect backup {$name}.");
+        }
         if (! @unlink($path)) {
             throw new RuntimeException("Could not delete {$name}.");
         }
+        @unlink($path.'.json');
+
+        // Keep retry state with the source archives, outside the console
+        // database and its dumps. A restored console or a new empty mount
+        // must never inherit authority to prune another directory's history.
+        if ($target !== null) {
+            @unlink($this->markerPrefix($target, 'upload').$name);
+            if (! $this->writeMarker($this->markerPrefix($target, 'delete').$name, (string) $size)) {
+                throw new RuntimeException("Deleted {$name} locally but could not queue its off-site removal.");
+            }
+        }
+    }
+
+    private function writeMarker(string $marker, string $value): bool
+    {
+        $tmp = $marker.'.'.bin2hex(random_bytes(8));
+        if (@file_put_contents($tmp, $value) !== strlen($value) || ! @rename($tmp, $marker)) {
+            @unlink($tmp);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function markerPrefix(RemoteTarget $target, string $action): string
+    {
+        $dir = $this->directory();
+        // S3 endpoints and FTP home directories may differ even when the
+        // UI labels match. Keep the original RemoteTarget contract usable.
+        $location = $target instanceof S3Target || $target instanceof FtpTarget ? $target->location() : $target->label();
+        $scope = [$dir, $target::class, $location];
+        $id = hash_hmac('sha256', json_encode($scope, JSON_THROW_ON_ERROR), (string) config('app.key'));
+
+        return $dir.'/.idesk-'.$action.'-'.$id.'-';
+    }
+
+    /** A manual deletion uses the same retry record as retention. */
+    public function deleteRemote(RemoteTarget $target, string $name): void
+    {
+        if (! preg_match(self::NAME_PATTERN, $name)) {
+            throw new RuntimeException('Invalid backup name.');
+        }
+        $this->removeQueuedCopy($target, $name, $target->list(), $this->markerPrefix($target, 'delete').$name, manual: true);
+    }
+
+    /** @param  array<string, int|null>  $remote */
+    private function removeQueuedCopy(RemoteTarget $target, string $name, array $remote, string $marker, bool $manual = false): bool
+    {
+        clearstatcache();
+        $path = dirname($marker).'/'.$name;
+        if (file_exists($path) || is_link($path) || ! is_file($marker) || is_link($marker)) {
+            return false;
+        }
+        $size = @file_get_contents($marker);
+        if ($size === false || ! ctype_digit($size) || (isset($remote[$name]) && (string) $remote[$name] !== $size)) {
+            throw new RuntimeException("Cannot verify the off-site copy of {$name}. Check the archive before removing it.");
+        }
+        $present = array_key_exists($name, $remote);
+        if ($present) {
+            // An explicit operator action applies only now. A scheduled retry
+            // must recheck the size, even if the original removal was manual.
+            if ($remote[$name] === null && ! $manual) {
+                throw new RemoteSizeUnknown("Kept {$name}: the destination did not report its size. Automatic removal will retry.");
+            }
+            $target->delete($name);
+        }
+        @unlink($marker);
+
+        return $present;
     }
 
     /**
@@ -325,27 +407,36 @@ class BackupService
      * @param  array{daily: int, weekly: int, monthly: int}  $keep
      * @return list<string> names deleted
      */
-    public function applyRetention(array $keep): array
+    public function applyRetention(array $keep, ?RemoteTarget $target = null, ?string $created = null): array
     {
-        $entries = array_map(fn ($row) => ['name' => $row['name'], 'created_at' => $row['created_at']], $this->list());
+        $entries = $this->checkedList($created);
 
         $deleted = [];
         foreach (self::prunable($entries, $keep) as $name) {
-            $this->delete($name);
+            $this->delete($name, $target);
             $deleted[] = $name;
         }
 
         return $deleted;
     }
 
+    private function checkedList(?string $created): array
+    {
+        $entries = $this->list();
+        if ($created !== null && ! in_array($created, array_column($entries, 'name'), true)) {
+            throw new RuntimeException("New backup {$created} is missing from the local listing. Check the backup directory.");
+        }
+
+        return $entries;
+    }
+
     /**
-     * Make the off-site target mirror the local list: upload what it lacks,
-     * delete what the server no longer has. Only files named like ours are
-     * touched, so the directory or prefix can be shared.
+     * Upload missing copies and retry specific local deletions. Archives
+     * seen only on the target may belong to an older installation.
      *
      * @return array{uploaded: list<string>, deleted: list<string>}
      */
-    public function syncRemote(RemoteTarget $target): array
+    public function syncRemote(RemoteTarget $target, ?string $created = null): array
     {
         // Two runs copying the same file at once (Back up now during the
         // scheduled run) can leave a copy that is full size but wrong, which
@@ -368,7 +459,7 @@ class BackupService
         }
 
         try {
-            return $this->mirror($target);
+            return $this->mirror($target, $created);
         } finally {
             if ($handle !== false) {
                 flock($handle, LOCK_UN);
@@ -378,11 +469,11 @@ class BackupService
     }
 
     /** @return array{uploaded: list<string>, deleted: list<string>} */
-    private function mirror(RemoteTarget $target): array
+    private function mirror(RemoteTarget $target, ?string $created): array
     {
         $local = [];
-        foreach ($this->list() as $row) {
-            $local[$row['name']] = $row['path'];
+        foreach ($this->checkedList($created) as $row) {
+            $local[$row['name']] = ['path' => $row['path'], 'size' => $row['size']];
         }
 
         $remote = [];
@@ -394,22 +485,111 @@ class BackupService
 
         $result = ['uploaded' => [], 'deleted' => []];
 
-        // Oldest first, so a run cut short leaves the remote a prefix of the
-        // local list rather than holes in it.
-        foreach (array_reverse($local, true) as $name => $path) {
-            // Missing, or there at another size: a copy cut short by a run
-            // that died mid-upload would otherwise count as copied for good.
-            if (! array_key_exists($name, $remote) || ($remote[$name] !== null && $remote[$name] !== filesize($path))) {
-                $target->put($path, $name);
-                $result['uploaded'][] = $name;
+        $uploads = $this->markerPrefix($target, 'upload');
+        $prefix = $this->markerPrefix($target, 'delete');
+        $conflicts = [];
+        foreach (array_reverse($local, true) as $name => $entry) {
+            $path = $entry['path'];
+            $marker = $uploads.$name;
+            $present = array_key_exists($name, $remote);
+            clearstatcache(true, $path);
+            $size = @filesize($path);
+            if ($size === false || is_link($path) || ! is_file($path)) {
+                // A manual deletion may have finished while listing the target.
+                // Defer that exact removal until a fresh local and remote scan.
+                $removal = $prefix.$name;
+                if ($name !== $created && ! file_exists($path) && ! is_link($path)
+                    && is_file($removal) && ! is_link($removal)
+                    && @file_get_contents($removal) === (string) $entry['size']) {
+                    continue;
+                }
+                throw new RuntimeException("Cannot inspect backup {$name}.");
             }
+            if ($present && $remote[$name] === null) {
+                continue;
+            }
+            if ($present && $remote[$name] === $size) {
+                @unlink($marker);
+
+                continue;
+            }
+            // Size alone cannot tell a failed transfer from a damaged local
+            // archive or a name collision after switching backup locations.
+            $digest = $target instanceof S3Target ? hash_file('sha256', $path) : null;
+            if ($digest === false) {
+                throw new RuntimeException("Cannot read backup {$name}.");
+            }
+            if ($present && ($digest === null || $remote[$name] > $size || is_link($marker) || ! is_file($marker)
+                || @file_get_contents($marker) !== $digest)) {
+                $conflicts[] = $name;
+
+                continue;
+            }
+            if ($present) {
+                try {
+                    $this->readManifest($path);
+                } catch (RuntimeException) {
+                    $conflicts[] = $name;
+
+                    continue;
+                }
+            }
+            if (! $present && $digest !== null && ! $this->writeMarker($marker, $digest)) {
+                throw new RuntimeException("Cannot record the off-site transfer of {$name}.");
+            }
+            try {
+                $target->put($path, $name, $remote[$name] ?? null);
+            } catch (RemoteConflict) {
+                @unlink($marker);
+                $conflicts[] = $name;
+
+                continue;
+            }
+            @unlink($marker);
+            $result['uploaded'][] = $name;
+        }
+        if ($conflicts !== []) {
+            // Still send newer backups. Suspend all removals until checked.
+            throw new RemoteConflict('Off-site conflict: kept the existing copy of '.$conflicts[0].'. Verify both archives before retrying.');
         }
 
-        foreach (array_keys($remote) as $name) {
-            if (! isset($local[$name])) {
-                $target->delete($name);
-                $result['deleted'][] = $name;
+        // Never infer a deletion from a missing file, even if this scan
+        // found the new backup. A partial listing can still look healthy.
+        $base = basename($prefix);
+        $files = @scandir(dirname($prefix), SCANDIR_SORT_NONE);
+        if ($files === false) {
+            throw new RuntimeException('Cannot list queued off-site deletions.');
+        }
+        $unknown = null;
+        foreach ($files as $file) {
+            if (! str_starts_with($file, $base)) {
+                continue;
             }
+            $name = substr($file, strlen($base));
+            if (! preg_match(self::NAME_PATTERN, $name)) {
+                continue;
+            }
+            if (isset($local[$name])) {
+                // A manual removal may have raced the directory scan.
+                // Only cancel a retry if the archive is actually back.
+                $path = $local[$name]['path'];
+                clearstatcache(true, $path);
+                if (is_file($path) && ! is_link($path)) {
+                    @unlink($prefix.$name);
+                }
+                continue;
+            }
+            try {
+                if ($this->removeQueuedCopy($target, $name, $remote, $prefix.$name)) {
+                    $result['deleted'][] = $name;
+                }
+            } catch (RemoteSizeUnknown $e) {
+                // Leave this marker for retry without blocking verified copies.
+                $unknown ??= $e;
+            }
+        }
+        if ($unknown !== null) {
+            throw $unknown;
         }
 
         return $result;
@@ -475,7 +655,11 @@ class BackupService
      */
     public function create(string $trigger = 'manual'): array
     {
-        $lock = $this->lock();
+        return $this->withLock(fn () => $this->createArchive($trigger));
+    }
+
+    private function createArchive(string $trigger): array
+    {
         $dir = $this->directory();
         $work = $dir.'/.work-'.bin2hex(random_bytes(4));
 
@@ -542,7 +726,6 @@ class BackupService
             return ['name' => $name, 'path' => $path, 'size' => (int) filesize($path), 'manifest' => $manifest];
         } finally {
             $this->removeTree($work);
-            $lock->release();
         }
     }
 
@@ -566,25 +749,17 @@ class BackupService
     /** All table reads, including paginated ones, must share one snapshot. */
     private function dumpDatabase(string $dir): array
     {
-        $db = DB::connection();
-        $outer = $db->transactionLevel() === 0;
-        $driver = $db->getDriverName();
-        // MySQL and MariaDB set the isolation of the next transaction.
-        // PostgreSQL sets it inside BEGIN. SQLite pins its snapshot on read.
-        if ($outer && in_array($driver, ['mysql', 'mariadb'], true)) {
-            $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        }
-
-        return $db->transaction(function () use ($db, $driver, $outer, $dir) {
-            if ($outer && $driver === 'pgsql') {
-                $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            }
+        return DatabaseSnapshot::read(function ($db) use ($dir) {
             $schema = $db->getSchemaBuilder();
             $tables = [];
             foreach ($this->tables() as $table) {
+                $query = $db->table($table);
+                if ($table === 'settings') {
+                    $query->where('key', '!=', Setting::INSTALLATION_ID);
+                }
                 $rows = $schema->hasColumn($table, 'id')
-                    ? $db->table($table)->orderBy('id')->lazyById(1000)
-                    : $db->table($table)->cursor();
+                    ? $query->orderBy('id')->lazyById(1000)
+                    : $query->cursor();
                 $tables[$table] = $this->writeRows($table, $rows, "{$dir}/{$table}.ndjson.gz", Crypt::getFacadeRoot());
             }
 
@@ -757,7 +932,11 @@ class BackupService
      */
     public function restore(string $path): array
     {
-        $lock = $this->lock();
+        return $this->withLock(fn () => $this->restoreArchive($path));
+    }
+
+    private function restoreArchive(string $path): array
+    {
         $dir = $this->directory();
         $work = $dir.'/.restore-'.bin2hex(random_bytes(4));
         $staged = null;
@@ -859,7 +1038,11 @@ class BackupService
                         DB::table($table)->delete();
                     }
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
-                        DB::table($table)->delete();
+                        $query = DB::table($table);
+                        if ($table === 'settings') {
+                            $query->where('key', '!=', Setting::INSTALLATION_ID);
+                        }
+                        $query->delete();
                     }
 
                     foreach ($sources as $table => $file) {
@@ -873,6 +1056,9 @@ class BackupService
                         $inserted = 0;
 
                         foreach ($this->readRows($file) as $row) {
+                            if ($table === 'settings' && ($row['key'] ?? null) === Setting::INSTALLATION_ID) {
+                                throw new RuntimeException('An archive cannot replace the installation identity.');
+                            }
                             if ($table === 'client_downloads') {
                                 $row = $downloads->restoredRow($row);
                             }
@@ -923,7 +1109,6 @@ class BackupService
             $staged?->discardIfUncommitted();
             $downloads?->discardIfUncommitted();
             $this->removeTree($work);
-            $lock->release();
         }
     }
 
@@ -1017,7 +1202,8 @@ class BackupService
         }
     }
 
-    private function lock(): Lock
+    /** Release the lock even when preparing or cleaning up the workspace fails. */
+    private function withLock(callable $operation): array
     {
         // Shared with the legacy command, including processes already running.
         $lock = Cache::lock('cortendesk:backup', 3600);
@@ -1025,7 +1211,11 @@ class BackupService
             throw new RuntimeException('Another backup or restore is still running.');
         }
 
-        return $lock;
+        try {
+            return $operation();
+        } finally {
+            $lock->release();
+        }
     }
 
     private function removeTree(string $dir): void

@@ -67,6 +67,14 @@ server link, set the same secret on both sides and configure the server's
 `IDESK_CONSOLE_URL` to reach this console. Some external servers lack this
 extension. Check availability before relying on device policies or web tickets.
 
+With multiple relays the bundled server pairs browser connections on the
+relay advertised by `IDESK_RELAY_SERVER` while the native pool rotates.
+A single relay keeps the saved address and LAN route. If the
+WebSocket bridge leads to another hbbr, set `IDESK_WEB_RELAY_SERVER` on
+the ID server to that hbbr's public TCP address (for example
+`relay.example.com:21117`). Forward the browser's Origin header. Leave
+the device's manual relay empty or point it at this same relay.
+
 For custom ports, for example `IDESK_HBBS_PORT=22116` and `IDESK_HBBR_PORT=23117`,
 publish TCP 22115, 22116 and 23117 and UDP 22116 on matching host ports.
 The built-in bridge uses 22118 and 23119 internally. Keep all five ports
@@ -137,10 +145,19 @@ services reject conflicts. Older Server tools lack this check. The container
 warns in that case, so verify the settings before upgrading.
 Keep secrets out of logs and support requests.
 
-For an external console database, the container checks for existing tables
-before generating keys, including in `auto` mode. If the database already
-exists, mount the original data volume and provide its original credentials.
-If the database cannot be checked, startup stops without generating new keys.
+For an external console database, startup checks the core console migrations
+and table structure before generating keys or migrating. An installed volume
+rejects an empty or unrelated database even in `auto` mode. A matching
+interrupted first installation can resume on its original database.
+**Check the original volume and database pairing before the first upgrade.**
+Two legacy consoles can have identical schemas. Once upgraded, the external
+database and `/data/.idesk-installed` share an installation ID that survives
+database host changes. An archive restore keeps the destination's ID.
+
+An installed embedded server requires its original nonempty
+`db_v2.sqlite3` even when the private key is present. If startup stops,
+reattach the matching server volume. A complete, committed restore can
+replace a missing peer database when its staged files pass verification.
 
 In approved-only mode the bundled server automatically starts with
 `IDESK_POLICY_FAIL_CLOSED=Y`. Devices can register while waiting for the
@@ -179,6 +196,13 @@ If startup detects loose `*.restore` files from an older version, keep the
 services stopped, move those files offline and verify the original snapshot.
 Repeat the restore from a known archive. Check the server link secret separately.
 Keep a full offline snapshot for rollback, including files outside the archive.
+
+Off-site sync removes only archives deleted in Settings or by local retention.
+Moving to an empty backup directory leaves remote history intact. A failed
+deletion or a run with `--no-copy` leaves a hidden retry record beside the
+local archives. The next sync checks the backup path, application key and
+destination before retrying. Inspect remote storage separately after changing
+any of these or manually removing files outside iDesk.
 
 Online backups export the console tables from one database snapshot. The
 server peer database has its own SQLite snapshot. For an exact common cutoff

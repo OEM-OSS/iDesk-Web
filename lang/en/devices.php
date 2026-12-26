@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'lan_seen_hint' => 'LAN address last seen during a connection',
     'add_count_device_to_address' => 'Add :count device to an address book|Add :count devices to an address book',
     'add_device' => 'Add Device',
     'add_note' => 'Add note',

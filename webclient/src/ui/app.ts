@@ -281,7 +281,7 @@ export class RdApp {
   private pendingHashHex: string | undefined; // h1 emitted this session, pending persist
   private connectedWithSavedHash = false; // this attempt used a stored hash
   private connectedWithAddressBook = false; // this attempt signed in with an address-book password
-  private addressBookRefused = false; // the device refused it: ask for the password instead
+  private readonly refusedAddressBookPeers = new Set<string>();
   private tickets?: PageTickets;
   private shareWaitTimer: ReturnType<typeof setTimeout> | undefined; // share page: hint after a long wait
   private sessionHashHex: string | undefined; // h1 of the live session — lets the file panel log in silently
@@ -2560,7 +2560,7 @@ export class RdApp {
     this.el.passwordInput.value = '';
     this.el.passwordInput.placeholder = has
       ? tl('saved_password_click_change')
-      : !this.addressBookRefused && addressBookReady(this.cfg, peerId)
+      : !this.refusedAddressBookPeers.has(peerId) && addressBookReady(this.cfg, peerId)
         ? tl('address_book_password_ready')
         : tl('enter_password');
   }
@@ -2636,7 +2636,7 @@ export class RdApp {
       this.connectedWithSavedHash = true;
       config = buildSessionConfig(this.cfg, peerId, '', saved);
     } else {
-      config = buildSessionConfig(this.cfg, peerId, typed, undefined, undefined, !this.addressBookRefused);
+      config = buildSessionConfig(this.cfg, peerId, typed, undefined, undefined, !this.refusedAddressBookPeers.has(peerId));
     }
     this.startSession({ ...config, sessionId: newSessionId() });
   }
@@ -3429,7 +3429,7 @@ export class RdApp {
         let loginMessage = ev.message || tl('login_failed');
         if (this.connectedWithAddressBook) {
           // Out of date in the address book: the next Connect asks instead.
-          this.addressBookRefused = true;
+          this.refusedAddressBookPeers.add(this.peerId);
           this.connectedWithAddressBook = false;
           this.el.passwordInput.placeholder = tl('enter_password');
           loginMessage = `${tl('address_book_password_refused')} (${loginMessage})`;

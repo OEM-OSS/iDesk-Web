@@ -143,6 +143,26 @@ it('records the server identity for settings and diagnostics', function (string 
         ->and($status['agent'])->toBe($agent);
 })->with(['idesk-server/1.5.1', 'cortendesk-server/1.5.1']);
 
+it('uses the bounded policy interval even on a 304 and resets for legacy servers', function () {
+    linkOn();
+    $response = $this->getJson('/api/server/policy', linkHeaders())->assertOk();
+    $this->getJson('/api/server/policy', linkHeaders() + [
+        'If-None-Match' => $response->headers->get('ETag'),
+        'X-IDesk-Policy-Interval' => '120',
+    ])->assertStatus(304);
+
+    $this->travel(125)->seconds();
+    expect(ServerLink::status()['fresh'])->toBeTrue();
+    $this->travel(26)->seconds();
+    expect(ServerLink::status()['fresh'])->toBeFalse();
+
+    foreach ([[], ['X-IDesk-Policy-Interval' => '301'], ['X-IDesk-Policy-Interval' => 'oops']] as $extra) {
+        $this->getJson('/api/server/policy', linkHeaders() + $extra)->assertOk();
+        $this->travel(61)->seconds();
+        expect(ServerLink::status()['fresh'])->toBeFalse();
+    }
+});
+
 it('is rate limited', function () {
     $route = Route::getRoutes()->match(Request::create('/api/server/local-addrs', 'POST'));
 
@@ -166,6 +186,23 @@ it('stores the reported LAN address', function () {
         ->and($device->lan_ip_seen_at->timestamp)->toBe($seen->timestamp);
 });
 
+it('requests a retry only for observations sent before registration', function () {
+    linkOn();
+    linkDevice('100000002')->delete();
+    $seen = now()->subMinute()->startOfSecond();
+    $rows = [
+        ['id' => '100000001', 'ip' => '192.168.1.20', 'seen_at' => $seen->timestamp],
+        ['id' => '100000002', 'ip' => '192.168.1.21'],
+        ['id' => '100000003', 'ip' => '192.168.1.22'],
+    ];
+    $this->postJson('/api/server/local-addrs', ['addrs' => $rows], linkHeaders())
+        ->assertOk()->assertExactJson(['updated' => 0])->assertHeader('X-IDesk-Unregistered', '0,2');
+    $device = linkDevice('100000001');
+    $this->postJson('/api/server/local-addrs', ['addrs' => [$rows[0]]], linkHeaders())
+        ->assertOk()->assertHeaderMissing('X-IDesk-Unregistered');
+    expect($device->fresh()->lan_ip_seen_at->timestamp)->toBe($seen->timestamp);
+});
+
 it('ignores recycled devices and older reports', function () {
     linkOn();
     $device = linkDevice('100000001');
@@ -175,10 +212,32 @@ it('ignores recycled devices and older reports', function () {
     $this->postJson('/api/server/local-addrs', ['addrs' => [
         ['id' => '100000001', 'ip' => '192.168.1.20', 'seen_at' => now()->subHour()->timestamp],
         ['id' => '100000002', 'ip' => '192.168.1.21'],
-    ]], linkHeaders())->assertOk()->assertJson(['updated' => 0]);
+    ]], linkHeaders())->assertOk()->assertJson(['updated' => 0])->assertHeaderMissing('X-IDesk-Unregistered');
 
     expect($device->fresh()->lan_ip)->toBe('192.168.1.30')
         ->and(Device::withTrashed()->where('rustdesk_id', '100000002')->value('lan_ip'))->toBeNull();
+});
+
+it('checks the LAN timestamp as part of the same write, including repeated IDs', function () {
+    linkOn();
+    $device = linkDevice('100000001');
+    $time = now()->subMinute()->timestamp;
+    $queries = [];
+    \Illuminate\Support\Facades\DB::listen(function ($query) use (&$queries) {
+        if (str_contains($query->sql, 'lan_ip_seen_at') && str_starts_with(strtolower($query->sql), 'update')) {
+            $queries[] = $query->sql;
+        }
+    });
+    $this->postJson('/api/server/local-addrs', ['addrs' => [
+        ['id' => '100000001', 'ip' => '192.168.1.10', 'seen_at' => $time],
+        ['id' => '100000001', 'ip' => '192.168.1.9', 'seen_at' => $time - 1],
+    ]], linkHeaders())->assertOk()->assertJson(['updated' => 1]);
+
+    expect($device->fresh()->lan_ip)->toBe('192.168.1.10')
+        ->and($queries)->not->toBeEmpty();
+    foreach ($queries as $sql) {
+        expect(strtolower($sql))->toMatch('/where .*lan_ip_seen_at.*<=/');
+    }
 });
 
 it('clamps a report from the future to now', function () {

@@ -4,6 +4,7 @@ namespace App\Services\Backups;
 
 use Illuminate\Support\Facades\DB;
 use PDO;
+use Pdo\Sqlite;
 use RuntimeException;
 use Throwable;
 
@@ -23,6 +24,26 @@ final class ServerRestore
         if (DB::table('pending_server_restores')->exists()) {
             throw new RuntimeException('A server restore is pending. Restart the container before another backup or restore.');
         }
+    }
+
+    /** Read-only preflight for a missing live database. Adoption rechecks the whole batch. */
+    public static function hasStagedPeers(): bool
+    {
+        $db = DB::connection();
+        if (! $db->getSchemaBuilder()->hasTable('pending_server_restores')) {
+            return false;
+        }
+        $row = $db->table('pending_server_restores')->where('id', 1)->first();
+        if (! $row || ! preg_match('/\A[a-f0-9]{32}\z/', $row->batch)) {
+            return false;
+        }
+        $hashes = json_decode($row->hashes, true, flags: JSON_THROW_ON_ERROR);
+        $dir = config('idesk.server_dir').'/.idesk-restore-'.$row->batch;
+        $path = $dir.'/db_v2.sqlite3';
+
+        return isset($hashes['db_v2.sqlite3']) && is_string($hashes['db_v2.sqlite3'])
+            && ! is_link($dir) && ! is_link($path) && is_file($path) && filesize($path) > 0
+            && hash_file('sha256', $path) === $hashes['db_v2.sqlite3'];
     }
 
     public static function prepare(string $source): ?self
@@ -146,17 +167,47 @@ final class ServerRestore
         return $public;
     }
 
+    /** A read-only startup probe. An empty schema may occur before hbbs finishes its first CREATE TABLE. */
+    public static function peerState(string $path): string
+    {
+        try {
+            $flags = PHP_VERSION_ID >= 80400 ? Sqlite::ATTR_OPEN_FLAGS : PDO::SQLITE_ATTR_OPEN_FLAGS;
+            $db = new PDO('sqlite:'.$path, null, null, [
+                $flags => PHP_VERSION_ID >= 80400 ? Sqlite::OPEN_READONLY : PDO::SQLITE_OPEN_READONLY,
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_TIMEOUT => 2,
+            ]);
+            $db->exec('PRAGMA trusted_schema = OFF');
+            $db->exec('PRAGMA query_only = ON');
+            if (! $db->query('SELECT 1 FROM sqlite_schema LIMIT 1')->fetchColumn()) {
+                return 'empty';
+            }
+            self::checkPeerSchema($db);
+
+            return 'ready';
+        } catch (Throwable) {
+            return 'invalid';
+        }
+    }
+
+    private static function checkPeerSchema(PDO $db): void
+    {
+        if (! $db->query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='peer' AND sql LIKE 'CREATE TABLE %'")->fetchColumn()) {
+            throw new RuntimeException();
+        }
+        $db->query('SELECT guid, id, uuid, pk, user, status, info, created_at FROM peer LIMIT 0');
+    }
+
     public static function validatePeers(string $path): void
     {
         try {
             $db = new PDO('sqlite:'.$path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $db->exec('PRAGMA trusted_schema = OFF');
             $db->exec('PRAGMA query_only = ON');
-            if ($db->query('PRAGMA integrity_check')->fetchColumn() !== 'ok'
-                || ! $db->query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='peer' AND sql LIKE 'CREATE TABLE %'")->fetchColumn()) {
+            if ($db->query('PRAGMA integrity_check')->fetchColumn() !== 'ok') {
                 throw new RuntimeException();
             }
-            $db->query('SELECT guid, id, uuid, pk, user, status, info, created_at FROM peer LIMIT 0');
+            self::checkPeerSchema($db);
         } catch (Throwable) {
             throw new RuntimeException('The backup contains an invalid server peer database.');
         }
