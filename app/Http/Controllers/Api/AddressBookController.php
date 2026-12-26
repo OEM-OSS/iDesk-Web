@@ -11,6 +11,7 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Support\DeviceId;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -203,11 +204,12 @@ class AddressBookController extends Controller
             return $book;
         }
 
-        $name = (string) $request->input('name', '');
-        if ($name === '') {
-            return response()->json(['error' => 'name is required']);
+        $name = $request->input('name');
+        if (! $this->validTagName($name)) {
+            return response()->json(['error' => 'Tag name must be a non-empty string of at most 64 characters']);
         }
 
+        // A retry after a partially completed batch must preserve the original colour.
         $book->tags()->firstOrCreate(['name' => $name], ['color' => (int) $request->input('color', 0)]);
 
         return response('', 200);
@@ -221,12 +223,25 @@ class AddressBookController extends Controller
             return $book;
         }
 
-        $tag = $book->tags()->where('name', (string) $request->input('old', ''))->first();
+        $old = $request->input('old');
+        $new = $request->input('new');
+        if (! $this->validTagName($old, existing: true)) {
+            return response()->json(['error' => 'Old tag name is required']);
+        }
+        if (! $this->validTagName($new)) {
+            return response()->json(['error' => 'Tag name must be a non-empty string of at most 64 characters']);
+        }
+
+        $tag = $book->tags()->where('name', $old)->first();
         if ($tag === null) {
             return response()->json(['error' => 'Tag not found']);
         }
 
-        $tag->update(['name' => (string) $request->input('new', '')]);
+        try {
+            $tag->update(['name' => $new]);
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['error' => 'Tag already exists']);
+        }
 
         // Entries reference tags by id, so renames propagate automatically.
         return response('', 200);
@@ -240,8 +255,13 @@ class AddressBookController extends Controller
             return $book;
         }
 
+        $name = $request->input('name');
+        if (! $this->validTagName($name, existing: true)) {
+            return response()->json(['error' => 'Tag name is required']);
+        }
+
         $book->tags()
-            ->where('name', (string) $request->input('name', ''))
+            ->where('name', $name)
             ->update(['color' => (int) $request->input('color', 0)]);
 
         return response('', 200);
@@ -255,7 +275,15 @@ class AddressBookController extends Controller
             return $book;
         }
 
-        $names = array_filter(array_map('strval', (array) $request->json()->all()));
+        $names = $request->json()->all();
+        if (! array_is_list($names)) {
+            return response()->json(['error' => 'Expected a list of tag names']);
+        }
+        foreach ($names as $name) {
+            if (! $this->validTagName($name, existing: true)) {
+                return response()->json(['error' => 'Tag name is required']);
+            }
+        }
         $tagIds = $book->tags()->whereIn('name', $names)->pluck('id');
 
         if ($tagIds->isNotEmpty()) {
@@ -455,6 +483,12 @@ class AddressBookController extends Controller
         }
 
         return $book;
+    }
+
+    /** Existing overlong names must remain addressable for repair and deletion. */
+    private function validTagName(mixed $name, bool $existing = false): bool
+    {
+        return is_string($name) && trim($name) !== '' && ($existing || mb_strlen($name) <= 64);
     }
 
     /** Map client tag names to our tag ids within a book. */

@@ -24,6 +24,7 @@ return [
     'entries' => '条目',
     'entries_are_machines_user_keeps' => '条目是用户常用的机器——它们会直接同步到 iDesk 客户端。',
     'everyone' => '所有人',
+    'my_address_book' => '我的地址簿',
     'new_shared' => '新建共享',
     'new_shared_address_book' => '新建共享地址簿',
     'no_entries_in_this_address' => '此地址簿中没有条目。',

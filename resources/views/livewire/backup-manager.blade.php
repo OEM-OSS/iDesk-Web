@@ -51,7 +51,7 @@
                                 </td>
                                 <td>{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }}</td>
                                 <td class="rd-mono">{{ $backup['manifest']['app_version'] ?? '—' }}</td>
-                                <td><span class="badge bg-secondary-subtle text-secondary">{{ $backup['manifest']['trigger'] ?? __('common.unknown') }}</span></td>
+                                <td><span class="badge bg-secondary-subtle text-secondary">{{ $backup['triggerLabel'] }}</span></td>
                                 <td class="text-end text-nowrap">
                                     @if ($canManage)
                                         <a class="btn btn-sm btn-light" href="{{ route('settings.backups.download', $backup['name']) }}" title="{{ __('common.download') }}"><i class="ri-download-2-line"></i></a>
@@ -82,7 +82,7 @@
                             <div class="rd-mini-head">
                                 <div class="min-width-0">
                                     <span class="rd-mini-title">{{ $backup['created_at']->format('Y-m-d H:i') }}</span>
-                                    <span class="rd-mini-sub">{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }} · v{{ $backup['manifest']['app_version'] ?? '?' }} · {{ $backup['manifest']['trigger'] ?? __('common.unknown') }}</span>
+                                    <span class="rd-mini-sub">{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }} · v{{ $backup['manifest']['app_version'] ?? '?' }} · {{ $backup['triggerLabel'] }}</span>
                                 </div>
                             </div>
                             @if ($canManage)

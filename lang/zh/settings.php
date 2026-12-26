@@ -76,7 +76,7 @@ return [
     'email_footer' => '邮件页脚',
     'email_footer_help' => '显示在每封邮件底部。留空则显示控制台地址。',
     'geo_tag' => '地理标签',
-    'host_port_of_rendezvous_server' => '客户端注册所用的注册服务器的“主机:端口”。',
+    'host_port_of_rendezvous_server' => '填写客户端注册所用的主机和端口。留空时沿用 IDESK_ID_SERVER 或 APP_URL 指定的服务器。',
     'id_server' => 'ID 服务器',
     'id_server_hbbs' => 'ID 服务器（idesk-hbbs）',
     'id_server_link_note' => 'ID 服务器链接：:note',

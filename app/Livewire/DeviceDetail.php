@@ -282,7 +282,7 @@ class DeviceDetail extends Component
         }
 
         if ($book->entries()->where('rustdesk_id', $device->rustdesk_id)->exists()) {
-            $this->abResult = __('messages.already_in_book', ['book' => $book->name]);
+            $this->abResult = __('messages.already_in_book', ['book' => $book->displayName()]);
         } else {
             $book->entries()->create(DeviceAddressBooks::entryAttributes($device));
             ConsoleAudit::record(
@@ -291,7 +291,7 @@ class DeviceDetail extends Component
                 'address-book',
                 $book->name,
             );
-            $this->abResult = __('messages.added_to_book_single', ['book' => $book->name]);
+            $this->abResult = __('messages.added_to_book_single', ['book' => $book->displayName()]);
         }
 
         $this->abPickerOpen = false;
@@ -315,7 +315,7 @@ class DeviceDetail extends Component
             );
         }
 
-        $this->abResult = __('messages.removed_from_book', ['book' => $book->name]);
+        $this->abResult = __('messages.removed_from_book', ['book' => $book->displayName()]);
     }
 
     public function render()

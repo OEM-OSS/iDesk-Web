@@ -573,7 +573,7 @@ class DeviceList extends Component
 
         $this->abPickerOpen = false;
         $this->selected = [];
-        $this->bulkResult = __('messages.added_to_book', ['count' => $added, 'book' => $book->name])
+        $this->bulkResult = __('messages.added_to_book', ['count' => $added, 'book' => $book->displayName()])
             .($skipped > 0 ? ' '.trans_choice('messages.already_there', $skipped) : '');
     }
 

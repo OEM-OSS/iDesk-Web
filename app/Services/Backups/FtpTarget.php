@@ -161,20 +161,22 @@ final class FtpTarget implements RemoteTarget
                 @unlink($file);
             }
             if (! $this->quietly(fn () => ftp_rename($conn, $name, $name.'.ready'))) {
-                $error = $this->failure('FTP publish test failed', 'Check permission to rename uploaded files');
+                $error = $this->failure(__('backups.ftp_probe_rename'), __('backups.ftp_probe_rename_hint'));
                 $this->quietly(fn () => ftp_delete($conn, $name));
                 throw $error;
             }
             $name .= '.ready';
             if (! $this->quietly(fn () => ftp_delete($conn, $name))) {
                 throw $this->failure(
-                    "Listing and upload work, but deleting {$name} failed",
-                    'Remove it by hand. The off-site copy needs delete permission to drop pruned backups',
+                    __('backups.ftp_probe_delete', ['name' => $name]),
+                    __('backups.ftp_probe_delete_hint'),
                 );
             }
 
-            return 'Connected to '.$this->label().(is_string($pwd) ? " (directory {$pwd})" : '').'. Listing, upload and delete work.'
-                .($this->active ? ' The server refused passive mode, so active mode is used.' : '');
+            return __('backups.ftp_probe_ok', [
+                'target' => $this->label(),
+                'directory' => is_string($pwd) ? __('backups.ftp_probe_directory', ['path' => $pwd]) : '',
+            ]).($this->active ? ' '.__('backups.ftp_probe_active') : '');
         } finally {
             $this->close($conn);
         }

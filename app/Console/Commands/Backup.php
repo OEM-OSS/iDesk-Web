@@ -64,7 +64,6 @@ class Backup extends Command
         }
 
         $this->line("Wrote {$backup['name']} (".BackupService::humanSize($backup['size']).', '.array_sum($backup['manifest']['tables']).' rows)');
-        $summary['name'] = $backup['name'];
         $summary['message'] = 'Wrote '.$backup['name'];
 
         if ($scheduled) {
@@ -78,7 +77,16 @@ class Backup extends Command
             foreach ($removed as $name) {
                 $this->line("Removed {$name} (retention)");
             }
+            // Weekly and monthly tiers can keep an earlier archive instead.
+            $summary['retained'] = ! in_array($backup['name'], $removed, true);
+            if ($summary['retained']) {
+                $summary['name'] = $backup['name'];
+            } else {
+                $summary['pruned_name'] = $backup['name'];
+                $summary['message'] .= ', removed by retention';
+            }
         } catch (Throwable $e) {
+            $summary['name'] = $backup['name'];
             $this->error('Backup failed: '.$e->getMessage());
             Log::error('Backup retention failed', ['error' => $e->getMessage()]);
             $summary['ok'] = false;
@@ -91,8 +99,7 @@ class Backup extends Command
 
         if (! $this->option('no-copy') && $target !== null) {
             try {
-                // A weekly-only policy can legitimately prune today's copy.
-                $created = in_array($backup['name'], $removed, true) ? null : $backup['name'];
+                $created = $summary['name'] ?? null;
                 $sync = $backups->syncRemote($target, $created);
                 foreach ($sync['uploaded'] as $name) {
                     $this->line("Copied {$name} to ".$target->label());
@@ -100,8 +107,13 @@ class Backup extends Command
                 foreach ($sync['deleted'] as $name) {
                     $this->line("Removed {$name} from ".$target->label());
                 }
-                $summary['copied_to'] = $settings['target'];
-                $summary['message'] .= ', copied to '.$target->label();
+                if ($created !== null && in_array($created, $sync['uploaded'], true)) {
+                    $summary['copied_to'] = $settings['target'];
+                    $summary['message'] .= ', copied to '.$target->label();
+                } else {
+                    $summary['synced_to'] = $settings['target'];
+                    $summary['message'] .= '. Synced retained backups with '.$target->label();
+                }
             } catch (Throwable $e) {
                 $this->warn('Off-site copy failed: '.$e->getMessage());
                 Log::warning('Backup off-site copy failed', ['target' => $target->label(), 'error' => $e->getMessage()]);
@@ -129,9 +141,10 @@ class Backup extends Command
         Setting::put('backup_last_result', json_encode($summary));
 
         $line = ucfirst($summary['trigger']).' backup: '.$summary['message'];
+        $name = $summary['name'] ?? $summary['pruned_name'] ?? null;
         Auth::check()
-            ? ConsoleAudit::record('backup.create', $line, 'backup', $summary['name'] ?? null)
-            : ConsoleAudit::system('backup.create', $line, 'backup', $summary['name'] ?? null);
+            ? ConsoleAudit::record('backup.create', $line, 'backup', $name)
+            : ConsoleAudit::system('backup.create', $line, 'backup', $name);
 
         $summary['ok']
             ? app(AppriseNotifications::class)->send('backup.completed', 'Backup completed', $line, 'backup')

@@ -228,15 +228,52 @@ class BackupManager extends Component
         $code = Artisan::call('idesk:backup');
         // Keep CLI diagnostics in the audit log. The result below is
         // rendered in the viewer's locale, including for scheduled runs.
-        $result = $code === 0 ? null : json_decode((string) Setting::get('backup_last_result'), true);
+        $result = json_decode((string) Setting::get('backup_last_result'), true);
+        $pruned = ($result['retained'] ?? null) === false;
         $this->notice = [
-            'tone' => $code === 0 ? 'success' : 'danger',
-            'text' => match ($result['failed_stage'] ?? '') {
-                'copy_conflict' => __('backups.copy_conflict'),
-                'size_unknown' => __('backups.size_unknown'),
-                default => __($code === 0 ? 'backups.run_success' : 'backups.run_failed'),
-            },
+            'tone' => $code !== 0 ? 'danger' : ($pruned ? 'info' : 'success'),
+            'text' => $code === 0
+                ? ($pruned ? __('backups.archive_pruned') : __('backups.run_success'))
+                : $this->failureMessage($result['failed_stage'] ?? ''),
         ];
+    }
+
+    private function failureMessage(mixed $stage): string
+    {
+        return match ($stage) {
+            'retention' => __('backups.retention_failed'),
+            'copy_conflict' => __('backups.copy_conflict'),
+            'size_unknown' => __('backups.size_unknown'),
+            'copy' => __('backups.copy_failed'),
+            default => __('backups.run_failed'),
+        };
+    }
+
+    private function resultMessage(array $result): string
+    {
+        // Older summaries did not distinguish uploads from a successful sync,
+        // or record whether retention removed this particular archive.
+        $retained = $result['retained'] ?? null;
+        $message = match (true) {
+            $retained === false => __('backups.archive_pruned'),
+            $retained === true && ! empty($result['name']) => __('backups.archive_created', ['name' => $result['name']]),
+            default => '',
+        };
+        if (empty($result['ok'])) {
+            return trim($message.' '.$this->failureMessage($result['failed_stage'] ?? ''));
+        }
+        if ($message === '') {
+            return __('backups.run_success');
+        }
+
+        $copied = $retained && isset($result['copied_to']);
+        $target = $copied ? $result['copied_to'] : ($result['synced_to'] ?? null);
+        if (is_string($target) && isset(BackupService::TARGETS[$target])) {
+            $params = ['target' => Label::get('backup_target', $target, BackupService::TARGETS[$target])];
+            $message .= ' '.($copied ? __('backups.copy_completed', $params) : __('backups.sync_completed', $params));
+        }
+
+        return $message;
     }
 
     public function delete(string $name): void
@@ -394,6 +431,13 @@ class BackupManager extends Component
         $directoryError = null;
         try {
             $list = app(BackupService::class)->list();
+            foreach ($list as $key => $backup) {
+                $list[$key]['triggerLabel'] = match ($backup['manifest']['trigger'] ?? null) {
+                    'manual' => __('backups.trigger_manual'),
+                    'scheduled' => __('backups.trigger_scheduled'),
+                    default => __('common.unknown'),
+                };
+            }
         } catch (Throwable $e) {
             $directoryError = $e->getMessage();
         }
@@ -404,21 +448,7 @@ class BackupManager extends Component
             $decoded = json_decode($raw, true);
             if (is_array($decoded)) {
                 $last = $decoded;
-                $last['message'] = match (true) {
-                    ($decoded['failed_stage'] ?? '') === 'retention' => __('backups.retention_failed'),
-                    ($decoded['failed_stage'] ?? '') === 'copy_conflict' => __('backups.copy_conflict'),
-                    ($decoded['failed_stage'] ?? '') === 'size_unknown' => __('backups.size_unknown'),
-                    ($decoded['failed_stage'] ?? '') === 'copy' => __('backups.copy_failed'),
-                    empty($decoded['ok']) => __('backups.run_failed'),
-                    ! empty($decoded['name']) => __('backups.archive_created', ['name' => $decoded['name']]),
-                    default => __('backups.run_success'),
-                };
-                $target = $decoded['copied_to'] ?? null;
-                if (is_string($target) && isset(BackupService::TARGETS[$target])) {
-                    $last['message'] .= ' '.__('backups.copy_completed', [
-                        'target' => Label::get('backup_target', $target, BackupService::TARGETS[$target]),
-                    ]);
-                }
+                $last['message'] = $this->resultMessage($decoded);
                 try {
                     $last['at'] = Carbon::parse((string) ($decoded['at'] ?? ''));
                 } catch (Throwable) {
