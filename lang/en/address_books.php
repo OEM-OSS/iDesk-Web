@@ -24,6 +24,7 @@ return [
     'entries' => 'Entries',
     'entries_are_machines_user_keeps' => 'Entries are the machines a user keeps to hand — they sync straight into the iDesk client.',
     'everyone' => 'Everyone',
+    'my_address_book' => 'My address book',
     'new_shared' => 'New shared',
     'new_shared_address_book' => 'New shared address book',
     'no_entries_in_this_address' => 'No entries in this address book.',

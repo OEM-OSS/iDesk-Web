@@ -151,14 +151,16 @@ class AddressBookManager extends Component
     public function selectBook(int $id): void
     {
         $this->selectedBookId = $id;
-        if ($book = $this->book()) {
-            $this->tab = $book->is_personal ? 'personal' : 'shared';
-        }
-        $this->resetPage();
+        $this->updatedSelectedBookId();
     }
 
     public function updatedSelectedBookId(): void
     {
+        if ($book = $this->book()) {
+            $this->tab = $book->is_personal ? 'personal' : 'shared';
+        } else {
+            $this->selectedBookId = 0;
+        }
         $this->resetPage();
     }
 
@@ -179,7 +181,7 @@ class AddressBookManager extends Component
 
     public function openRenameBook(): void
     {
-        $book = $this->book();
+        $book = $this->authorizeBook(AddressBookRule::PERM_FULL);
         if (! $book || $book->is_personal) {
             return;
         }
@@ -208,7 +210,12 @@ class AddressBookManager extends Component
 
     public function openEditEntry(int $id): void
     {
-        $entry = AddressBookEntry::where('address_book_id', $this->selectedBookId)->findOrFail($id);
+        $book = $this->authorizeBook(AddressBookRule::PERM_READ_WRITE);
+        if (! $book) {
+            return;
+        }
+
+        $entry = $book->entries()->findOrFail($id);
         $this->entryId = $entry->id;
         $this->entryRustdeskId = $entry->rustdesk_id;
         $this->entryAlias = (string) $entry->alias;
@@ -336,6 +343,7 @@ class AddressBookManager extends Component
             return;
         }
 
+        $this->tagName = trim($this->tagName);
         $this->validate([
             'tagName' => [
                 'required', 'string', 'max:64',
@@ -346,7 +354,7 @@ class AddressBookManager extends Component
 
         $tag = Tag::create([
             'address_book_id' => $book->id,
-            'name' => trim($this->tagName),
+            'name' => $this->tagName,
             'color' => self::hexToColor($this->tagColor),
         ]);
 
@@ -539,9 +547,16 @@ class AddressBookManager extends Component
      */
     public function permission(): int
     {
-        $book = $this->book();
-        $permission = $book ? $book->permissionFor(auth()->user()) : 0;
+        return $this->effectivePermission($this->book());
+    }
 
+    private function effectivePermission(?AddressBook $book): int
+    {
+        if (! $book || ! $this->consoleAllows('address_book')) {
+            return 0;
+        }
+
+        $permission = $book->permissionFor(auth()->user());
         if (! $this->consoleAllows('address_book', 'rw')) {
             $permission = min($permission, AddressBookRule::PERM_READ);
         }
@@ -570,7 +585,7 @@ class AddressBookManager extends Component
     {
         $book = $this->book();
 
-        if (! $book || $this->permission() < $required) {
+        if ($this->effectivePermission($book) < $required) {
             return null;
         }
 
@@ -584,6 +599,7 @@ class AddressBookManager extends Component
 
     public function render()
     {
+        $this->authorizeConsole('address_book');
         $allBooks = self::orderedBooks()
             ->with('owner')
             ->withCount(['entries', 'tags'])
@@ -597,7 +613,11 @@ class AddressBookManager extends Component
 
         $books = $this->tab === 'personal' ? $personalBooks : $sharedBooks;
 
-        $book = $this->book()?->load('owner');
+        $book = $allBooks->find($this->selectedBookId);
+        $permission = $this->effectivePermission($book);
+        if ($permission < AddressBookRule::PERM_READ) {
+            $book = null;
+        }
         $tags = $book ? $book->tags()->orderBy('name')->get() : collect();
         // Entries carry the machine name and platform the client reported, so the
         // filter matches those as well as the id — an entry with no alias is just
@@ -617,9 +637,6 @@ class AddressBookManager extends Component
                 ->paginate(15)
             : null;
 
-        // Effective tier of the current user on the selected book (PLAN B4) —
-        // drives which action buttons render.
-        $permission = $this->permission();
         $share = $book && ! $book->is_personal && $permission >= AddressBookRule::PERM_FULL;
         $actor = auth()->user();
 

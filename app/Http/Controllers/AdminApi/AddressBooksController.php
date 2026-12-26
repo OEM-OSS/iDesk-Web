@@ -22,9 +22,6 @@ class AddressBooksController extends AdminApiController
     {
         $actor = $this->token($request)->user;
         $books = AddressBook::visibleTo($actor)
-            ->where(fn ($q) => $q->where('is_personal', false)
-                ->orWhere('owner_user_id', $actor->id)
-                ->when($actor->is_admin, fn ($books) => $books->orWhereDoesntHave('owner')))
             ->with('owner')
             ->withCount(['entries', 'tags', 'rules' => fn ($q) => $q->visibleTo($actor)])
             ->when($request->filled('name'), fn ($q) => $q

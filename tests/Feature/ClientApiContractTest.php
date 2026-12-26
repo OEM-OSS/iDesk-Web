@@ -325,6 +325,64 @@ it('lists tags as a bare array with color always an int (spec §25.14)', functio
     expect($tags)->toBe([['name' => 'work', 'color' => 4278238420]]);
 });
 
+it('validates new tag names by Unicode character on add and rename using the client error envelope', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $guid = $book->guid;
+    $name = str_repeat('签', 64);
+    $renamed = str_repeat('🧭', 64);
+    $this->postJson("/api/ab/tag/add/$guid", ['name' => $name, 'color' => 42], $headers)
+        ->assertOk()->assertContent('');
+    $tag = $book->tags()->sole();
+
+    foreach ([$name.'签', $renamed.'x', '', '   ', null, 0, ['nested']] as $invalid) {
+        $this->postJson("/api/ab/tag/add/$guid", ['name' => $invalid], $headers)
+            ->assertOk()->assertJsonStructure(['error']);
+        $this->putJson("/api/ab/tag/rename/$guid", ['old' => $name, 'new' => $invalid], $headers)
+            ->assertOk()->assertJsonStructure(['error']);
+    }
+    expect($book->tags()->sole()->name)->toBe($name);
+
+    $this->putJson("/api/ab/tag/rename/$guid", ['old' => $name, 'new' => $renamed], $headers)
+        ->assertOk()->assertContent('');
+    expect($tag->fresh()->name)->toBe($renamed);
+});
+
+it('keeps tag add retries idempotent and rejects conflicting renames within the same book', function () {
+    [$book, $headers] = sharedBookWithTier(AddressBookRule::PERM_FULL);
+    $guid = $book->guid;
+    $this->postJson("/api/ab/tag/add/$guid", ['name' => 'work', 'color' => 42], $headers)
+        ->assertOk()->assertContent('');
+    expect($book->tags()->sole()->color)->toBe(0);
+
+    $book->tags()->create(['name' => 'other']);
+    $this->putJson("/api/ab/tag/rename/$guid", ['old' => 'work', 'new' => 'other'], $headers)
+        ->assertOk()->assertExactJson(['error' => 'Tag already exists']);
+    expect($book->tags()->orderBy('name')->pluck('name')->all())->toBe(['other', 'work']);
+});
+
+it('updates and deletes a tag named zero without dropping it or disturbing other tags', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $guid = $book->guid;
+    $keep = $book->tags()->create(['name' => 'keep']);
+    $this->postJson("/api/ab/tag/add/$guid", ['name' => '0'], $headers)->assertOk()->assertContent('');
+    $this->putJson("/api/ab/tag/update/$guid", ['name' => '0', 'color' => 17], $headers)
+        ->assertOk()->assertContent('');
+    $zero = $book->tags()->where('name', '0')->firstOrFail();
+    expect($zero->color)->toBe(17);
+    $entry = $book->entries()->create(['rustdesk_id' => '42', 'tag_ids' => [$zero->id, $keep->id]]);
+
+    $this->deleteJson("/api/ab/tag/$guid", ['0', ['invalid']], $headers)
+        ->assertOk()->assertJsonStructure(['error']);
+    expect($book->tags()->count())->toBe(2);
+    $this->deleteJson("/api/ab/tag/$guid", ['0'], $headers)->assertOk()->assertContent('');
+    expect($book->tags()->sole()->id)->toBe($keep->id)
+        ->and($entry->fresh()->tag_ids)->toBe([$keep->id]);
+});
+
 it('serializes peers with forceAlwaysRelay as a STRING (spec §25.15)', function () {
     $user = apiUser();
     $headers = bearerFor($user);

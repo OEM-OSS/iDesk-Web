@@ -191,6 +191,18 @@ it('localizes tag validation errors and accepts a 64-character name', function (
     ['en', 'The tag name field must not be greater than 64 characters.', 'The tag colour field format is invalid.'],
 ]);
 
+it('checks tag uniqueness after trimming the submitted name', function () {
+    $book = AddressBook::personalFor($this->user);
+    $book->tags()->create(['name' => 'work']);
+
+    Livewire::actingAs($this->user)->test(AddressBookManager::class)
+        ->call('openAddTag')
+        ->set('tagName', '  work  ')
+        ->call('addTag')
+        ->assertHasErrors(['tagName' => 'unique']);
+    expect($book->tags()->count())->toBe(1);
+});
+
 it('round-trips tag colors between hex and u32 ARGB', function () {
     // hex → u32: opaque alpha ORed in
     expect(AddressBookManager::hexToColor('#2196F3'))->toBe(0xFF2196F3)

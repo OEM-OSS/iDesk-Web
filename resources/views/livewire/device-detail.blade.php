@@ -558,7 +558,7 @@
                                     <select id="dd-ab-book" class="form-select @error('abBookId') is-invalid @enderror" wire:model="abBookId">
                                         <option value="0">{{ __('devices.choose') }}</option>
                                         @foreach ($addableBooks as $book)
-                                            <option value="{{ $book->id }}">{{ $book->name }}{{ $book->is_personal ? ' (personal)' : '' }}</option>
+                                            <option value="{{ $book->id }}">{{ $book->displayName() }}{{ $book->is_personal ? ' ('.__('address_books.personal').')' : '' }}</option>
                                         @endforeach
                                     </select>
                                     <button type="submit" class="btn btn-sm btn-primary">{{ __('common.add') }}</button>
@@ -575,9 +575,9 @@
                                 <i class="ri-contacts-book-2-line me-1"></i>{{ $book->is_personal ? ($book->owner?->username ? __('address_books.owners_personal', ['name' => $book->owner->username]) : __('address_books.personal')) : $book->name }}
                                 @if (in_array($book->id, $writableBookIds, true))
                                     <a href="javascript:void(0);" class="text-secondary ms-1" title="{{ __('devices.remove_from_this_address_book') }}"
-                                       aria-label="{{ __('devices.remove_from_book', ['book' => $book->name]) }}"
+                                       aria-label="{{ __('devices.remove_from_book', ['book' => $book->displayName()]) }}"
                                        wire:click="removeFromBook({{ $book->id }})"
-                                       wire:confirm="{{ __('devices.remove_this_device_from_book', ['book' => $book->name]) }}"><i class="ri-close-line"></i></a>
+                                       wire:confirm="{{ __('devices.remove_this_device_from_book', ['book' => $book->displayName()]) }}"><i class="ri-close-line"></i></a>
                                 @endif
                             </span>
                         @empty

@@ -236,7 +236,9 @@ class SettingsPage extends Component
         // leak it to a view-only role.
         $this->authorizeConsole('setting', 'r');
 
-        $this->idServer = Setting::server('id_server');
+        // Only an explicit override belongs in the form. Saving another tab
+        // must not pin the ID server inherited from IDESK_ID_SERVER or APP_URL.
+        $this->idServer = trim((string) Setting::get('id_server'));
         $this->relayServer = Setting::server('relay_server');
         $this->publicKey = Setting::server('public_key');
         $this->onlineWindow = (int) (Setting::get('online_window', (string) config('idesk.online_window')) ?: 60);
@@ -501,7 +503,8 @@ class SettingsPage extends Component
         $this->relayServers = $relays;
         Setting::put('relay_servers', json_encode($relays));
 
-        Setting::put('id_server', trim($this->idServer));
+        $this->idServer = trim($this->idServer);
+        Setting::put('id_server', $this->idServer);
         // The field shows the environment's address until one is saved. Left
         // as it was, it stays unsaved: the bundled ID server hands a saved
         // address to clients (#181), and a copy of the environment's would go
@@ -813,6 +816,8 @@ class SettingsPage extends Component
 
         return view('livewire.settings-page', [
             'apiUrl' => rtrim(config('app.url'), '/'),
+            'defaultIdServer' => trim((string) config('idesk.id_server')),
+            'effectiveIdServer' => Setting::server('id_server'),
             'serverLink' => ServerLink::status(),
             // Older consoles stored these defaults when any settings tab was saved.
             // Show the operator what is active without silently rewriting either value.

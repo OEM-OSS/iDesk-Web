@@ -127,9 +127,9 @@
                                 <dt class="fw-normal">
                                     <i class="ri-contacts-book-2-line me-1"></i>
                                     @if ($book->viewer_can_open)
-                                        <a href="{{ route('address-books') }}?selectedBookId={{ $book->id }}" class="rd-cell-link">{{ $book->name }}</a>
+                                        <a href="{{ route('address-books') }}?selectedBookId={{ $book->id }}" class="rd-cell-link">{{ $book->displayName() }}</a>
                                     @else
-                                        {{ $book->name }}
+                                        {{ $book->displayName() }}
                                     @endif
                                     <span class="text-muted">· {{ $book->is_personal ? __('users.book_kind_personal') : __('users.book_kind_shared') }}</span>
                                 </dt>

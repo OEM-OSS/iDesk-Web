@@ -84,7 +84,7 @@
                             <form wire:submit="save">
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.id_server_hbbs') }}</label>
-                                    <input type="text" class="form-control" wire:model="idServer" placeholder="{{ __('settings.e_g_hbbs_example_com') }}">
+                                    <input type="text" class="form-control" wire:model="idServer" placeholder="{{ $defaultIdServer ?: __('settings.e_g_hbbs_example_com') }}">
                                     <div class="form-text">{{ __('settings.host_port_of_rendezvous_server') }}</div>
                                 </div>
                                 <div class="mb-3">
@@ -362,7 +362,7 @@
 
                             <label class="form-label fs-13 text-muted mb-0">{{ __('settings.id_server') }}</label>
                             <div class="input-group input-group-sm mb-2">
-                                <input type="text" class="form-control rd-mono" readonly value="{{ $idServer }}">
+                                <input type="text" class="form-control rd-mono" readonly value="{{ $effectiveIdServer }}">
                                 <button class="btn btn-light" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line"></i></button>
                             </div>
 

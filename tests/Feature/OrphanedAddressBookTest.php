@@ -3,6 +3,7 @@
 use App\Livewire\AddressBookManager;
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
+use App\Models\AddressBookRule;
 use App\Models\User;
 use Livewire\Livewire;
 
@@ -66,6 +67,71 @@ it('still keeps a live user\'s personal book private from admins', function () {
 
     expect($book->isOrphaned())->toBeFalse()
         ->and($book->permissionFor($admin))->toBe(0);
+});
+
+it('lists only the admin’s own personal book and orphans alongside shared books', function () {
+    $admin = User::factory()->admin()->create();
+    $owner = User::factory()->create();
+    $own = AddressBook::personalFor($admin);
+    $private = AddressBook::personalFor($owner);
+    $private->rules()->create(['subject_type' => 'everyone', 'permission' => AddressBookRule::PERM_FULL]);
+    AddressBook::personalFor(User::factory()->create(['is_active' => false]));
+    $orphan = AddressBook::create(['name' => 'Orphan', 'owner_user_id' => 999999, 'is_personal' => true]);
+    $shared = AddressBook::create(['name' => 'Team', 'owner_user_id' => $owner->id, 'is_personal' => false]);
+
+    expect(AddressBook::visibleTo($admin)->orderBy('id')->pluck('id')->all())
+        ->toBe([$own->id, $orphan->id, $shared->id])
+        ->and(AddressBook::visibleTo($owner)->orderBy('id')->pluck('id')->all())
+        ->toBe([$private->id, $shared->id]);
+});
+
+it('keeps personal book details out of deep links, selections and the edit form', function () {
+    $admin = User::factory()->admin()->create();
+    $own = AddressBook::personalFor($admin);
+    $private = AddressBook::personalFor(User::factory()->create());
+    $private->update(['name' => 'Private contacts']);
+    $private->tags()->create(['name' => 'Private tag']);
+    $entry = $private->entries()->create(['rustdesk_id' => '987654321', 'alias' => 'Private entry']);
+
+    Livewire::actingAs($admin)->withQueryParams(['selectedBookId' => $private->id])
+        ->test(AddressBookManager::class)
+        ->assertSet('selectedBookId', $own->id)
+        ->assertViewHas('personalCount', 1)
+        ->assertDontSee('Private contacts')
+        ->assertDontSee('Private tag')
+        ->assertDontSee('Private entry')
+        ->call('selectBook', $private->id)
+        ->assertSet('selectedBookId', 0)
+        ->assertViewHas('permission', 0)
+        ->assertDontSee('Private entry')
+        ->set('selectedBookId', $private->id)
+        ->assertSet('selectedBookId', 0)
+        ->assertDontSee('Private tag');
+
+    // The action must enforce access even without the selection hooks.
+    $component = app(AddressBookManager::class);
+    $component->selectedBookId = $private->id;
+    $component->openEditEntry($entry->id);
+    expect($component->entryId)->toBeNull()
+        ->and($component->entryAlias)->toBe('')
+        ->and($component->modal)->toBeNull();
+});
+
+it('stops rendering a selected shared book when its last read grant is lost', function () {
+    $member = User::factory()->create();
+    $shared = AddressBook::create(['name' => 'Team', 'owner_user_id' => User::factory()->create()->id]);
+    $rule = $shared->rules()->create(['subject_type' => 'everyone', 'permission' => AddressBookRule::PERM_READ]);
+    $shared->entries()->create(['rustdesk_id' => '987654321', 'alias' => 'Shared entry']);
+
+    $screen = Livewire::actingAs($member)->test(AddressBookManager::class)
+        ->call('selectBook', $shared->id)
+        ->assertSee('Shared entry');
+
+    $rule->update(['permission' => 0]);
+    $screen->call('$refresh')
+        ->assertViewHas('permission', 0)
+        ->assertViewHas('sharedCount', 0)
+        ->assertDontSee('Shared entry');
 });
 
 it('allows an admin to delete an orphaned book from the console', function () {

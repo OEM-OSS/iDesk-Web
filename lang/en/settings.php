@@ -76,7 +76,7 @@ return [
     'email_footer' => 'Email footer',
     'email_footer_help' => 'Shown at the bottom of every email. Leave blank to show the console address.',
     'geo_tag' => 'Geo tag',
-    'host_port_of_rendezvous_server' => 'Host:port of the rendezvous server clients register with.',
+    'host_port_of_rendezvous_server' => 'Enter the host and port clients register with. Leave blank to use the server from IDESK_ID_SERVER or APP_URL.',
     'id_server' => 'ID Server',
     'id_server_hbbs' => 'ID Server (idesk-hbbs)',
     'id_server_link_note' => 'ID server link: :note',

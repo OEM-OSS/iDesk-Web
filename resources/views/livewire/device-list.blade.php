@@ -562,7 +562,7 @@
                                 <option value="0">{{ __('devices.choose') }}</option>
                                 @foreach ($books as $book)
                                     <option value="{{ $book->id }}">
-                                        {{ $book->name }}{{ $book->is_personal ? ' (personal)' : '' }}
+                                        {{ $book->displayName() }}{{ $book->is_personal ? ' ('.__('address_books.personal').')' : '' }}
                                     </option>
                                 @endforeach
                             </select>

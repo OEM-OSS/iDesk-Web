@@ -1,7 +1,5 @@
 @php
     use App\Livewire\AddressBookManager as ABM;
-    // Every personal book is created with this default name — hide it and show the owner instead.
-    $isDefaultBookName = fn ($b) => strcasecmp(trim($b->name), 'My address book') === 0;
 @endphp
 <div>
     <div class="row g-3">
@@ -34,7 +32,7 @@
                         @foreach ($books as $b)
                             <option value="{{ $b->id }}">
                                 @if ($tab === 'personal')
-                                    {{ $b->owner?->username ?? 'unknown' }}{{ $isDefaultBookName($b) ? '' : ' — '.$b->name }}
+                                    {{ $b->owner?->username ?? __('common.unknown') }}{{ $b->hasDefaultPersonalName() ? '' : ' — '.$b->name }}
                                 @else
                                     {{ $b->name }} ({{ $b->owner?->username ?? '?' }})
                                 @endif
@@ -67,7 +65,7 @@
                            class="list-group-item list-group-item-action {{ $b->id === $selectedBookId ? 'active' : '' }}">
                             <span class="rd-cell-title text-truncate">
                                 @if ($tab === 'personal')
-                                    <i class="ri-user-line me-1"></i>{{ $b->owner?->username ?? 'unknown' }}
+                                    <i class="ri-user-line me-1"></i>{{ $b->owner?->username ?? __('common.unknown') }}
                                 @else
                                     <i class="ri-contacts-book-2-line me-1"></i>{{ $b->name }}
                                 @endif
@@ -77,9 +75,9 @@
                                  hard-coded grey here would flatten the selection. --}}
                             <small class="rd-cell-sub">
                                 @if ($tab === 'personal')
-                                    @unless ($isDefaultBookName($b)) {{ $b->name }} · @endunless
+                                    @unless ($b->hasDefaultPersonalName()) {{ $b->name }} · @endunless
                                 @else
-                                    {{ $b->owner?->username ?? 'unknown' }} ·
+                                    {{ $b->owner?->username ?? __('common.unknown') }} ·
                                 @endif
                                 {{ trans_choice('common.count_entries', $b->entries_count) }} ·
                                 {{ trans_choice('common.count_tags', $b->tags_count) }}
@@ -105,7 +103,7 @@
                         <div class="card-header d-flex justify-content-between align-items-start flex-wrap gap-2">
                             <div>
                                 <h4 class="header-title d-flex align-items-center gap-2 flex-wrap">
-                                    {{ $book->name }}
+                                    {{ $book->displayName() }}
                                     @if ($book->is_personal && $book->isOrphaned())
                                         {{-- Its owner was deleted, so nobody can read it. Named
                                              rather than left as "Personal / unknown", which gave
@@ -118,7 +116,7 @@
                                     @endif
                                 </h4>
                                 <p class="rd-card-sub mb-0">
-                                    <i class="ri-user-line me-1"></i>{{ $book->owner?->username ?? 'unknown' }}
+                                    <i class="ri-user-line me-1"></i>{{ $book->owner?->username ?? __('common.unknown') }}
                                     @if ($book->note)
                                         <span class="ms-2">{{ $book->note }}</span>
                                     @endif
@@ -149,7 +147,7 @@
                                 </div>
                             @elseif (! $book->is_personal)
                                 <span class="badge bg-secondary-subtle text-secondary align-self-start">
-                                    {{ $permission >= 2 ? 'Read/Write' : __('address_books.read_only') }}
+                                    {{ $permission >= 2 ? __('api_tokens.read_write') : __('address_books.read_only') }}
                                 </span>
                             @endif
                         </div>

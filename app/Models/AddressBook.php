@@ -16,6 +16,8 @@ use Illuminate\Support\Str;
 #[Hidden(['default_password_enc'])]
 class AddressBook extends Model
 {
+    private const PERSONAL_NAME = 'My address book';
+
     protected static function booted(): void
     {
         static::creating(function (self $ab) {
@@ -54,8 +56,19 @@ class AddressBook extends Model
     {
         return static::firstOrCreate(
             ['owner_user_id' => $user->id, 'is_personal' => true],
-            ['name' => 'My address book'],
+            ['name' => self::PERSONAL_NAME],
         );
+    }
+
+    public function hasDefaultPersonalName(): bool
+    {
+        return $this->is_personal && $this->name === self::PERSONAL_NAME;
+    }
+
+    /** The stored name also goes to clients and must not depend on the console locale. */
+    public function displayName(): string
+    {
+        return $this->hasDefaultPersonalName() ? __('address_books.my_address_book') : $this->name;
     }
 
     /**
@@ -121,14 +134,16 @@ class AddressBook extends Model
             ->max('permission');
     }
 
-    /**
-     * Books a console user may see. Admins: all. Non-admins: books they own
-     * plus shared books granted via a rule (everyone / this user / their group).
-     */
+    /** List only books with at least read access under permissionFor(). */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         if ($user->is_admin) {
-            return $query;
+            // A disabled account still owns its private book. Only a missing
+            // owner makes the book available to an admin for cleanup.
+            return $query->where(fn (Builder $q) => $q
+                ->where('is_personal', false)
+                ->orWhere('owner_user_id', $user->id)
+                ->orWhereDoesntHave('owner'));
         }
 
         $groupIds = $user->groups()->pluck('user_groups.id')->all();
@@ -138,9 +153,12 @@ class AddressBook extends Model
                 ->orWhere(fn (Builder $q) => $q
                     ->where('is_personal', false)
                     ->whereHas('rules', fn (Builder $r) => $r
-                        ->where('subject_type', 'everyone')
-                        ->orWhere(fn ($r) => $r->where('subject_type', 'user')->where('subject_id', $user->id))
-                        ->orWhere(fn ($r) => $r->where('subject_type', 'group')->whereIn('subject_id', $groupIds))
+                        ->where('permission', '>=', AddressBookRule::PERM_READ)
+                        ->where(fn (Builder $subjects) => $subjects
+                            ->where('subject_type', 'everyone')
+                            ->orWhere(fn ($r) => $r->where('subject_type', 'user')->where('subject_id', $user->id))
+                            ->orWhere(fn ($r) => $r->where('subject_type', 'group')->whereIn('subject_id', $groupIds))
+                        )
                     )
                 );
         });
