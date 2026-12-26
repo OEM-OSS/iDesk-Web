@@ -539,7 +539,7 @@
         </div>
     @endif
 
-    @if ($modal === 'addRule')
+    @if ($modal === 'addRule' && $book && ! $book->is_personal && $canManage)
         <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">

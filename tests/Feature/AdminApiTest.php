@@ -393,6 +393,13 @@ it('CRUDs address books, peers, tags and rules (happy) and denies without rw', f
         ->assertOk()->assertJsonPath('data.0.color', '#FF0000');
     $this->postJson("/api/v1/address-books/{$abId}/tags", ['name' => 'bad', 'color' => 'red'], apiHeaders($rw))
         ->assertUnprocessable();
+    $tags = "/api/v1/address-books/{$abId}/tags";
+    $tagId = Tag::where('address_book_id', $abId)->value('id');
+    $tooLong = ['name' => str_repeat('界', 65)];
+    $this->postJson($tags, $tooLong, apiHeaders($rw))->assertUnprocessable();
+    $this->postJson($tags, ['name' => 'prod'], apiHeaders($rw))->assertUnprocessable();
+    $this->putJson("$tags/$tagId", $tooLong, apiHeaders($rw))->assertUnprocessable();
+    $this->putJson("$tags/$tagId", ['name' => 'prod'], apiHeaders($rw))->assertOk();
 
     // rule
     $this->postJson("/api/v1/address-books/{$abId}/rules", [
@@ -409,6 +416,28 @@ it('CRUDs address books, peers, tags and rules (happy) and denies without rw', f
     $this->postJson("/api/v1/address-books/{$abId}/peers", [
         'rustdesk_id' => '111',
     ], apiHeaders($r))->assertForbidden();
+});
+
+it('keeps delegated rule listing, creation and partial changes inside the same directory scope', function () {
+    $rights = ['token' => 'rw', 'address_book' => 'rw'];
+    $role = Role::create(['name' => 'Share books', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'rw'], $actor));
+    $book = AddressBook::create(['name' => 'Scoped', 'owner_user_id' => $actor->id]);
+    $hidden = User::factory()->create();
+    $outside = ['subject_type' => 'user', 'subject_id' => $hidden->id, 'permission' => AddressBookRule::PERM_READ];
+    $existing = $book->rules()->create($outside);
+    $url = "/api/v1/address-books/{$book->id}/rules";
+
+    $this->getJson($url, $headers)->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson($url, $outside, $headers)->assertUnprocessable();
+    $this->deleteJson($url.'/'.$existing->id, [], $headers)->assertNotFound();
+    $id = $this->postJson($url, ['subject_id' => $actor->id] + $outside, $headers)
+        ->assertCreated()->json('data.id');
+    $this->putJson($url.'/'.$id, ['subject_id' => $hidden->id], $headers)->assertUnprocessable();
+    $this->putJson($url.'/'.$id, ['permission' => AddressBookRule::PERM_READ_WRITE], $headers)->assertOk();
+    $this->getJson($url, $headers)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.subject_id', $actor->id);
+    expect($book->rules()->count())->toBe(2);
 });
 
 // ------------------------------------------------------------- audits -------
