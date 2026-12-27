@@ -16,6 +16,8 @@ class RelayNodeMigration
     /** Runs in the restore transaction. Presence in the manifest matters even for zero rows. */
     public function restore(bool $hasNodes, int $oldVersion): void
     {
+        // Never trust a cache namespace from an archive, even on this same host.
+        Setting::put('relay_runtime_epoch', (string) \Illuminate\Support\Str::uuid());
         DB::table('relay_nodes')->update(RelayNode::RESET);
         if (! $hasNodes) {
             Setting::whereIn('key', [RelayPool::VERSION, RelayPool::MANAGED, RelayPool::WEB,

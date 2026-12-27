@@ -12,6 +12,7 @@ use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\OidcController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\RelayNodeEventsController;
 use App\Http\Controllers\ShareController;
 use App\Http\Controllers\WebClientPageController;
 use App\Http\Controllers\WebClientPasswordController;
@@ -160,6 +161,9 @@ Route::middleware('auth')->group(function () {
         ->middleware('console-can:setting,r');
     Route::view('/relay-nodes', 'relay-nodes.index')->name('relay-nodes')
         ->middleware('console-can:setting,r');
+    Route::get('/relay-nodes/{node}/events', RelayNodeEventsController::class)
+        ->whereNumber('node')->middleware(['console-can:setting,r', 'console-can:audit,rw'])
+        ->name('relay-nodes.events');
 
     // A backup archive carries the APP_KEY and every secret the database
     // holds, so fetching one is a Manage action, not a View one.

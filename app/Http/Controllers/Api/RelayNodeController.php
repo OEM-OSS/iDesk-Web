@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\RelayNode;
 use App\Services\RelayNodeManager;
 use App\Services\RelayPool;
+use App\Services\RelayRuntime;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class RelayNodeController extends Controller
@@ -38,15 +40,25 @@ class RelayNodeController extends Controller
             || (int) $data['ws_listen_port'] !== $node->listen_port + 2
             || ($node->listen_host && inet_pton($data['listen_host']) !== inet_pton($node->listen_host)), 422);
 
+        $boot = $request->header('X-IDesk-Boot-Id');
+        if ($boot !== null || $request->header('X-IDesk-Heartbeat-Capability') === '1') {
+            abort_unless(is_string($boot) && Str::isUuid($boot)
+                && $boot !== '00000000-0000-0000-0000-000000000000', 422);
+        }
         $credential->instance_uid = $instance;
+        $credential->boot_id = $boot;
         $credential->save();
         $node->registered_at ??= now();
         $node->offered_version = $node->config_version;
         $node->server_version = $data['version'];
         $node->save();
+        if ($boot !== null) {
+            app(RelayRuntime::class)->registered($node);
+        }
 
         // The configuration GET after binding both sockets confirms admission.
-        return response()->json($manager->configuration($node))->header('Cache-Control', 'private, no-store');
+        return response()->json($manager->configuration($node))
+            ->header('Cache-Control', 'private, no-store')->header('X-IDesk-Heartbeat', '1');
     }
 
     public function config(Request $request, RelayNodeManager $manager, RelayPool $pool): Response
@@ -90,6 +102,6 @@ class RelayNodeController extends Controller
             $response->isNotModified($request);
         }
 
-        return $response;
+        return $response->header('X-IDesk-Heartbeat', '1');
     }
 }

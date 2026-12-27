@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Support\Label;
 use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\ConsoleAudit;
+use App\Services\RelayAlerts;
 use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Url;
@@ -76,6 +77,10 @@ class ConsoleAuditList extends Component
         'group.delete' => 'Group deleted',
         'logs.prune' => 'Logs pruned',
         'relay.create' => 'Relay node created',
+        ...RelayAlerts::EVENTS,
+        'relay.drain_started' => 'Relay drain started',
+        'relay.drain_cancelled' => 'Relay drain cancelled',
+        'relay.scheduling' => 'Relay capacity scheduling changed',
         'relay.delete' => 'Relay node deleted',
         'relay.disable' => 'Relay node disabled',
         'relay.enable' => 'Relay node enabled',

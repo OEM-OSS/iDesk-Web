@@ -37,8 +37,8 @@
                 <input id="node-ws" class="form-control rd-mono" wire:model="form.ws_url" placeholder="wss://relay.example.com/ws/relay">
                 <div class="form-text">{{ __('relays.ws_help') }}</div>
             </div>
-            @foreach (['native_enabled', 'native_ws_enabled'] as $field)
-                <div class="col-md-6">
+            @foreach (['native_enabled', 'native_ws_enabled', 'wss_probe_enabled'] as $field)
+                <div class="col-md-4">
                     <label class="form-check form-switch">
                         <input type="checkbox" class="form-check-input" role="switch" wire:model="form.{{ $field }}">
                         <span class="form-check-label">{{ $fields[$field] }}</span>
@@ -47,6 +47,20 @@
             @endforeach
         </div>
         @if ($kind !== 'legacy')
+            <fieldset class="mt-4">
+                <legend class="fs-15 fw-semibold">{{ __('relays.capacity') }}</legend>
+                <div class="row g-3">
+                    @foreach (['capacity_mbps', 'capacity_pairs', 'warn_pct', 'recover_pct'] as $field)
+                        <div class="col-sm-6 col-lg-3">
+                            <label class="form-label" for="node-{{ $field }}">{{ $fields[$field] }}</label>
+                            <input class="form-control" type="number" id="node-{{ $field }}" wire:model="form.{{ $field }}"
+                                   min="{{ $field === 'warn_pct' ? 2 : 1 }}" max="{{ ['warn_pct' => 100, 'recover_pct' => 99][$field] ?? 2147483647 }}"
+                                   @required(str_ends_with($field, '_pct'))>
+                        </div>
+                    @endforeach
+                </div>
+                <div class="form-text">{{ __('relays.capacity_help') }}</div>
+            </fieldset>
             <fieldset class="mt-4">
                 <legend class="fs-15 fw-semibold">{{ __('settings.relay_bandwidth') }}</legend>
                 <div class="row g-3">

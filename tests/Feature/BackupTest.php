@@ -724,11 +724,16 @@ it('excludes node credentials, invalidates bindings and restores history under a
     $manager = app(RelayNodeManager::class);
     [$node, $token] = $manager->create(['name' => 'B', 'advertise_host' => 'b.example']);
     $node->update(['applied_version' => 1, 'registered_at' => now(), 'last_error' => 'unavailable']);
+    $manager->drain($node, true);
+    $node->refresh()->update(['capacity_pairs' => 42, 'warn_pct' => 85, 'recover_pct' => 65]);
+    Setting::put('relay_runtime_epoch', 'before-backup');
+    \App\Services\ServerLink::recordPull('previous-server');
     RelaySession::create(['uuid' => 'before-restore', 'rustdesk_id' => '123', 'relay_node_id' => $node->id]);
     $service = app(BackupService::class);
     $backup = $service->create();
     $tar = new PharData($backup['path']);
     expect($backup['manifest']['tables'])->not->toHaveKey('relay_node_credentials')
+        ->and(gzdecode($tar['db/settings.ndjson.gz']->getContent()))->not->toContain('relay_runtime_epoch')
         ->and(isset($tar['db/relay_node_credentials.ndjson.gz']))->toBeFalse()
         ->and(gzdecode($tar['db/relay_nodes.ndjson.gz']->getContent()))->not->toContain($token, hash('sha256', $token));
     $manager->issue($node);
@@ -737,6 +742,10 @@ it('excludes node credentials, invalidates bindings and restores history under a
     expect(RelayNodeCredential::count())->toBe(0)
         ->and((int) Setting::get(RelayPool::VERSION))->toBeGreaterThan($version)
         ->and($node->refresh()->applied_version)->toBeNull()
+        ->and($node->draining)->toBeTrue()->and($node->capacity_pairs)->toBe(42)
+        ->and($node->warn_pct)->toBe(85)->and($node->recover_pct)->toBe(65)
+        ->and(Setting::get('relay_runtime_epoch'))->not->toBeNull()->not->toBe('before-backup')
+        ->and(\App\Services\ServerLink::status()['last_pull_at'])->toBeNull()
         ->and($node->registered_at)->toBeNull()->and($node->last_error)->toBeNull()
         ->and(RelaySession::sole()->relayNode->node_uid)->toBe($node->node_uid);
 });

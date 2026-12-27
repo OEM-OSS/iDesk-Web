@@ -16,6 +16,9 @@ abstract class TestCase extends BaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Runtime data is isolated per test just like the default array cache.
+        config(['cache.stores.relay_runtime' => ['driver' => 'array']]);
+        $this->app['cache']->forgetDriver('relay_runtime');
 
         $down = new class implements IdServerConsole, RelayConsole
         {

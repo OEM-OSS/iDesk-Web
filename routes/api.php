@@ -13,6 +13,8 @@ use App\Http\Controllers\Api\ClientOidcController;
 use App\Http\Controllers\Api\GroupTabController;
 use App\Http\Controllers\Api\ServerLinkController;
 use App\Http\Controllers\Api\RelayNodeController;
+use App\Http\Controllers\Api\RelayHeartbeatController;
+use App\Http\Middleware\VerifyRelayHeartbeat;
 use App\Http\Middleware\VerifyRelayNode;
 use App\Http\Controllers\Api\SyncController;
 use App\Http\Middleware\VerifyServerSecret;
@@ -105,16 +107,18 @@ Route::middleware('auth:client')->group(function () {
 | reports LAN addresses, hbbr reports the sessions it relays.
 | Bearer = IDESK_SERVER_SECRET. Spec: docs/server-link.md.
 */
+// Separate read-only authentication, no default database-backed throttle.
+Route::post('/relay-node/heartbeat', RelayHeartbeatController::class)->middleware(VerifyRelayHeartbeat::class);
 Route::prefix('relay-node')->middleware(VerifyRelayNode::class)->group(function () {
     Route::post('/register', [RelayNodeController::class, 'register']);
     Route::get('/config', [RelayNodeController::class, 'config']);
     Route::post('/relay-sessions', [ServerLinkController::class, 'relaySessions']);
 });
 
+Route::get('/server/policy', [ServerLinkController::class, 'policy'])->middleware(VerifyServerSecret::class);
 Route::middleware([VerifyServerSecret::class, 'throttle:600,1,server-link'])
     ->prefix('server')
     ->group(function () {
-        Route::get('/policy', [ServerLinkController::class, 'policy']);
         Route::post('/local-addrs', [ServerLinkController::class, 'localAddrs']);
         Route::post('/relay-sessions', [ServerLinkController::class, 'relaySessions']);
     });

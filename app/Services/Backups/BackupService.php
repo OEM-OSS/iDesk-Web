@@ -789,7 +789,7 @@ class BackupService
             foreach ($this->tables() as $table) {
                 $query = $db->table($table);
                 if ($table === 'settings') {
-                    $query->where('key', '!=', Setting::INSTALLATION_ID);
+                    $query->whereNotIn('key', [Setting::INSTALLATION_ID, 'relay_runtime_epoch']);
                 }
                 $rows = $schema->hasColumn($table, 'id')
                     ? $query->orderBy('id')->lazyById(1000)

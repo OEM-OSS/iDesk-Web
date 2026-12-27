@@ -41,6 +41,7 @@ class AppriseNotifications
         'remote_connection.failure' => 'Repeated remote connection failure',
         'backup.completed' => 'Backup completed',
         'backup.failed' => 'Backup or off-site copy failed',
+        ...RelayAlerts::EVENTS,
     ];
 
     /**
@@ -49,6 +50,17 @@ class AppriseNotifications
      * failure. Anything unmapped, such as the settings test, is info.
      */
     public const TYPES = [
+        'relay.offline' => 'failure',
+        'relay.online' => 'success',
+        'relay.heartbeat_timeout' => 'warning',
+        'relay.heartbeat_recovered' => 'success',
+        'relay.high_load' => 'warning',
+        'relay.load_recovered' => 'success',
+        'relay.wss_down' => 'failure',
+        'relay.wss_recovered' => 'success',
+        'relay.probe_degraded' => 'warning',
+        'relay.probe_recovered' => 'success',
+        'relay.drain_completed' => 'success',
         'device.pending_approval' => 'warning',
         'device.offline' => 'info',
         'device.online' => 'success',
@@ -427,10 +439,14 @@ class AppriseNotifications
 
         if ($delivery->subject !== null && NotificationDelivery::query()
             ->where('subject', $delivery->subject)
-            ->whereIn('event', $presence ? self::PRESENCE_EVENTS : [$delivery->event])
+            ->whereIn('event', $presence ? self::PRESENCE_EVENTS : RelayAlerts::related($delivery->event))
             ->where('id', '>', $delivery->id)
             ->exists()) {
             return true;
+        }
+
+        if (str_starts_with($delivery->event, 'relay.')) {
+            return ! app(RelayAlerts::class)->current($delivery);
         }
 
         if (! $presence) {

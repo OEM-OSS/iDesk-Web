@@ -21,6 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class ServerLinkController extends Controller
 {
+    private const MAX_POLICY_BYTES = 16 * 1024 * 1024;
+
     /** Most addresses one report may carry. hbbs batches every few seconds. */
     public const MAX_ADDRS = 500;
 
@@ -35,13 +37,24 @@ class ServerLinkController extends Controller
     {
         $policy = $link->policy();
         if (isset($policy['relay_pool'])) {
-            app(RelayPool::class)->acknowledge($request, $policy['relay_pool']);
+            $pool = app(RelayPool::class);
+            $pool->acknowledge($request, $policy['relay_pool']);
+            if ($request->header('X-IDesk-Relay-Runtime') === '1') {
+                $policy['relay_runtime'] = $pool->runtime($policy['relay_pool']);
+            }
         }
         $response = response()->json($policy);
+        if (isset($policy['relay_runtime']) && strlen((string) $response->getContent()) > self::MAX_POLICY_BYTES) {
+            unset($policy['relay_runtime']);
+            $response = response()->json($policy);
+        }
         ServerLink::recordPull((string) $request->userAgent(), $request->header('X-IDesk-Policy-Interval'),
             $request->header('X-IDesk-Relay-Capability') === '1' || $request->hasHeader('X-IDesk-Relay-Applied-Version'));
         $response->setEtag(hash('sha256', (string) $response->getContent()));
-        $response->isNotModified($request);
+        // hbbs renews a live overlay only for the exact ETag it sent.
+        if ($request->header('If-None-Match') === $response->getEtag()) {
+            $response->setNotModified();
+        }
 
         return $response;
     }

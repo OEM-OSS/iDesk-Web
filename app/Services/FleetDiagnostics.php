@@ -34,6 +34,11 @@ class FleetDiagnostics
                     'published' => $summary['published'] ?? 0,
                     'reachable' => $reachable, 'available' => $reachable > 0,
                     'status' => $summary['status'] ?? 'unknown',
+                    'draining' => $summary['draining'] ?? 0,
+                    'high_load' => $summary['high_load'] ?? 0,
+                    'heartbeat_timeout' => $summary['heartbeat_timeout'] ?? 0,
+                    'web_available' => $summary['web_available'] ?? false,
+                    'probe_degraded' => $summary['probe_degraded'] ?? false,
                 ],
             ];
         }
@@ -174,11 +179,12 @@ class FleetDiagnostics
     {
         $summary = $pool->summary();
         $targets = [];
-        foreach (RelayNode::where('enabled', true)->orderBy('sort_order')->orderBy('id')->get() as $node) {
+        foreach (RelayNode::where('enabled', true)->with('credential')->orderBy('sort_order')->orderBy('id')->get() as $node) {
             if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
                 continue;
             }
-            $ok = match ($summary['probes'][$node->node_uid] ?? null) {
+            $state = app(RelayHealth::class)->status($node, $summary);
+            $ok = match ($state['tcp']) {
                 '1' => true,
                 '0' => false,
                 default => null,
@@ -188,6 +194,8 @@ class FleetDiagnostics
                 'host_label' => $this->hostLabel($node->advertise_host),
                 'bundled' => $node->kind === 'embedded', 'ok' => $ok, 'latency_ms' => null,
                 'advertised_port' => $node->advertise_port,
+                'heartbeat' => $state['heartbeat'], 'wss' => $state['wss'],
+                'drain' => $state['drain'], 'load_band' => $state['load_band'],
                 'advertised_ok' => $node->probe_host || $node->probe_port ? null : $ok,
             ];
         }

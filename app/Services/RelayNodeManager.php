@@ -26,7 +26,7 @@ class RelayNodeManager
 
         return [
             'schema' => 1, 'node_uid' => $node->node_uid, 'name' => $node->name,
-            'enabled' => $node->enabled, 'config_version' => $node->config_version,
+            'enabled' => $node->enabled && ! $node->draining, 'config_version' => $node->config_version,
             'public_key' => Setting::server('public_key'), 'relay_group' => $node->relay_group,
             'advertise' => [
                 'host' => $node->advertise_host, 'port' => $node->advertise_port,
@@ -44,11 +44,23 @@ class RelayNodeManager
             'name', 'region', 'relay_group', 'sort_order', 'note', 'advertise_host', 'advertise_port',
             'probe_host', 'probe_port', 'listen_host', 'listen_port', 'ws_url', 'native_enabled',
             'native_ws_enabled', 'limits',
+            'capacity_mbps', 'capacity_pairs', 'warn_pct', 'recover_pct', 'wss_probe_enabled',
         ])));
         $node->advertise_host = RelayAddress::host($node->advertise_host);
         $node->advertise_port ??= 21117;
         $node->probe_host = $node->probe_host ? RelayAddress::host($node->probe_host) : null;
         $node->ws_url = trim((string) $node->ws_url) ?: null;
+        if (! $node->ws_url) {
+            $node->wss_probe_enabled = false;
+        }
+        validator([
+            'capacity_mbps' => $node->capacity_mbps, 'capacity_pairs' => $node->capacity_pairs,
+            'warn_pct' => $node->warn_pct ?? 80, 'recover_pct' => $node->recover_pct ?? 70,
+        ], [
+            'capacity_mbps' => 'nullable|integer|min:1|max:2147483647',
+            'capacity_pairs' => 'nullable|integer|min:1|max:2147483647',
+            'warn_pct' => 'integer|min:2|max:100', 'recover_pct' => 'integer|min:1|lt:warn_pct',
+        ])->validate();
         $node->listen_host = $node->listen_host ?: null;
         if ($node->native_ws_enabled && RelayNodeValidation::conflictsWithId($node->advertise_port)) {
             throw ValidationException::withMessages(['advertise_port' => __('relays.id_conflict')]);
@@ -126,10 +138,20 @@ class RelayNodeManager
 
     public function enable(RelayNode $node, bool $enabled): void
     {
-        DB::transaction(function () use ($node, $enabled) {
+        $this->admission($node, 'enabled', $enabled);
+    }
+
+    public function drain(RelayNode $node, bool $draining): void
+    {
+        $this->admission($node, 'draining', $draining);
+    }
+
+    private function admission(RelayNode $node, string $field, bool $value): void
+    {
+        DB::transaction(function () use ($node, $field, $value) {
             $row = $this->locked($node);
-            if ($row->enabled !== $enabled) {
-                $row->enabled = $enabled;
+            if ($row->{$field} !== $value) {
+                $row->{$field} = $value;
                 $row->config_version++;
                 // A resumed node must acknowledge the enable before first use.
                 $row->applied_version = null;
@@ -150,7 +172,7 @@ class RelayNodeManager
             $credential->fill([
                 'token_hash' => hash('sha256', $token), 'token_prefix' => substr($token, 0, 12),
                 'generation' => (int) $credential->generation + 1, 'issued_at' => now(),
-                'instance_uid' => null, 'last_used_at' => null, 'revoked_at' => null,
+                'instance_uid' => null, 'boot_id' => null, 'last_used_at' => null, 'revoked_at' => null,
             ]);
             $row->credential()->save($credential);
             if ($row->kind === 'legacy') {
@@ -169,7 +191,7 @@ class RelayNodeManager
         DB::transaction(function () use ($node) {
             $row = $this->locked($node);
             abort_unless($row->kind === 'managed', 422);
-            $row->credential()->update(['revoked_at' => now()]);
+            $row->credential()->update(['revoked_at' => now(), 'boot_id' => null, 'instance_uid' => null]);
             $row->fill(RelayNode::RESET)->save();
             $this->pool->bump();
         });
@@ -196,7 +218,7 @@ class RelayNodeManager
             $this->pool->lock();
             if ($node) {
                 $node = $this->locked($node);
-                if (! $node->enabled || ! $node->ws_url) {
+                if (! $node->enabled || $node->draining || ! $node->ws_url) {
                     throw ValidationException::withMessages(['ws_url' => __('relays.select_web_error')]);
                 }
             }

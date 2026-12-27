@@ -12,11 +12,20 @@ wait_registered() {
                   AND n.server_version IS NOT NULL AND n.last_sync_at IS NOT NULL
                   AND c.last_used_at IS NOT NULL AND c.instance_uid IS NOT NULL");
             $q->execute([$argv[1]]);
-            exit((int) $q->fetchColumn() === 1 ? 0 : 1);
+            if ((int) $q->fetchColumn() !== 1) exit(1);
+            require "vendor/autoload.php";
+            $app = require "bootstrap/app.php";
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $node = App\Models\RelayNode::with("credential")->where("kind", $argv[1])->sole();
+            $sample = app(App\Services\RelayRuntime::class)->status($node);
+            // A pinned 3.1 hbbr never negotiates heartbeats. On 3.2 the CLI
+            // must see the sample written by FPM for this particular boot.
+            if (! $node->credential->boot_id) exit($sample["heartbeat"] === "unsupported" ? 0 : 1);
+            exit($sample["heartbeat"] === "fresh" && $sample["applied_version"] === $node->config_version ? 0 : 1);
         ' "$1"; then return 0; fi
         sleep 2
     done
-    echo "Timed out waiting for $1 registration and version acknowledgement." >&2
+    echo "Timed out waiting for $1 registration, version acknowledgement and negotiated heartbeat." >&2
     return 1
 }
 
@@ -36,6 +45,7 @@ wait_route() {
 
 check_local_relay() {
     docker exec -u www-data "$container" sh -ec '
+        test "$(stat -c %U:%G:%a /app/storage/framework/relay_runtime)" = www-data:www-data:700
         cd /data/relay-local
         test "$(stat -c %U:%G:%a .)" = www-data:www-data:700
         for file in node_token instance_uid node_snapshot.json .bootstrap.lock; do

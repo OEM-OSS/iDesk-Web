@@ -26,6 +26,9 @@ class RelayNode extends Model
             'advertise_port' => 'integer', 'listen_port' => 'integer', 'probe_port' => 'integer',
             'config_version' => 'integer', 'applied_version' => 'integer', 'offered_version' => 'integer',
             'sort_order' => 'integer',
+            'capacity_mbps' => 'integer', 'capacity_pairs' => 'integer',
+            'warn_pct' => 'integer', 'recover_pct' => 'integer',
+            'draining' => 'boolean', 'wss_probe_enabled' => 'boolean',
             'limits' => 'array', 'registered_at' => 'datetime', 'last_sync_at' => 'datetime',
         ];
     }
@@ -33,7 +36,7 @@ class RelayNode extends Model
     protected static function booted(): void
     {
         static::saving(function (self $node) {
-            $node->node_uid ??= (string) Str::uuid();
+            $node->node_uid = strtolower($node->node_uid ?? (string) Str::uuid());
             $node->advertise_host = RelayAddress::host($node->advertise_host);
             $node->advertise_port ??= 21117;
             $node->address_key = hash('sha256', $node->endpoint());

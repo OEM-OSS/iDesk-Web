@@ -165,12 +165,17 @@ class ServerLink
         $seconds = filter_var($interval, FILTER_VALIDATE_INT, [
             'options' => ['min_range' => 1, 'max_range' => 300],
         ]);
-        Cache::forever(self::PULL_CACHE_KEY, [
+        $pull = [
             'stale_after' => max(self::STALE_SECONDS, (int) $seconds + 30),
             'at' => now()->toIso8601String(),
             'agent' => mb_substr($agent, 0, 80),
             'supports_pool' => $supportsPool,
-        ]);
+        ];
+        try {
+            Cache::store('relay_runtime')->put(self::PULL_CACHE_KEY.':'.Setting::get('relay_runtime_epoch', '0'), $pull, 86400);
+        } catch (\Throwable) {
+            // Diagnostic cache failure must not suppress the access policy.
+        }
     }
 
     /**
@@ -182,7 +187,11 @@ class ServerLink
      */
     public static function status(): array
     {
-        $pull = Cache::get(self::PULL_CACHE_KEY);
+        try {
+            $pull = Cache::store('relay_runtime')->get(self::PULL_CACHE_KEY.':'.Setting::get('relay_runtime_epoch', '0'));
+        } catch (\Throwable) {
+            $pull = null;
+        }
         $at = is_array($pull) && is_string($pull['at'] ?? null) ? $pull['at'] : null;
         $window = $pull['stale_after'] ?? self::STALE_SECONDS;
         $fresh = $at !== null && Carbon::parse($at)->gt(now()->subSeconds($window));

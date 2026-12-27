@@ -127,6 +127,7 @@ it('keeps a healthy published pool healthy with an additional unregistered node'
     $health = app(FleetDiagnostics::class);
     expect($health->readiness()['relay_pool'])->toBe([
         'configured' => 2, 'enabled' => 2, 'published' => 1, 'reachable' => 1, 'available' => true, 'status' => 'healthy',
+        'draining' => 0, 'high_load' => 0, 'heartbeat_timeout' => 0, 'web_available' => false, 'probe_degraded' => false,
     ])->and(array_column($health->report()['services']['relay_server']['targets'], 'ok'))->toBe([true, null]);
     $this->artisan('idesk:relay-servers')->expectsOutput('[idesk] relay pool healthy (1/1 reachable)')->assertSuccessful();
 });
@@ -143,6 +144,7 @@ it('reports unknown with only pending nodes even after hbbs confirms the empty p
     expect($this->pool->summary()['applied_version'])->toBe($version)
         ->and($health->readiness()['relay_pool'])->toBe([
             'configured' => 1, 'enabled' => 1, 'published' => 0, 'reachable' => 0, 'available' => false, 'status' => 'unknown',
+            'draining' => 0, 'high_load' => 0, 'heartbeat_timeout' => 0, 'web_available' => false, 'probe_degraded' => false,
         ])->and($report['ok'])->toBeNull()->and($report['targets'][0]['ok'])->toBeNull();
 });
 
@@ -172,6 +174,7 @@ it('uses an ordered full bitmap on 304, invalidates it on change and keeps healt
         ->and($this->pool->webRoute()['relay_server'])->toBe('a.example:21117')
         ->and($health->readiness()['relay_pool'])->toBe([
             'configured' => 3, 'enabled' => 3, 'published' => 3, 'reachable' => 2, 'available' => true, 'status' => 'degraded',
+            'draining' => 0, 'high_load' => 0, 'heartbeat_timeout' => 0, 'web_available' => true, 'probe_degraded' => false,
         ]);
     $this->getJson($url, ['X-IDesk-Relay-Probe-Result' => '000'] + $ack)->assertStatus(304);
     $ready = $health->readiness();

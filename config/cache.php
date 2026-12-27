@@ -34,6 +34,17 @@ return [
 
     'stores' => [
 
+        // Never inherit CACHE_STORE (often database) on the heartbeat path.
+        'relay_runtime' => env('RELAY_RUNTIME_STORE') === 'redis' ? [
+            'driver' => 'redis',
+            'connection' => env('REDIS_CACHE_CONNECTION', 'cache'),
+            'lock_connection' => env('REDIS_CACHE_LOCK_CONNECTION', 'default'),
+        ] : [
+            'driver' => 'file',
+            'path' => storage_path('framework/relay_runtime'),
+            'lock_path' => storage_path('framework/relay_runtime'),
+        ],
+
         'array' => [
             'driver' => 'array',
             'serialize' => false,

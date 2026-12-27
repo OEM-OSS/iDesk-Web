@@ -78,13 +78,16 @@ final class RelayNodeValidation
                 throw ValidationException::withMessages(['form.advertise_port' => __('relays.ws_port')]);
             }
         }
-        foreach (['advertise_port', 'listen_port', 'probe_port', 'sort_order'] as $field) {
+        foreach (['advertise_port', 'listen_port', 'probe_port', 'sort_order',
+            'capacity_pairs', 'capacity_mbps', 'warn_pct', 'recover_pct'] as $field) {
             if (isset($data[$field])) {
                 $data[$field] = (int) $data[$field];
             }
         }
-        foreach (['native_enabled', 'native_ws_enabled'] as $field) {
-            $data[$field] = (bool) $data[$field];
+        foreach (['native_enabled', 'native_ws_enabled', 'wss_probe_enabled'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = (bool) $data[$field];
+            }
         }
         if (isset($data['limits'])) {
             $data['limits'] = RelayLimits::normalize($data['limits']);

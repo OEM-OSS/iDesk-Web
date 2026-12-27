@@ -78,6 +78,8 @@ class RelayNodeManager extends Component
             'listen_host' => '0.0.0.0', 'listen_port' => 21117,
             'probe_host' => '', 'probe_port' => null, 'ws_url' => '',
             'native_enabled' => true, 'native_ws_enabled' => false,
+            'capacity_mbps' => null, 'capacity_pairs' => null,
+            'warn_pct' => 80, 'recover_pct' => 70, 'wss_probe_enabled' => false,
             'limits' => RelayLimits::DEFAULTS,
         ];
     }
@@ -93,6 +95,7 @@ class RelayNodeManager extends Component
             'name', 'region', 'relay_group', 'note', 'sort_order',
             'advertise_host', 'advertise_port', 'listen_host', 'listen_port',
             'probe_host', 'probe_port', 'ws_url', 'native_enabled', 'native_ws_enabled',
+            'capacity_mbps', 'capacity_pairs', 'warn_pct', 'recover_pct', 'wss_probe_enabled',
         ]);
         $this->form['limits'] = array_replace(RelayLimits::DEFAULTS, $node->limits ?? []);
     }
@@ -145,7 +148,8 @@ class RelayNodeManager extends Component
             'form.advertise_port' => 'required|integer|between:1,65535',
             'form.probe_host' => 'nullable|string|max:255',
             'form.probe_port' => 'nullable|integer|between:1,65535',
-            'form.ws_url' => 'nullable|string|max:2048',
+            'form.ws_url' => 'required_if:form.wss_probe_enabled,true,1|nullable|string|max:2048',
+            'form.wss_probe_enabled' => 'required|boolean',
             'form.native_enabled' => 'required|boolean',
             'form.native_ws_enabled' => 'required|boolean',
         ];
@@ -154,6 +158,10 @@ class RelayNodeManager extends Component
             $rules['form.listen_port'] = 'required|integer|between:1,65533';
         }
         if ($this->kind !== 'legacy') {
+            $rules['form.capacity_mbps'] = 'nullable|integer|between:1,2147483647';
+            $rules['form.capacity_pairs'] = 'nullable|integer|between:1,2147483647';
+            $rules['form.warn_pct'] = 'required|integer|between:2,100';
+            $rules['form.recover_pct'] = 'required|integer|between:1,99|lt:form.warn_pct';
             foreach (RelayLimits::RULES as $key => $rule) {
                 $rules['form.limits.'.$key] = $rule;
             }
@@ -176,6 +184,9 @@ class RelayNodeManager extends Component
             'listen_host' => __('relays.listen_host'), 'listen_port' => __('relays.listen_port'),
             'probe_host' => __('relays.probe_host'), 'probe_port' => __('relays.probe_port'),
             'ws_url' => __('relays.ws_url'), 'note' => __('common.note'),
+            'wss_probe_enabled' => __('relays.wss_probe_enabled'),
+            'capacity_mbps' => __('relays.capacity_mbps'), 'capacity_pairs' => __('relays.capacity_pairs'),
+            'warn_pct' => __('relays.warn_pct'), 'recover_pct' => __('relays.recover_pct'),
             'native_enabled' => __('relays.native_enabled'), 'native_ws_enabled' => __('relays.native_ws_enabled'),
             'limits.single' => __('settings.relay_per_session'), 'limits.total' => __('settings.relay_total'),
             'limits.slowDown' => __('settings.relay_slow_down'), 'limits.slowAfter' => __('settings.relay_slow_after'),
@@ -190,6 +201,26 @@ class RelayNodeManager extends Component
         app(Nodes::class)->enable($node, $enabled);
         $this->audit($enabled ? 'enable' : 'disable', $node);
         $this->closePanel();
+    }
+
+    public function drain(int $id, bool $draining): void
+    {
+        $this->authorizeWrite();
+        abort_unless(app(RelayPool::class)->managed(), 409);
+        $node = RelayNode::findOrFail($id);
+        if ($node->draining !== $draining) {
+            app(Nodes::class)->drain($node, $draining);
+            $this->audit($draining ? 'drain_started' : 'drain_cancelled', $node);
+        }
+        $this->closePanel();
+    }
+
+    public function scheduling(bool $enabled): void
+    {
+        $this->authorizeWrite();
+        abort_unless(app(RelayPool::class)->managed(), 409);
+        Setting::put('relay_capacity_scheduling', $enabled ? '1' : '0');
+        ConsoleAudit::record('relay.scheduling', $enabled ? 'Enabled capacity scheduling' : 'Disabled capacity scheduling', 'relay_pool');
     }
 
     public function delete(int $id): void
@@ -264,6 +295,7 @@ class RelayNodeManager extends Component
         $migrated = $pool->migrated();
         $managed = $pool->managed();
         $summary = $migrated ? $pool->summary() : null;
+        $templates = $deployment ? app(RelayDeployment::class)->templates($deployment) : null;
 
         return view('livewire.relay-node-manager', [
             'canManage' => $canManage,
@@ -272,13 +304,7 @@ class RelayNodeManager extends Component
             'managed' => $managed,
             'review' => filled(Setting::get('relay_migration_review')),
             'summary' => $summary,
-            'status' => match ($summary['status'] ?? null) {
-                'healthy' => __('relays.healthy'),
-                'degraded' => __('relays.degraded'),
-                'unavailable' => __('relays.unavailable'),
-                'empty' => __('relays.empty'),
-                default => __('relays.unknown'),
-            },
+            'scheduling' => Setting::get('relay_capacity_scheduling', '0') === '1',
             'kinds' => ['legacy' => __('relays.legacy'), 'managed' => __('relays.managed'), 'embedded' => __('relays.embedded')],
             'fields' => $this->fields(),
             'publishCount' => $migrated && ! $managed ? count($pool->published()['nodes']) : null,
@@ -286,7 +312,8 @@ class RelayNodeManager extends Component
                 ->orderBy('sort_order')->orderBy('id')->paginate(20),
             'fingerprint' => Nodes::fingerprint(),
             'deployment' => $deployment,
-            'command' => $deployment ? app(RelayDeployment::class)->command($deployment) : null,
+            'command' => $templates['bash'] ?? null,
+            'templates' => $templates,
             'issuedToken' => $deployment ? $this->issuedToken : null,
         ]);
     }

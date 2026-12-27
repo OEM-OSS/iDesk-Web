@@ -144,12 +144,13 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=5 \
+php artisan migrate:rollback --force --step=6 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
     --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
     --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
     --path=database/migrations/2026_12_27_000002_create_relay_node_credentials_table.php \
-    --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php
+    --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php \
+    --path=database/migrations/2026_12_28_000001_add_relay_health_settings.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');

@@ -81,6 +81,13 @@ fi
 mkdir -p /data
 chown www-data:www-data /data
 
+# Web and the health scheduler share transient metrics outside /data backups.
+_runtime=/app/storage/framework/relay_runtime
+[ ! -L "$_runtime" ] || idesk_error 'Unexpected symlink at the relay runtime cache.'
+mkdir -p "$_runtime"
+chmod 0700 "$_runtime"
+chown www-data:www-data "$_runtime"
+
 # --- the embedded ID server and relay ----------------------------------------
 # A restarted container may have cached the previous paths or credentials.
 rm -f /app/bootstrap/cache/config.php

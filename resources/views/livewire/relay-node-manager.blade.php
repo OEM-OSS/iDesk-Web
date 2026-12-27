@@ -29,10 +29,26 @@
                             <button class="btn btn-outline-primary" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line me-1"></i>{{ __('relays.copy_token') }}</button>
                         </div>
                     @endif
-                    @if ($command)
-                        <p>{{ __('relays.deploy_help') }}</p>
-                        <textarea class="form-control rd-mono mb-2" readonly rows="10" aria-label="{{ __('relays.deploy') }}">{{ $command }}</textarea>
-                        <button class="btn btn-outline-primary" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line me-1"></i>{{ __('relays.copy_command') }}</button>
+                    @if ($templates)
+                        {{-- Switch locally. A server round trip would discard the one-time token. --}}
+                        <div x-data="{ tab: 'bash' }">
+                            <div class="nav nav-pills gap-1 mb-3">
+                                @foreach ($templates as $key => $text)
+                                    <button type="button" class="nav-link border" :class="{active: tab === '{{ $key }}'}"
+                                            :aria-pressed="tab === '{{ $key }}'" x-on:click="tab = '{{ $key }}'">
+                                        {{ __('relays.tab_'.$key) }}
+                                    </button>
+                                @endforeach
+                            </div>
+                            @foreach ($templates as $key => $text)
+                                <div x-show="tab === '{{ $key }}'" @if ($key !== 'bash') style="display:none" @endif>
+                                    <p class="text-break">{{ __('relays.help_'.$key, ['path' => '/opt/idesk/relay-'.strtolower($deployment->node_uid)]) }}</p>
+                                    <textarea class="form-control rd-mono mb-2" readonly rows="13" spellcheck="false" aria-label="{{ __('relays.tab_'.$key) }}">{{ $text }}</textarea>
+                                    <button class="btn btn-outline-primary" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line me-1"></i>{{ __('relays.copy_command') }}</button>
+                                </div>
+                            @endforeach
+                            <p class="form-text mb-0">{{ __('relays.volume_help') }}</p>
+                        </div>
                     @else
                         <div class="alert alert-warning">{{ __('relays.no_command') }}</div>
                     @endif
@@ -42,14 +58,12 @@
             @include('relay-nodes.form')
         @endif
 
-        <div class="card" @if ($managed && ! $kind && ! $deployment && ! $errors->any()) wire:poll.15s.visible @endif>
+        <div class="card">
             <div class="card-body">
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <div>
                         <h5 class="mb-1">{{ __('relays.counts', ['enabled' => $summary['enabled'], 'configured' => $summary['configured']]) }}</h5>
-                        @if ($managed)
-                            <div class="text-muted">{{ $status }} · {{ __('relays.active_count', ['count' => $summary['active'], 'published' => $summary['published']]) }}</div>
-                        @endif
+                        <div class="text-muted">{{ __('relays.automatic') }}</div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         <button class="btn btn-light" wire:click="$refresh" wire:loading.attr="disabled"><i class="ri-refresh-line me-1"></i>{{ __('relays.refresh') }}</button>
@@ -66,15 +80,16 @@
                     <div class="alert alert-warning mt-3 mb-0">{{ __('relays.legacy_hbbs') }}</div>
                 @endif
                 @if ($managed)
-                    <div class="mt-3">
-                        {{ __('relays.pool_version') }} <code>{{ $summary['version'] }}</code> ·
-                        @if ($summary['legacy_hbbs'])
-                            <span class="text-warning">{{ __('relays.unmanaged') }}</span>
-                        @elseif ($summary['applied_version'] === $summary['version'])
-                            <span class="text-success">{{ __('relays.confirmed') }}</span>
-                        @else
-                            <span class="text-warning">{{ __('relays.waiting') }}</span>
+                    <div class="mt-3 d-flex flex-wrap align-items-center gap-2">
+                        <strong>{{ __('relays.scheduling') }}</strong>
+                        <span>{{ __($scheduling ? 'common.enabled' : 'common.disabled') }}</span>
+                        @if ($canManage)
+                            <button class="btn btn-sm btn-outline-primary" wire:click="scheduling({{ $scheduling ? 'false' : 'true' }})"
+                                    wire:loading.attr="disabled" wire:confirm="{{ __('relays.schedule_confirm') }}">
+                                {{ $scheduling ? __('relays.disable') : __('relays.enable') }}
+                            </button>
                         @endif
+                        <small class="text-muted">{{ __('relays.schedule_help') }}</small>
                     </div>
                 @else
                     <div class="alert alert-warning mt-3 mb-0">
@@ -90,21 +105,28 @@
                         @endif
                     </div>
                 @endif
-                <p class="form-text mb-0">{{ __('relays.automatic') }} {{ __('relays.probe_help') }}</p>
             </div>
         </div>
 
+        @php
+            $ids = $nodes->getCollection()->pluck('id')->all();
+            // Re-render the child immediately after pool edits or a manual refresh with a new ACK.
+            $monitorKey = 'relay-monitor-'.sha1(json_encode([
+                $ids, $managed, $scheduling, $summary['legacy_hbbs'],
+                $summary['version'], $summary['applied_version'], $summary['probes'],
+            ]));
+        @endphp
+        @livewire(App\Livewire\RelayNodeMonitor::class, ['ids' => $ids], key($monitorKey))
+
         @forelse ($nodes as $node)
             @php
-                $probe = $summary['probes'][$node->node_uid] ?? '?';
                 $legacy = $node->kind === 'legacy';
                 $embedded = $node->kind === 'embedded';
                 $isWeb = $node->node_uid === $summary['web_node_uid'];
                 $authorized = $node->credential && ! $node->credential->revoked_at;
                 $keyMatches = $fingerprint && $node->key_fingerprint === $fingerprint;
-                $synced = $node->applied_version === $node->config_version && $keyMatches && ! $node->last_error;
             @endphp
-            <div class="card" wire:key="relay-{{ $node->id }}">
+            <div class="card" id="relay-config-{{ $node->id }}" wire:key="relay-{{ $node->id }}">
                 <div class="card-body">
                     <div class="row g-3 align-items-start">
                         <div class="col-md-4 text-break">
@@ -119,21 +141,18 @@
                                 <div class="text-muted">{{ __('relays.embedded_off') }}</div>
                             @elseif (! $legacy && ! $authorized)
                                 <div class="text-warning">{{ __('relays.reauthorize') }}</div>
-                            @elseif (! $legacy && ! $node->registered_at)
-                                <div class="text-muted">{{ __('relays.pending') }}</div>
                             @endif
-                            <div class="{{ $probe === '1' ? 'text-success' : ($probe === '0' ? 'text-danger' : 'text-muted') }}">
-                                {{ $probe === '1' ? __('relays.reachable') : ($probe === '0' ? __('relays.unreachable') : __('relays.unprobed')) }}
-                            </div>
+                            @if ($node->draining)<span class="badge bg-warning-subtle text-warning">{{ __('relays.draining') }}</span>@endif
                         </div>
                         <div class="col-6 col-md-5">
                             @if ($legacy)
                                 <span class="text-muted">{{ __('relays.legacy_help') }}</span>
                             @else
-                                <div>{{ $synced ? __('relays.synced') : __('relays.not_synced') }} · {{ $node->server_version ?: '—' }}</div>
-                                <span class="text-muted">{{ __('relays.versions', ['desired' => $node->config_version, 'applied' => $node->applied_version ?? '—']) }}</span>
-                                <div class="text-muted">{{ __('relays.last_sync') }} {{ $node->last_sync_at?->toDateTimeString() ?? '—' }}</div>
-                                @if ($node->last_error)<div class="text-danger text-break">{{ $node->last_error }}</div>@endif
+                                <div>{{ __('relays.capacity') }} · {{ $node->capacity_mbps ?? '—' }} Mbps · {{ $node->capacity_pairs ?? '—' }} {{ __('relays.pairs') }}</div>
+                                <div class="text-muted">{{ __('relays.thresholds', ['warn' => $node->warn_pct, 'recover' => $node->recover_pct]) }}</div>
+                                @if ($node->capacity_mbps * 1000000 > \App\Services\RelayLimits::normalize($node->limits ?? [])['total'] * 1048576)
+                                    <div class="text-warning">{{ __('relays.capacity_capped') }}</div>
+                                @endif
                             @endif
                         </div>
                     </div>
@@ -166,11 +185,15 @@
                             @endif
                             @if ($canManage)
                                 <button class="btn btn-sm btn-outline-primary" wire:click="edit({{ $node->id }})">{{ __('common.edit') }}</button>
+                                @if ($managed)
+                                    <button class="btn btn-sm btn-outline-warning" wire:click="drain({{ $node->id }}, {{ $node->draining ? 'false' : 'true' }})"
+                                            wire:confirm="{{ $node->draining ? __('relays.resume_help') : __('relays.drain_help') }}" wire:loading.attr="disabled">{{ $node->draining ? __('relays.resume') : __('relays.drain') }}</button>
+                                @endif
                                 <button class="btn btn-sm btn-light" wire:click="enable({{ $node->id }}, {{ $node->enabled ? 'false' : 'true' }})"
                                         @if ($node->enabled) wire:confirm="{{ __('relays.confirm_disable') }}" @endif>{{ $node->enabled ? __('relays.disable') : __('relays.enable') }}</button>
                                 @if ($isWeb)
                                     <button class="btn btn-sm btn-light" wire:click="setWeb(null)" wire:confirm="{{ __('relays.confirm_clear') }}">{{ __('relays.clear_web') }}</button>
-                                @elseif ($node->enabled && $node->ws_url)
+                                @elseif ($node->enabled && ! $node->draining && $node->ws_url)
                                     <button class="btn btn-sm btn-light" wire:click="setWeb({{ $node->id }})" wire:confirm="{{ __('relays.confirm_web') }}">{{ __('relays.set_web') }}</button>
                                 @endif
                                 @unless ($embedded)

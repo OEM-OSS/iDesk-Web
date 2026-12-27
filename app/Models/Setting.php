@@ -102,7 +102,7 @@ class Setting extends Model
     public static function relayServers(): array
     {
         if (app(RelayPool::class)->migrated()) {
-            return RelayNode::where('enabled', true)->where('native_enabled', true)
+            return RelayNode::where('enabled', true)->where('draining', false)->where('native_enabled', true)
                 ->when(! config('idesk.embedded_hbbr'), fn ($q) => $q->where('kind', '!=', 'embedded'))
                 ->orderBy('sort_order')->orderBy('id')->get()
                 ->map(fn (RelayNode $node) => ['address' => $node->endpoint(), 'geo' => (string) $node->region])->all();

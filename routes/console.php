@@ -32,6 +32,9 @@ Schedule::command('idesk:prune-invitations')->dailyAt('04:20');
 // this drives what the dashboard reports as happening right now.
 Schedule::command('idesk:close-stale-sessions')->everyFiveMinutes()->withoutOverlapping(30, $releaseOnSignals);
 
+// Consume relay transitions before the shared notification retry sweep.
+Schedule::command('idesk:check-relay-health')->everyMinute()->withoutOverlapping(10, $releaseOnSignals);
+
 // Presence transitions for configurable Apprise notifications.
 Schedule::command('idesk:check-device-notifications')->everyMinute()->withoutOverlapping(10, $releaseOnSignals);
 

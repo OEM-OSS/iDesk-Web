@@ -66,10 +66,10 @@ class RelayPool
     {
         return DB::transaction(function () {
             $version = (int) Setting::query()->whereKey(self::VERSION)->sharedLock()->value('value');
-            $web = Setting::get(self::WEB);
+            $web = strtolower((string) Setting::get(self::WEB));
             $nodes = [];
             $key = RelayNodeManager::fingerprint();
-            $candidates = RelayNode::query()->where('enabled', true)
+            $candidates = RelayNode::query()->where('enabled', true)->where('draining', false)
                 ->orderBy('sort_order')->orderBy('id')->get();
             foreach ($candidates as $node) {
                 if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
@@ -80,7 +80,7 @@ class RelayPool
                     continue;
                 }
                 $nodes[] = array_filter([
-                    'uid' => $node->node_uid,
+                    'uid' => strtolower($node->node_uid),
                     'host' => $node->advertise_host,
                     'port' => $node->advertise_port,
                     'native_enabled' => $node->native_enabled,
@@ -99,6 +99,55 @@ class RelayPool
         });
     }
 
+    /** A runtime may only describe the exact ordered publication in this response. */
+    public function runtime(array $pool): array
+    {
+        $nodes = RelayNode::with('credential')->get()->keyBy(fn ($node) => strtolower($node->node_uid));
+        $context = $this->context();
+        $health = app(RelayHealth::class);
+        $rows = [];
+        $blocked = false;
+        foreach ($pool['nodes'] as $entry) {
+            $uid = $entry['uid'];
+            $node = $nodes->get($uid);
+            $state = $node ? $health->status($node, $context) : [];
+            if ($pool['web_node_uid'] === $uid) {
+                $blocked = ! $node?->ws_url || ($state['wss'] ?? null) === 'down';
+            }
+            $rows[] = [
+                'uid' => $uid, 'load_band' => $state['load_band'] ?? 'unknown',
+                'weight' => $state['weight'] ?? 100,
+            ];
+        }
+
+        return [
+            'schema' => 1, 'pool_version' => $pool['version'], 'ttl_seconds' => 30,
+            'web_blocked' => $blocked, 'nodes' => $rows,
+        ];
+    }
+
+    private function context(): array
+    {
+        return [
+            'epoch' => Setting::get('relay_runtime_epoch', '0'),
+            'scheduling' => Setting::get('relay_capacity_scheduling') === '1',
+        ];
+    }
+
+    private function probeKey(int $version): string
+    {
+        return 'idesk:relay:'.Setting::get('relay_runtime_epoch', '0').':'.$version;
+    }
+
+    private function probes(int $version): ?array
+    {
+        try {
+            return Cache::store('relay_runtime')->get($this->probeKey($version));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     public function acknowledge(Request $request, array $pool): void
     {
         $version = (string) $pool['version'];
@@ -112,18 +161,30 @@ class RelayPool
             return;
         }
         $ttl = max(60, min(300, (int) $request->header('X-IDesk-Policy-Interval')) + 30);
-        Cache::put('idesk:relay:'.$version, array_combine($uids, str_split($bits)), $ttl);
+        $degraded = $request->header('X-IDesk-Relay-Probe-Degraded') === '1' && str_contains($bits, '?');
+        try {
+            Cache::store('relay_runtime')->put($this->probeKey($pool['version']), [
+                'probes' => array_combine($uids, str_split($bits)), 'degraded' => $degraded,
+            ], $ttl);
+            if ($degraded) {
+                app(RelayAlerts::class)->noteDegraded($pool['version']);
+            }
+        } catch (\Throwable) {
+            // A missing ACK is unknown. Continue serving the static access policy.
+        }
     }
 
     public function summary(): array
     {
         $pool = $this->published();
         $legacy = ServerLink::status()['legacy_hbbs'];
-        $probes = $this->managed() && ! $legacy && ! $this->pendingRestore()
-            ? Cache::get('idesk:relay:'.$pool['version']) : null;
-        $configured = RelayNode::count();
-        $enabled = RelayNode::where('enabled', true)
-            ->when(! config('idesk.embedded_hbbr'), fn ($q) => $q->where('kind', '!=', 'embedded'))->count();
+        $ack = $this->managed() && ! $legacy && ! $this->pendingRestore()
+            ? $this->probes($pool['version']) : null;
+        $probes = $ack['probes'] ?? null;
+        $nodes = RelayNode::with('credential')->get();
+        $configured = $nodes->count();
+        $enabled = $nodes->filter(fn ($node) => $node->enabled
+            && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr')))->count();
         $published = count($pool['nodes']);
         $active = count(array_filter($probes ?? [], fn ($v) => $v === '1'));
         $status = match (true) {
@@ -135,12 +196,41 @@ class RelayPool
             default => 'unavailable',
         };
 
-        return [
+        $summary = $this->context() + [
             'status' => $status, 'version' => $pool['version'], 'legacy_hbbs' => $legacy,
             'applied_version' => $probes === null ? null : $pool['version'],
             'configured' => $configured, 'enabled' => $enabled, 'published' => $published, 'active' => $active,
             'probes' => $probes ?? [], 'web_node_uid' => Setting::get(self::WEB),
+            'probe_degraded' => $ack['degraded'] ?? false,
+            'draining' => 0, 'high_load' => 0, 'heartbeat_timeout' => 0, 'web_available' => false,
+            'sampled_nodes' => 0, 'active_pairs' => null, 'waiting_pairs' => null, 'throughput_bps' => null,
         ];
+        $health = app(RelayHealth::class);
+        foreach ($nodes as $node) {
+            if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
+                continue;
+            }
+            $state = $health->status($node, $summary);
+            if ($state['tcp'] === '1' && strtolower($node->node_uid) === $pool['web_node_uid']) {
+                $summary['web_available'] = (bool) $node->ws_url && $state['wss'] !== 'down';
+            }
+            $summary['draining'] += (int) $node->draining;
+            if ($node->enabled && ! $node->draining) {
+                $summary['heartbeat_timeout'] += (int) ($state['heartbeat'] === 'timeout');
+                $summary['high_load'] += (int) in_array($state['load_band'], ['high', 'saturated'], true);
+            }
+            // Keep existing connections visible during maintenance.
+            if ($state['heartbeat'] === 'fresh') {
+                $summary['sampled_nodes']++;
+                foreach (['active_pairs', 'waiting_pairs', 'throughput_bps'] as $metric) {
+                    if (isset($state[$metric])) {
+                        $summary[$metric] = ($summary[$metric] ?? 0) + $state[$metric];
+                    }
+                }
+            }
+        }
+
+        return $summary;
     }
 
     /** null permits only the pre-takeover bridge. A managed empty pool has no fallback. */
@@ -160,11 +250,11 @@ class RelayPool
         return DB::transaction(function () use ($unavailable) {
             $pool = $this->published();
             $uid = $pool['web_node_uid'];
-            $probes = Cache::get('idesk:relay:'.$pool['version'], []);
+            $probes = $this->probes($pool['version'])['probes'] ?? [];
             $node = $uid && ! $this->pendingRestore() && ! ServerLink::status()['legacy_hbbs']
                 && ($probes[$uid] ?? null) === '1'
-                ? RelayNode::where('node_uid', $uid)->first() : null;
-            if (! $node?->ws_url) {
+                ? RelayNode::whereRaw('LOWER(node_uid) = ?', [$uid])->first() : null;
+            if (! $node?->ws_url || app(RelayWssProbe::class)->status($node) === 'down') {
                 return $unavailable;
             }
 
