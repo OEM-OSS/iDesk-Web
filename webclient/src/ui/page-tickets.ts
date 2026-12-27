@@ -1,12 +1,37 @@
-import type { SessionConfig } from '../core/contracts';
+import type { SessionConfig, SessionTicket, UiCommand } from '../core/contracts';
+import { tl } from '../i18n';
 import type { RdGlobalConfig } from './common';
 
 // The console issues a 60 s share ticket. Leave time for one missed ping.
 const SHARE_LEASE_MS = 60_000;
+type Admission = SessionTicket | 'unavailable' | null;
+
+// A token and its relay route belong to the same response. Explicit nulls
+// mean the managed pool has no web node. Older consoles omit the fields.
+function admission(cfg: RdGlobalConfig, body: Record<string, unknown>): Admission {
+  const { signal_token: signalToken, ws_relay_url: wsRelayUrl, relay_server: relayServer,
+    relay_node_uid: relayNodeUid, relay_pool_version: relayPoolVersion } = body;
+  if (typeof signalToken !== 'string') return null;
+  if (relayServer == null && relayNodeUid == null && relayPoolVersion == null) {
+    if (!('ws_relay_url' in body)) {
+      // A response from an older backend is usable only on a legacy page.
+      if (cfg.relayServer != null || cfg.relayNodeUid != null || cfg.relayPoolVersion != null) return 'unavailable';
+      return { signalToken, wsRelayUrl: cfg.wsRelayUrl, relayServer: null, relayNodeUid: null, relayPoolVersion: null };
+    }
+    if (typeof wsRelayUrl !== 'string' || !wsRelayUrl) return 'unavailable';
+    return { signalToken, wsRelayUrl, relayServer: null, relayNodeUid: null, relayPoolVersion: null };
+  }
+  if (typeof wsRelayUrl !== 'string' || !/^wss:\/\//i.test(wsRelayUrl)
+    || typeof relayServer !== 'string' || !relayServer || typeof relayNodeUid !== 'string' || !relayNodeUid
+    || typeof relayPoolVersion !== 'number' || !Number.isInteger(relayPoolVersion) || relayPoolVersion <= 0) {
+    return 'unavailable';
+  }
+  return { signalToken, wsRelayUrl, relayServer, relayNodeUid, relayPoolVersion };
+}
 
 /** One page owns all of its connections, including side panels and retries. */
 export class PageTickets {
-  private pending?: Promise<string | null>;
+  private pending?: Promise<Admission>;
   private timer?: ReturnType<typeof setInterval>;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private deadline = Infinity;
@@ -75,15 +100,22 @@ export class PageTickets {
     });
   }
 
-  refresh(): Promise<string | null> {
-    if (this.ended) return Promise.resolve(null);
+  async refresh(): Promise<string | null> {
+    const ticket = await this.admit();
+    return ticket && ticket !== 'unavailable' ? ticket.signalToken : null;
+  }
+
+  async admit(fresh = false): Promise<Admission> {
+    // A background share ping already in flight can predate a node switch.
+    if (fresh && this.pending) await this.pending;
+    if (this.ended) return null;
     // Let the calling panel finish initializing before an expired grant closes it.
     if (Date.now() >= this.deadline) return Promise.resolve().then(() => this.end());
     if (!this.pending) this.pending = this.request().finally(() => { this.pending = undefined; });
     return this.pending;
   }
 
-  private async request(): Promise<string | null> {
+  private async request(): Promise<Admission> {
     const start = Date.now();
     const controller = new AbortController();
     this.controller = controller;
@@ -93,12 +125,12 @@ export class PageTickets {
       const r = await this.post(share ? share.pingUrl : this.cfg.ticketRefresh!.url);
       if (r.type === 'opaqueredirect' || [401, 403, 404, 410, 419, 422].includes(r.status)) return this.end();
       if (!r.ok) return null;
-      const body = await r.json() as { signal_token?: unknown };
+      const body = await r.json() as Record<string, unknown>;
       if (this.ended || Date.now() >= this.deadline) return this.end();
       if (typeof body.signal_token !== 'string') return null;
       if (share) this.extendLease(start);
       // An empty string is valid on standalone installations with no console link.
-      return body.signal_token;
+      return admission(this.cfg, body);
     } catch {
       return null;
     } finally {
@@ -108,20 +140,42 @@ export class PageTickets {
   }
 }
 
+type Failure = (detail?: string) => void;
+
+/** Owned by the user's connection attempt, independent of workers and pings. */
+export class RelayAttempt {
+  private retried = false;
+
+  onMismatch(tickets: PageTickets | undefined, current: () => boolean, fail: Failure) {
+    return async (worker: Worker): Promise<void> => {
+      if (!current() || tickets?.ended) return;
+      if (this.retried || !tickets) return fail(tl('relay_mismatch'));
+      this.retried = true;
+      const ticket = await tickets.admit(true);
+      if (!current() || tickets.ended) return;
+      if (!ticket || ticket === 'unavailable') return fail(tl('relay_unavailable'));
+      worker.postMessage({ c: 'renewRelay', ticket } satisfies UiCommand);
+    };
+  }
+}
+
 /** Legacy pages with no refresh endpoint retain their original connection path. */
 export function withTicket(
   tickets: PageTickets | undefined, config: SessionConfig, current: () => boolean,
-  connect: () => void, unavailable: () => void,
-): void {
+  connect: () => void, unavailable: Failure, attempt = new RelayAttempt(),
+): (worker: Worker) => Promise<void> {
   if (!tickets) {
     if (current()) connect();
-    return;
+  } else {
+    delete config.signalToken;
+    void tickets.admit().then((ticket) => {
+      if (tickets.ended || !current()) return;
+      if (ticket === null) return unavailable();
+      if (ticket === 'unavailable') return unavailable(tl('relay_unavailable'));
+      Object.assign(config, ticket);
+      connect();
+    });
   }
-  delete config.signalToken;
-  void tickets.refresh().then((token) => {
-    if (tickets.ended || !current()) return;
-    if (token === null) return unavailable();
-    config.signalToken = token;
-    connect();
-  });
+  // The handler does not close over config or the user's plaintext password.
+  return attempt.onMismatch(tickets, current, unavailable);
 }

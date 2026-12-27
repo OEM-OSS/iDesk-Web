@@ -85,9 +85,9 @@ check_headers s DENY no-referrer none
 docker exec "$container" sh -ec 'test -z "$(find /app/public/rdclient -name "*.map" -print -quit)"'
 echo "Console, share page, static headers and production assets verified."
 check_bridges() {
-    docker exec -i -u www-data "$container" php <<'PHP'
+    docker exec -i -u www-data -e "BRIDGES=${*:-/ws/id /ws/relay}" "$container" php <<'PHP'
 <?php
-foreach (['/ws/id', '/ws/relay'] as $path) {
+foreach (explode(' ', getenv('BRIDGES')) as $path) {
     $socket = stream_socket_client('tcp://127.0.0.1:8080', $errno, $error, 4);
     if (! $socket) {
         throw new RuntimeException("Cannot connect to the local bridge for {$path}.");
@@ -105,12 +105,15 @@ foreach (['/ws/id', '/ws/relay'] as $path) {
 echo "ID and relay WebSocket upgrades passed.\n";
 PHP
 }
+source tests/container-relay.sh
+wait_registered embedded
+check_local_relay
 check_bridges
 before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 [[ -n "$before" ]]
 
-# Construct a pre-session-version SQLite fixture in the anonymous volume
-# while the daemons are stopped. Only the two named migrations may roll back.
+# Construct an old SQLite fixture in the anonymous volume while the daemons
+# are stopped. Include the relay tables to exercise adoption on upgrade.
 docker stop "$container" >/dev/null
 fixture_files() {
     docker run --rm --network none --volumes-from "$container" -u www-data \
@@ -141,14 +144,19 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=2 \
+php artisan migrate:rollback --force --step=5 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
-    --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php
+    --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
+    --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
+    --path=database/migrations/2026_12_27_000002_create_relay_node_credentials_table.php \
+    --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');
+$db->exec("DELETE FROM settings WHERE key LIKE 'relay_%'");
 if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='browser_session_version'")->fetchColumn()
     || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='pending_server_restores'")->fetchColumn()
+    || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='relay_nodes'")->fetchColumn()
     || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
     throw new RuntimeException('Unexpected pre-upgrade fixture.');
 }
@@ -156,7 +164,9 @@ PHP
 SH
 docker start "$container" >/dev/null
 wait_ready
+wait_registered embedded
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
+instance_before=$(docker exec "$container" cat /data/relay-local/instance_uid)
 laravel_check 'Restore staged and verified.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
@@ -174,6 +184,11 @@ echo "SQLite fixture upgraded with the original account and public identity.\n";
 $users()->update(['name' => 'Before backup']);
 App\Models\Setting::put('server_access_mode', 'approved');
 $backup = $service->create();
+$archive = new PharData($backup['path']);
+if (isset($archive['db/relay_node_credentials.ndjson.gz']) || isset($archive['files/relay-local/node_token'])) {
+    throw new RuntimeException('Relay credential in backup.');
+}
+unset($archive);
 App\Models\Setting::put('server_access_mode', 'open');
 $users()->update(['name' => 'After backup']);
 if ($users()->value('name') !== 'After backup') {
@@ -201,9 +216,12 @@ docker stop "$container" >/dev/null
 fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
 docker start "$container" >/dev/null
 wait_ready
+wait_registered embedded
+check_local_relay
+[[ "$instance_before" != "$(docker exec "$container" cat /data/relay-local/instance_uid)" ]]
 check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
-# PID 1 is supervisord, which passes the approval setting to both daemons.
+# PID 1 is supervisord, which passes the approval setting to the ID server.
 docker exec "$container" sh -ec 'tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_POLICY_FAIL_CLOSED=Y"'
 docker exec -i -u www-data "$container" php <<'PHP'
 <?php
@@ -231,6 +249,8 @@ echo "Container ready after restore with the same public identity."
     trap 'docker rm -fv "$container" >/dev/null' EXIT
     unset IDESK_ADMIN_PASSWORD
     wait_ready
+    wait_registered embedded
+    wait_route 127.0.0.1:23117
     check_bridges
     laravel_check 'Custom ports verified.' <<'PHP'
 <?php
@@ -247,3 +267,7 @@ echo "Custom ports verified.\n";
 PHP
     echo "Custom ports, readiness, console commands, relay announcement and both WebSocket bridges verified."
 )
+
+check_id_only_and_remote
+check_external_bridges
+check_unsupported_role

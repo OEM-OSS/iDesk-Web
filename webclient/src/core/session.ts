@@ -32,7 +32,7 @@ import { PlainChannel, StreamCipher, decodeB64 } from './crypto';
 import { buildPublicKeyMessage, verifyPeerSignedId, verifyServerRelayPk } from './handshake';
 import { buildLoginRequest, computeLoginH1, loginHashFromH1 } from './auth';
 import { buildPunchHoleRequest, parseRendezvous } from './signaling';
-import { buildRequestRelay } from './relay';
+import { buildRequestRelay, normalizeRelayServer } from './relay';
 import {
   CANDIDATE_RESEND_MS,
   MAX_PENDING_REMOTE_CANDIDATES,
@@ -301,6 +301,16 @@ export class Session {
           return;
         }
         if (this.uuid !== '') return; // a retried request's second reply
+        if (this.config.relayServer != null) {
+          const expected = normalizeRelayServer(this.config.relayServer);
+          if (!expected || expected !== normalizeRelayServer(parsed.relayServer)) {
+            // Abandon both paths before accepting the answer or exposing the UUID.
+            this.state = 'closed';
+            this.endRace();
+            this.sinks.emit({ t: 'relayMismatch' });
+            return;
+          }
+        }
         this.uuid = parsed.uuid;
         this.applyAnswer(parsed.webrtcAnswer);
         this.setState('relay');

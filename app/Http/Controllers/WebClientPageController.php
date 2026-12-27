@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Services\WebClientAddressBookPassword;
 use App\Support\IceServers;
@@ -19,7 +20,7 @@ class WebClientPageController extends Controller
      */
     public function show(Request $request): View
     {
-        [$wsIdUrl, $wsRelayUrl] = self::wsUrls($request);
+        [$wsIdUrl] = self::wsUrls($request);
 
         $user = $request->user();
 
@@ -46,7 +47,7 @@ class WebClientPageController extends Controller
             'peerId' => $peerId,
             'serverKeyB64' => Setting::server('public_key'),
             'wsIdUrl' => $wsIdUrl,
-            'wsRelayUrl' => $wsRelayUrl,
+            'relayRoute' => self::relayRoute($request),
             'myId' => 'web-'.$user->id,
             'myName' => $user->name ?: ($user->username ?? config('app.name', 'iDesk')),
             // Lets the ID server tell this page from an unknown device when
@@ -64,8 +65,19 @@ class WebClientPageController extends Controller
         $user = $request->user();
         abort_unless($user && $user->is_active && $request->input('my_id') === 'web-'.$user->id, 403);
 
-        return response()->json(['signal_token' => ServerLink::webTicket($user)])
+        return response()->json(['signal_token' => ServerLink::webTicket($user)] + self::relayRoute($request))
             ->header('Cache-Control', 'no-store');
+    }
+
+    /** Only an unmanaged installation may fall back to the legacy bridge. */
+    public static function relayRoute(Request $request): array
+    {
+        return app(RelayPool::class)->webRoute() ?? [
+            'ws_relay_url' => self::wsUrls($request)[1],
+            'relay_node_uid' => null,
+            'relay_server' => null,
+            'relay_pool_version' => null,
+        ];
     }
 
     /**

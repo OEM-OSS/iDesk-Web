@@ -1,6 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { ConnType, RendezvousMessage } from '../gen/rendezvous';
-import { buildRequestRelay } from './relay';
+import { buildRequestRelay, normalizeRelayServer } from './relay';
+
+describe('relay TCP endpoint comparison', () => {
+  it.each([
+    ['EDGE.Example.Org', 'edge.example.org:21117'],
+    ['edge.example.org.:80', 'edge.example.org:80'],
+    ['192.0.2.1:31117', '192.0.2.1:31117'],
+    ['[2001:DB8:0::4]', '[2001:db8::4]:21117'],
+    ['2001:db8::4', '[2001:db8::4]:21117'],
+    ['[2001:db8::4]:31117', '[2001:db8::4]:31117'],
+  ])('normalizes %s', (input, expected) => {
+    expect(normalizeRelayServer(input)).toBe(expected);
+  });
+
+  it.each(['', 'edge:0', 'edge:65536', 'edge:', 'wss://edge', 'edge/relay', 'user@host', '[bad]'])
+    ('rejects %s', (input) => expect(normalizeRelayServer(input)).toBeNull());
+});
 
 describe('buildRequestRelay', () => {
   it('encodes id/uuid/licence_key with DEFAULT_CONN by default', () => {

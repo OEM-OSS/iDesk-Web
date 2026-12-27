@@ -10,12 +10,17 @@ cd /app
 export IDESK_AS_ROOT=1
 . /app/docker/installation.sh
 idesk_import_settings
+idesk_configure_roles
 idesk_configure_ports
+idesk_configure_bridge
 
 # Validate the forwarding boundary before touching the data volume. This
 # list is separate from the bridge-to-server hop (IDESK_WS_TRUSTED_PROXIES).
 php -r '
     require "vendor/autoload.php";
+    if (getenv("IDESK_EMBEDDED_HBBS") === "false") {
+        App\Services\RelayAddress::host(getenv("IDESK_WS_HOST"));
+    }
     $raw = getenv("TRUSTED_PROXIES");
     echo App\Support\TrustedProxies::nginx($raw === false ? null : $raw);
 ' > /etc/nginx/idesk-proxies.conf
@@ -77,18 +82,10 @@ mkdir -p /data
 chown www-data:www-data /data
 
 # --- the embedded ID server and relay ----------------------------------------
-# hbbs and hbbr run in this container by default. Set
-# IDESK_EMBEDDED_SERVER=false to leave them out and point the console at
-# servers you run yourself.
-
-case "${IDESK_EMBEDDED_SERVER:-true}" in
-    0|false|FALSE|no|NO|off|OFF) EMBEDDED=0 ;;
-    *)                           EMBEDDED=1 ;;
-esac
-# Normalised for the console's config, which reads it as a boolean.
-if [ "$EMBEDDED" = 1 ]; then export IDESK_EMBEDDED_SERVER=true; else export IDESK_EMBEDDED_SERVER=false; fi
 # A restarted container may have cached the previous paths or credentials.
 rm -f /app/bootstrap/cache/config.php
+rm -f /etc/supervisor.d/idesk-server.conf /etc/supervisor.d/idesk-hbbs.conf /etc/supervisor.d/idesk-hbbr.conf
+export IDESK_RELAY_SERVER_DERIVED=0
 idesk_check_database
 idesk_select_storage /data
 idesk_begin_install /data
@@ -212,10 +209,12 @@ if [ "$EMBEDDED" = 1 ]; then
     fi
     unset _persist_secret
 
-    # What the console tells clients, and what hbbs tells them about the relay.
-    # An explicit setting always wins; these only fill in the blanks.
+    # Never seed an implicit local relay when that process is off. Preserve
+    # explicit addresses so the migration can import them as configured.
     export IDESK_ID_SERVER="${IDESK_ID_SERVER:-$HOST:$IDESK_HBBS_PORT}"
-    export IDESK_RELAY_SERVER="${IDESK_RELAY_SERVER:-$HOST:$IDESK_HBBR_PORT}"
+    if [ "$RELAY_EMBEDDED" = 1 ] && [ -z "${IDESK_RELAY_SERVER:-}" ]; then
+        export IDESK_RELAY_SERVER="$HOST:$IDESK_HBBR_PORT" IDESK_RELAY_SERVER_DERIVED=1
+    fi
     if [ -n "${IDESK_PUBLIC_KEY:-}" ] && [ "$IDESK_PUBLIC_KEY" != "$_derived" ]; then
         idesk_error 'Advertised public key differs from this server identity. Check the mounted volume and IDESK_PUBLIC_KEY.'
     fi
@@ -227,26 +226,17 @@ if [ "$EMBEDDED" = 1 ]; then
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then IDESK_MOUNTED_PUBLIC_KEY="$_derived"; fi
     export IDESK_PUBLIC_KEY_DERIVED IDESK_MOUNTED_PUBLIC_KEY
     export IDESK_PUBLIC_KEY="$_derived"
-    export IDESK_RELAY_ADVERTISED="$IDESK_RELAY_SERVER"
-    # The ws bridge is a loopback hop now, not a network one.
-    export IDESK_WS_HOST="${IDESK_WS_HOST:-127.0.0.1}"
     # Whose X-Forwarded-For hbbs and hbbr believe for a WebSocket client: this
     # container's nginx. Add your proxy if it reaches the WS ports directly.
     export IDESK_WS_TRUSTED_PROXIES="${IDESK_WS_TRUSTED_PROXIES:-127.0.0.1/32}"
 
-    cp /etc/idesk/idesk-server.conf /etc/supervisor.d/idesk-server.conf
-
-    case "$HOST" in
-        localhost|127.0.0.1|"")
-            echo "[idesk] WARNING: APP_URL has no public hostname, so clients"
-            echo "[idesk]          will be told the relay is at '$IDESK_RELAY_SERVER'"
-            echo "[idesk]          and every session that needs it will hang."
-            echo "[idesk]          Set APP_URL to the address clients reach."
+    case "$IDESK_RELAY_SERVER_DERIVED:$HOST" in
+        1:localhost|1:127.0.0.1)
+            echo '[idesk] WARNING: Set APP_URL or IDESK_RELAY_SERVER to a hostname reachable by your clients.'
             ;;
     esac
 else
-    rm -f /etc/supervisor.d/idesk-server.conf
-    echo "[idesk] embedded ID server and relay are off (IDESK_EMBEDDED_SERVER)"
+    echo '[idesk] using external ID and relay servers'
 fi
 
 # --- backups ------------------------------------------------------------------
@@ -412,14 +402,13 @@ if [ "$EMBEDDED" = 1 ]; then
     _mode="$(IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --print-policy-mode --no-interaction)" ||
         idesk_error 'Could not apply the server restore or read the device approval mode. Check the application log.'
     case "$_mode" in
-        approved)
-            export IDESK_POLICY_FAIL_CLOSED=Y
-            idesk_check_server_config "$RD_DIR" ;;
+        approved) export IDESK_POLICY_FAIL_CLOSED=Y ;;
         open) ;;
         *) idesk_error 'Unknown device approval mode. Check the console database.' ;;
     esac
     IDESK_PUBLIC_KEY="$(tr -d ' \r\n' < "$RD_DIR/id_ed25519.pub")"
     export IDESK_PUBLIC_KEY
+    idesk_check_server_config "$RD_DIR"
 fi
 
 # First boot: create the admin account (no-op once any user exists).
@@ -434,25 +423,42 @@ if [ "$_external_db" = 1 ]; then
     _console_id=$_bound_id
 fi
 
-# The relay list saved on Settings -> Server, for hbbs (see idesk-server.conf).
-# Written as root here; the console rewrites the file as www-data on a save.
+# Run the migration for every deployment. The local relay needs a valid
+# snapshot before either nginx or PHP is accepting HTTP requests.
+if [ "$RELAY_EMBEDDED" = 1 ]; then
+    [ ! -L /data/relay-local ] || idesk_error 'Mount /data/relay-local directly instead of using a symlink.'
+    mkdir -p /data/relay-local
+    chmod 700 /data/relay-local
+    chown www-data:www-data /data/relay-local
+    # A copied volume can arrive owned by root. Never follow links or
+    # change permissions on a file also reachable from another directory.
+    for _name in .bootstrap.lock node_token instance_uid node_snapshot.json blacklist.txt blocklist.txt; do
+        _file="/data/relay-local/$_name"
+        [ ! -L "$_file" ] || idesk_error 'Unexpected symlink in /data/relay-local.'
+        [ -e "$_file" ] || continue
+        [ -f "$_file" ] && [ "$(stat -c %h "$_file")" = 1 ] || idesk_error 'Expected a private local relay file.'
+        chmod 600 "$_file"
+        chown www-data:www-data "$_file"
+    done
+fi
+_deployment="$(su-exec www-data php artisan idesk:bootstrap-relay-nodes --print-deployment --no-interaction)" ||
+    idesk_error 'Relay bootstrap failed. Check the database, deployment settings and volume permissions.'
 if [ "$EMBEDDED" = 1 ]; then
-    php artisan idesk:relay-servers --no-interaction || echo "[idesk] WARNING: could not read the saved relay list; hbbs uses $IDESK_RELAY_ADVERTISED"
-    if [ -f "$RD_DIR/.env" ]; then chown www-data:www-data "$RD_DIR/.env"; fi
+    case "$_deployment" in
+        managed:*) export IDESK_MANAGED_POOL=1 ;;
+        legacy:*) export IDESK_MANAGED_POOL=0 ;;
+        *) idesk_error 'Unexpected relay bootstrap result.' ;;
+    esac
+    cp /etc/idesk/idesk-hbbs.conf /etc/supervisor.d/
+fi
+if [ "$RELAY_EMBEDDED" = 1 ]; then
+    export IDESK_LOCAL_RELAY_UID="${_deployment#*:}"
+    su-exec www-data /bin/sh /app/docker/relay-local.sh check ||
+        idesk_error 'Embedded relay configuration refused. Check /data/relay-local and the node settings.'
+    cp /etc/idesk/idesk-hbbr.conf /etc/supervisor.d/
 fi
 
 # --- nginx: point the ws bridge at the iDesk server ------------------------
-# IDESK_WS_HOST > host part of IDESK_ID_SERVER > localhost.
-if [ -z "${IDESK_WS_HOST:-}" ]; then
-    _id_server="${IDESK_ID_SERVER:-127.0.0.1}"
-    case "$_id_server" in
-        # [2001:db8::1]:21116 — strip the port, keep the brackets nginx needs.
-        \[*\]*) IDESK_WS_HOST="${_id_server%%\]*}]" ;;
-        *)       IDESK_WS_HOST="${_id_server%%:*}" ;;
-    esac
-fi
-export IDESK_WS_HOST
-
 # Per-request DNS for the ws bridge: use the container's own resolver.
 NGINX_RESOLVER="${NGINX_RESOLVER:-$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf)}"
 NGINX_RESOLVER="${NGINX_RESOLVER:-127.0.0.11}"
@@ -484,7 +490,8 @@ if _is_uint "$_fd_hard" && [ "$_ngx_files" -gt "$_fd_hard" ]; then
 fi
 export NGINX_WORKER_CONNECTIONS="$_ngx_conn" NGINX_WORKER_RLIMIT_NOFILE="$_ngx_files"
 
-envsubst '${IDESK_WS_HOST} ${IDESK_HBBS_WS_PORT} ${IDESK_HBBR_WS_PORT} ${NGINX_RESOLVER} ${IDESK_UPLOAD_BODY_MB} ${IDESK_UPLOAD_TMP} ${IDESK_DOWNLOADS_PATH} ${IDESK_HTTP_PORT} ${NGINX_WORKER_CONNECTIONS} ${NGINX_WORKER_RLIMIT_NOFILE}' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
+envsubst '${IDESK_WS_HOST} ${IDESK_HBBS_WS_PORT} ${IDESK_RELAY_WS_ROUTE} ${NGINX_RESOLVER} ${IDESK_UPLOAD_BODY_MB} ${IDESK_UPLOAD_TMP} ${IDESK_DOWNLOADS_PATH} ${IDESK_HTTP_PORT} ${NGINX_WORKER_CONNECTIONS} ${NGINX_WORKER_RLIMIT_NOFILE}' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf
+nginx -t -q
 
 php artisan config:cache --no-interaction -q
 php artisan route:cache --no-interaction -q
@@ -496,7 +503,8 @@ chown -R www-data:www-data /app/storage /app/bootstrap/cache
 unset IDESK_AS_ROOT CORTENDESK_AS_ROOT
 
 if [ "$EMBEDDED" = 1 ]; then
-    echo "[idesk] ready — console on :$IDESK_HTTP_PORT, ID server on :$IDESK_HBBS_PORT, relay on :$IDESK_HBBR_PORT"
+    echo "[idesk] ready — console on :$IDESK_HTTP_PORT, ID server on :$IDESK_HBBS_PORT"
+    if [ "$RELAY_EMBEDDED" = 1 ]; then echo "[idesk] local relay on :$IDESK_HBBR_PORT"; fi
     echo "[idesk] server ${IDESK_SERVER_VERSION:-?}, key ${IDESK_PUBLIC_KEY}"
 else
     echo "[idesk] ready — listening on :$IDESK_HTTP_PORT (ws bridge -> ${IDESK_WS_HOST}:$IDESK_HBBS_WS_PORT/$IDESK_HBBR_WS_PORT)"

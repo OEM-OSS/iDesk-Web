@@ -6,6 +6,40 @@ use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
+it('resolves each embedded role before caching the installation config', function (array $values, ?array $expected) {
+    $env = Env::getRepository();
+    $previous = [];
+    try {
+        foreach (['IDESK_DOCKER', 'IDESK_EMBEDDED_SERVER', 'CORTENDESK_EMBEDDED_SERVER', 'IDESK_EMBEDDED_HBBS', 'IDESK_EMBEDDED_HBBR'] as $name) {
+            $previous[$name] = $env->get($name);
+            $env->set($name, $values[$name] ?? ($name === 'IDESK_DOCKER' ? '1' : ''));
+        }
+        if ($expected === null) {
+            expect(fn () => require config_path('idesk.php'))->toThrow(RuntimeException::class);
+
+            return;
+        }
+        $cfg = require config_path('idesk.php');
+        expect([$cfg['embedded_hbbs'], $cfg['embedded_hbbr']])->toBe($expected)
+            ->and($cfg['embedded_server'])->toBe($expected[0])
+            ->and((require config_path('cortendesk.php'))['embedded_server'])->toBe($expected[0]);
+    } finally {
+        foreach ($previous as $name => $value) {
+            $value === null ? $env->clear($name) : $env->set($name, $value);
+        }
+    }
+})->with([
+    'image defaults' => [[], [true, true]],
+    'standalone PHP' => [['IDESK_DOCKER' => '0'], [false, false]],
+    'old external' => [['CORTENDESK_EMBEDDED_SERVER' => 'off'], [false, false]],
+    'ID only' => [['IDESK_EMBEDDED_HBBR' => 'no'], [true, false]],
+    'explicit ID' => [['IDESK_EMBEDDED_SERVER' => 'false', 'IDESK_EMBEDDED_HBBS' => 'yes'], [true, false]],
+    'both explicit' => [['IDESK_EMBEDDED_SERVER' => 'false', 'IDESK_EMBEDDED_HBBS' => '1', 'IDESK_EMBEDDED_HBBR' => 'on'], [true, true]],
+    'external' => [['IDESK_EMBEDDED_HBBS' => 'false', 'IDESK_EMBEDDED_HBBR' => 'false'], [false, false]],
+    'relay only' => [['IDESK_EMBEDDED_HBBS' => 'false'], null],
+    'invalid flag' => [['IDESK_EMBEDDED_HBBR' => 'typo'], null],
+]);
+
 it('honours upgrade mode from cached configuration when seeding an empty database', function (string $name) {
     $env = Env::getRepository();
     $original = $env->get($name);

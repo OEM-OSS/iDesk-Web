@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Device;
+use App\Models\RelayNode;
 use App\Models\RelaySession;
 use App\Services\ConnectionPath;
+use App\Services\RelayPool;
 use App\Services\ServerLink;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -30,8 +33,13 @@ class ServerLinkController extends Controller
      */
     public function policy(Request $request, ServerLink $link): Response
     {
-        $response = response()->json($link->policy());
-        ServerLink::recordPull((string) $request->userAgent(), $request->header('X-IDesk-Policy-Interval'));
+        $policy = $link->policy();
+        if (isset($policy['relay_pool'])) {
+            app(RelayPool::class)->acknowledge($request, $policy['relay_pool']);
+        }
+        $response = response()->json($policy);
+        ServerLink::recordPull((string) $request->userAgent(), $request->header('X-IDesk-Policy-Interval'),
+            $request->header('X-IDesk-Relay-Capability') === '1' || $request->hasHeader('X-IDesk-Relay-Applied-Version'));
         $response->setEtag(hash('sha256', (string) $response->getContent()));
         $response->isNotModified($request);
 
@@ -109,24 +117,39 @@ class ServerLinkController extends Controller
             'sessions.*.bytes' => ['nullable', 'integer', 'min:0'],
         ]);
 
-        foreach ($data['sessions'] as $report) {
-            $relay = RelaySession::firstOrNew(['uuid' => $report['uuid']]);
-            $relay->fill([
-                'rustdesk_id' => $report['id'],
-                'conn_type' => ConnectionPath::sessionType((int) ($report['conn_type'] ?? 0)),
-                'controller_ip' => $report['controller_ip'] ?? $relay->controller_ip,
-                'device_ip' => $report['device_ip'] ?? $relay->device_ip,
-                'started_at' => $relay->started_at ?? ConnectionPath::reportedTime($report['started_at'] ?? null) ?? now(),
-            ]);
-            // A close never gets undone by a late copy of the open.
-            if (isset($report['ended_at'])) {
-                $relay->ended_at = ConnectionPath::reportedTime($report['ended_at']) ?? now();
-                $relay->bytes = max((int) $relay->bytes, (int) ($report['bytes'] ?? 0));
+        $node = $request->attributes->get('authenticated_relay');
+        DB::transaction(function () use ($data, $node) {
+            foreach ($data['sessions'] as $report) {
+                $this->storeSession($report, $node);
             }
-            $relay->save();
-            ConnectionPath::linkRelay($relay);
-        }
+        }, 3);
 
         return response()->json(['stored' => count($data['sessions'])]);
+    }
+
+    private function storeSession(array $report, ?RelayNode $node): void
+    {
+        // A concurrent insert may win. Re-read its owner under lock before updating.
+        RelaySession::firstOrCreate(['uuid' => $report['uuid']], [
+            'rustdesk_id' => $report['id'], 'relay_node_id' => $node?->id,
+            'relay_node_name' => $node?->name,
+        ]);
+        $relay = RelaySession::where('uuid', $report['uuid'])->lockForUpdate()->firstOrFail();
+        abort_unless($relay->relay_node_id === $node?->id && $relay->rustdesk_id === $report['id'], 422);
+        $relay->fill([
+            'conn_type' => ConnectionPath::sessionType((int) ($report['conn_type'] ?? 0)),
+            'controller_ip' => $report['controller_ip'] ?? $relay->controller_ip,
+            'device_ip' => $report['device_ip'] ?? $relay->device_ip,
+            'started_at' => $relay->started_at ?? ConnectionPath::reportedTime($report['started_at'] ?? null) ?? now(),
+        ]);
+        if (isset($report['ended_at'])) {
+            $ended = ConnectionPath::reportedTime($report['ended_at']) ?? now();
+            if (! $relay->ended_at || $ended->gt($relay->ended_at)) {
+                $relay->ended_at = $ended;
+            }
+        }
+        $relay->bytes = max((int) $relay->bytes, (int) ($report['bytes'] ?? 0));
+        $relay->save();
+        ConnectionPath::linkRelay($relay);
     }
 }

@@ -6,12 +6,14 @@ $tag = (string) env('IDESK_BUILD_VERSION', '');
 $revision = (string) env('IDESK_BUILD_SHA', '');
 $published = substr((string) env('IDESK_RELEASED_AT', ''), 0, 10);
 $date = $channel === 'release' ? DateTimeImmutable::createFromFormat('!Y-m-d', $published) : null;
+$roles = \App\Support\IDeskEnvironment::embeddedRoles();
 
 return [
     // Keep GET /api/version independent of the deployed Web image and its release channel.
     'api_version' => \App\Support\IDeskEnvironment::get('API_VERSION', $version),
     'build_version' => preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/D', $tag) ? $tag : $version,
     'build_channel' => $channel,
+    'server_ref' => env('IDESK_SERVER_REF', env('IDESK_SERVER_VERSION', '')),
     'build_sha' => preg_match('/^[0-9a-f]{40}$/D', $revision) ? $revision : null,
     'released_at' => $date && $date->format('Y-m-d') === $published ? $published : null,
     'install_mode' => \App\Support\IDeskEnvironment::get('INSTALL_MODE', 'auto'),
@@ -26,11 +28,15 @@ return [
     */
     'id_server' => \App\Support\IDeskEnvironment::get('ID_SERVER', ''),
     'relay_server' => \App\Support\IDeskEnvironment::get('RELAY_SERVER', ''),
-    // hbbs and hbbr run in this container (the Docker image's default).
-    // Diagnostics then checks them over loopback: their public address often
-    // does not loop back from inside the container (#114).
-    'embedded_server' => filter_var(\App\Support\IDeskEnvironment::get('EMBEDDED_SERVER', false), FILTER_VALIDATE_BOOL),
+    'relay_server_derived' => filter_var(env('IDESK_RELAY_SERVER_DERIVED', false), FILTER_VALIDATE_BOOL),
+    'web_relay_server' => (string) \App\Support\IDeskEnvironment::get('WEB_RELAY_SERVER', ''),
+    // Identity, peer database and restore operations follow the ID server.
+    'embedded_server' => $roles['hbbs'],
+    'embedded_hbbs' => $roles['hbbs'],
+    'embedded_hbbr' => $roles['hbbr'],
+    'relay_local_dir' => '/data/relay-local',
     // Internal listeners are independent of the addresses advertised to clients.
+    'http_port' => (int) \App\Support\IDeskEnvironment::get('HTTP_PORT', 8080),
     'hbbs_port' => (int) \App\Support\IDeskEnvironment::get('HBBS_PORT', 21116),
     'hbbr_port' => (int) \App\Support\IDeskEnvironment::get('HBBR_PORT', 21117),
     // Trimmed: id_ed25519.pub is written without a trailing newline, so a key

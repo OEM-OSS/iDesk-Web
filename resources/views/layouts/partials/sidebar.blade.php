@@ -151,6 +151,13 @@
                     </a>
                 </li>
 
+                <li class="rd-nav-item {{ request()->routeIs('relay-nodes') ? 'rd-current' : '' }}">
+                    <a href="{{ route('relay-nodes') }}" class="rd-nav-link {{ request()->routeIs('relay-nodes') ? 'active' : '' }}">
+                        <i class="ri-router-line"></i>
+                        <span> {{ __('relays.title') }} </span>
+                    </a>
+                </li>
+
                 <li class="rd-nav-item {{ request()->routeIs('diagnostics*') ? 'rd-current' : '' }}">
                     <a href="{{ route('diagnostics') }}" class="rd-nav-link {{ request()->routeIs('diagnostics*') ? 'active' : '' }}">
                         <i class="ri-pulse-line"></i>

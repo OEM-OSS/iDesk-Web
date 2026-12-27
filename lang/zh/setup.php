@@ -5,7 +5,7 @@ return [
     '2_confirm_first_heartbeat' => '2. 确认首次心跳',
     '3_recommended_security' => '3. 推荐的安全设置',
     'administrator_2fa' => '管理员 2FA',
-    'and_enter_your_id_server' => '，然后填写你的 ID 服务器、中继服务器、Key 和 API 服务器。',
+    'and_enter_your_id_server' => '，填写 ID 服务器、Key 和 API 服务器。中继服务器留空，由 ID 服务器自动分配。',
     'complete_server_settings' => '请先完善服务器设置',
     'copy_them_from_client_setup' => '从“客户端设置”中复制',
     'device_approval' => '设备审批',

@@ -5,6 +5,31 @@ namespace App\Support;
 /** Read both generations of installation settings before Laravel caches config. */
 final class IDeskEnvironment
 {
+    /** @return array{hbbs: bool, hbbr: bool} */
+    public static function embeddedRoles(): array
+    {
+        $flag = static function (string $name, bool $default): bool {
+            $raw = self::get($name, $default);
+            $value = filter_var($raw, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
+            if ($value === null) {
+                throw new \RuntimeException('Expected a boolean value for IDESK_'.$name);
+            }
+
+            return $value;
+        };
+
+        // The image bundles both daemons by default. A standalone Laravel
+        // installation manages external services unless configured otherwise.
+        $both = $flag('EMBEDDED_SERVER', $flag('DOCKER', false));
+        $hbbs = $flag('EMBEDDED_HBBS', $both);
+        $hbbr = $flag('EMBEDDED_HBBR', $both);
+        if ($hbbr && ! $hbbs) {
+            throw new \RuntimeException('IDESK_EMBEDDED_HBBR requires IDESK_EMBEDDED_HBBS. Use the standalone relay image for a separate host.');
+        }
+
+        return compact('hbbs', 'hbbr');
+    }
+
     public static function get(string $name, mixed $default = null): mixed
     {
         $legacy = $name === 'SERVER_DIR' ? 'RUSTDESK_DIR' : $name;

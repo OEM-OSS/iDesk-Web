@@ -187,6 +187,7 @@ export class WorkerHost {
   private ws2: Transport | null = null;
   private probe: SupportedDecoding | null = null;
   private connectStarted = false;
+  private awaitingRelay?: SessionConfig;
   private tornDown = false;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   // RustDesk 1.5 WebRTC
@@ -236,6 +237,13 @@ export class WorkerHost {
         setCatalog(cmd.config.messages);
         void this.connect(cmd.config, undefined);
         return;
+      case 'renewRelay': {
+        const previous = this.awaitingRelay;
+        if (!previous || this.tornDown) return;
+        this.awaitingRelay = undefined;
+        void this.negotiate({ ...previous, ...cmd.ticket });
+        return;
+      }
       case 'auth2fa':
         this.session?.sendAuth2fa?.(cmd.code);
         return;
@@ -529,6 +537,17 @@ export class WorkerHost {
         this.audio = audio;
       }
 
+      await this.negotiate({ ...config, videoAck });
+    } catch (e) {
+      this.deps.post({ t: 'state', state: 'error', detail: errMsg(e) });
+      this.teardown();
+    }
+  }
+
+  /** A node switch needs a new ID connection and pairing UUID. Keep the
+   *  private login material and the already transferred canvas in this worker. */
+  private async negotiate(config: SessionConfig): Promise<void> {
+    try {
       const ws1 = await this.deps.openWs(config.wsIdUrl);
       if (this.tornDown) {
         ws1.close();
@@ -537,7 +556,7 @@ export class WorkerHost {
       this.ws1 = ws1;
 
       const addressBook = config.addressBook;
-      const session = this.deps.createSession({ ...config, videoAck }, {
+      const session = this.deps.createSession(config, {
         sendSignaling: (b) => this.ws1?.send(b),
         ...(addressBook
           ? { addressBookHash: (salt: string) => this.deps.fetchAddressBookHash(addressBook, config.peerId, salt) }
@@ -565,6 +584,19 @@ export class WorkerHost {
           }
         },
         emit: (ev) => {
+          if (ev.t === 'relayMismatch') {
+            // Session checked the signed peer and compared the TCP address
+            // before accepting an answer. Discard stale ID and RTC events.
+            if (this.ws1 !== ws1 || this.tornDown) return;
+            this.clearConnectTimer();
+            this.awaitingRelay = config;
+            this.session = null;
+            this.ws1 = null;
+            this.closeRtc();
+            ws1.close();
+            this.deps.post(ev);
+            return;
+          }
           // Clear the connect watchdog once we reach a settled state or enter
           // explicit manual-accept waiting; that wait is controlled by the
           // remote user and must not be cut off by the transport watchdog.
@@ -613,6 +645,7 @@ export class WorkerHost {
         onAudioFormat: (sampleRate, channels) => this.audio?.setFormat(sampleRate, channels),
         onAudioFrame: (d) => this.audio?.pushFrame(d),
         openRelay: () => {
+          // The TCP address from signaling is never a dial target.
           void this.openRelay(config.wsRelayUrl);
         },
         closeAll: () => this.teardown(),
@@ -635,11 +668,18 @@ export class WorkerHost {
       this.session = session;
       if (this.probe) session.setSupportedDecoding(this.probe);
 
-      ws1.onMessage((b) => session.onSignalingBytes(b));
-      ws1.onClose(() => this.onIdSocketClosed());
+      ws1.onMessage((b) => {
+        if (this.ws1 === ws1) session.onSignalingBytes(b);
+      });
+      ws1.onClose(() => {
+        if (this.ws1 === ws1) this.onIdSocketClosed();
+      });
+      // Attaching callbacks above may synchronously drain queued messages.
+      if (this.tornDown || this.ws1 !== ws1) return;
       const offer = config.webrtc ? await this.requestRtcOffer(config.webrtc.iceServers) : undefined;
-      if (this.tornDown) return;
+      if (this.tornDown || this.ws1 !== ws1) return;
       session.start(offer);
+      if (this.session !== session) return;
 
       // Watchdog: if pairing/handshake/login stalls (busy relay, peer offline,
       // controller already attached), fail with a reason instead of spinning.
@@ -914,6 +954,7 @@ export class WorkerHost {
   private teardown(): void {
     if (this.tornDown) return;
     this.tornDown = true;
+    this.awaitingRelay = undefined;
     this.clearConnectTimer();
     this.closeRtc();
     this.rtcOfferWaiter?.(undefined);

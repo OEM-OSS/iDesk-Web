@@ -35,13 +35,54 @@ reject() {
     export CORTENDESK_ID_SERVER=old IDESK_ID_SERVER=new RUSTDESK_WS_HOST=bridge
     export CORTENDESK_HBBS_PORT=22116 CORTENDESK_HBBR_PORT=22117 IDESK_HBBR_PORT=22317
     idesk_import_settings
+    idesk_configure_roles
     idesk_configure_ports
+    idesk_configure_bridge
     [ "$IDESK_HTTP_PORT" = 8088 ] && [ "$IDESK_EMBEDDED_SERVER" = false ] || exit 1
     [ "$IDESK_ID_SERVER" = new ] && [ "$IDESK_WS_HOST" = bridge ] || exit 1
     [ "$IDESK_HBBS_WS_PORT" = 22118 ] && [ "$IDESK_HBBR_WS_PORT" = 22319 ] || exit 1
+    [ "$EMBEDDED:$RELAY_EMBEDDED" = 0:0 ]
+    [ "$IDESK_RELAY_WS_ROUTE" = 'proxy_pass http://$rd_ws_host:22319/;' ]
     export CORTENDESK_SERVER_SECRET=first IDESK_SERVER_SECRET=second
     case_name=conflicting-aliases
     reject idesk_import_settings
+)
+(
+    unset IDESK_EMBEDDED_SERVER IDESK_EMBEDDED_HBBS IDESK_EMBEDDED_HBBR
+    idesk_configure_roles
+    [ "$EMBEDDED:$RELAY_EMBEDDED" = 1:1 ]
+    export IDESK_EMBEDDED_SERVER=off IDESK_EMBEDDED_HBBS=On IDESK_EMBEDDED_HBBR=
+    idesk_configure_roles
+    [ "$EMBEDDED:$RELAY_EMBEDDED" = 1:0 ]
+    [ "$IDESK_EMBEDDED_HBBS:$IDESK_EMBEDDED_HBBR" = true:false ]
+    IDESK_HTTP_PORT=21117 IDESK_WS_HOST=other
+    idesk_configure_ports
+    idesk_configure_bridge
+    [ "$IDESK_WS_HOST" = 127.0.0.1 ]
+    [ "$IDESK_RELAY_WS_ROUTE" = 'return 503;' ]
+    case_name=occupied-id-port
+    IDESK_HTTP_PORT=21116 reject idesk_configure_ports
+    IDESK_EMBEDDED_HBBR=yes
+    idesk_configure_roles
+    [ "$EMBEDDED:$RELAY_EMBEDDED" = 1:1 ]
+    case_name=unsupported-relay-only
+    IDESK_EMBEDDED_HBBS=false reject idesk_configure_roles
+    case_name=malformed-flag
+    IDESK_EMBEDDED_HBBR=maybe reject idesk_configure_roles
+)
+(
+    export IDESK_EMBEDDED_SERVER=true IDESK_EMBEDDED_HBBS=0 IDESK_EMBEDDED_HBBR=no
+    idesk_configure_roles
+    IDESK_HTTP_PORT=21116 IDESK_ID_SERVER='[2001:db8::1]:22116'
+    idesk_configure_ports
+    idesk_configure_bridge
+    [ "$IDESK_WS_HOST" = '[2001:db8::1]' ]
+    [ "$IDESK_RELAY_WS_ROUTE" = 'proxy_pass http://$rd_ws_host:21119/;' ]
+    case_name=invalid-external-ws-host
+    IDESK_WS_HOST='external:21119' reject idesk_configure_bridge
+    IDESK_WS_HOST='external";' reject idesk_configure_bridge
+    case_name=occupied-fpm-port
+    IDESK_HTTP_PORT=9000 reject idesk_configure_ports
 )
 (
     unset IDESK_HBBS_PORT IDESK_HBBR_PORT IDESK_HTTP_PORT
@@ -334,13 +375,12 @@ printf peers > "$root/rustdesk/db_v2.sqlite3"
     cat > "$root/bin/idesk-utils" <<'SH'
 #!/bin/sh
 set -eu
-[ "$#" = 1 ] || exit 1
 case "$1" in
     --help)
-        if [ "${OLD_SERVER:-}" != 1 ]; then echo '    check-config    Validate settings'; fi
+        if [ "${OLD_SERVER:-}" != 1 ]; then echo '    check-config [hbbs|hbbr]    Validate settings'; fi
         exit 1 ;;
     check-config)
-        [ "$PWD" = "$EXPECTED_DIR" ] && [ "$IDESK_MANAGED_SERVER" = 1 ] &&
+        [ "$#" = 2 ] && [ "$2" = hbbs ] && [ "$PWD" = "$EXPECTED_DIR" ] && [ "$IDESK_MANAGED_SERVER" = 1 ] &&
             [ "$IDESK_SERVER_SECRET" = fixture ] && [ "$IDESK_CONSOLE_URL" = http://localhost ] &&
             [ "$CORTENDESK_SERVER_SECRET" = "$IDESK_SERVER_SECRET" ] && [ "$CORTENDESK_CONSOLE_URL" = "$IDESK_CONSOLE_URL" ] &&
             [ "$IDESK_POLICY_INTERVAL" = 15 ] && [ "$CORTENDESK_POLICY_INTERVAL" = 15 ] &&
@@ -362,8 +402,8 @@ SH
     case_name=managed-server-conflict
     reject idesk_check_server_config "$EXPECTED_DIR"
     export OLD_SERVER=1
-    idesk_check_server_config "$EXPECTED_DIR" 2>"$root/warning"
-    grep -q 'older Server' "$root/warning"
+    if (idesk_check_server_config "$EXPECTED_DIR") 2>"$root/warning"; then exit 1; fi
+    grep -q 'managed relay support' "$root/warning"
     if grep -q 'fixture' "$root/warning"; then exit 1; fi
     [ "$(cat "$EXPECTED_DIR/.env")" = conflict ]
     rm "$EXPECTED_DIR/.env"

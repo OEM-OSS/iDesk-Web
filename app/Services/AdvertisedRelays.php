@@ -52,6 +52,9 @@ class AdvertisedRelays
      */
     public function addresses(): array
     {
+        if (app(RelayPool::class)->migrated()) {
+            return array_column(Setting::relayServers(), 'address');
+        }
         return $this->saved() ?: self::valid([(string) config('idesk.relay_server')]);
     }
 

@@ -83,7 +83,7 @@ http {
             proxy_send_timeout 3600s;
         }
         location = /ws/relay {
-            proxy_pass http://$rd_ws_host:${IDESK_HBBR_WS_PORT}/;
+            ${IDESK_RELAY_WS_ROUTE}
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;

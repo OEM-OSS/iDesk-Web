@@ -217,6 +217,7 @@ interface Rig {
   transfers: Transferable[][];
   transports: FakeTransport[];
   sessions: FakeSession[];
+  configs: SessionConfig[];
   videos: FakeVideo[];
   audios: FakeAudio[];
   order: string[];
@@ -235,6 +236,7 @@ function makeRig(opts?: {
   const transfers: Transferable[][] = [];
   const transports: FakeTransport[] = [];
   const sessions: FakeSession[] = [];
+  const configs: SessionConfig[] = [];
   const videos: FakeVideo[] = [];
   const audios: FakeAudio[] = [];
   const order: string[] = [];
@@ -258,7 +260,8 @@ function makeRig(opts?: {
         transports.push(t);
         return t;
       }),
-    createSession: (_config, sinks) => {
+    createSession: (config, sinks) => {
+      configs.push(config);
       order.push('createSession');
       const s = new FakeSession(sinks);
       sessions.push(s);
@@ -285,6 +288,7 @@ function makeRig(opts?: {
     transfers,
     transports,
     sessions,
+    configs,
     videos,
     audios,
     order,
@@ -344,6 +348,35 @@ describe('connect flow', () => {
     expect(rig.session().calls.at(-1)).toEqual(['onSignalingBytes', new Uint8Array([1, 2])]);
     rig.session().sinks.sendSignaling(new Uint8Array([3]));
     expect(ws1.sent).toEqual([new Uint8Array([3])]);
+  });
+
+  it('renegotiates with a fresh ID socket and updated route, retaining the canvas and private credentials', async () => {
+    const rig = makeRig();
+    await connect(rig);
+    const original = rig.transports[0]!;
+    rig.session().sinks.emit({ t: 'relayMismatch' });
+    expect(original.closed).toBe(true);
+    expect(rig.posts.at(-1)).toEqual({ t: 'relayMismatch' });
+    const ticket = {
+      wsRelayUrl: 'wss://edge.example.com/relay', relayServer: 'node.example.com:21117',
+      relayNodeUid: 'new-node', relayPoolVersion: 8, signalToken: 'renewed',
+    };
+    rig.host.handle({ c: 'renewRelay', ticket });
+    rig.host.handle({ c: 'renewRelay', ticket });
+    await tick();
+    original.msgCb!(new Uint8Array([1]));
+    original.closeCbs.forEach(cb => cb());
+    expect(rig.sessions).toHaveLength(2);
+    expect(rig.configs[1]).toMatchObject({ ...ticket, password: CONFIG.password });
+    expect(rig.videos).toHaveLength(1);
+    expect(rig.session().names()).not.toContain('onSignalingBytes');
+    expect(rig.states().some(s => s.state === 'error')).toBe(false);
+    rig.sessions[1]!.sinks.openRelay('node.example.com:21117');
+    await tick();
+    expect(rig.order.filter(item => item.startsWith('openWs:'))).toEqual([
+      `openWs:${CONFIG.wsIdUrl}`, `openWs:${CONFIG.wsIdUrl}`, `openWs:${ticket.wsRelayUrl}`,
+    ]);
+    rig.host.handle({ c: 'disconnect' });
   });
 
   it('openRelay opens ws2 at wsRelayUrl, wires onRelayBytes, then calls relayOpened', async () => {

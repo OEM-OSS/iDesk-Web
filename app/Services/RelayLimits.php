@@ -60,7 +60,8 @@ class RelayLimits
     /** The bundled relay runs here, so there is something to configure. */
     public static function available(): bool
     {
-        return (bool) config('idesk.embedded_server') && (string) config('idesk.server_dir') !== '';
+        return (bool) config('idesk.embedded_server') && (string) config('idesk.server_dir') !== ''
+            && ! app(RelayPool::class)->migrated();
     }
 
     /**
@@ -113,6 +114,9 @@ class RelayLimits
      */
     public function save(array $limits): bool
     {
+        if (app(RelayPool::class)->migrated()) {
+            return false;
+        }
         $limits = self::normalize($limits);
         Setting::put(self::SETTING, json_encode($limits));
         $this->writeEnvFile($limits);

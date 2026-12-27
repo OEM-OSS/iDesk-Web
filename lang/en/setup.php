@@ -5,7 +5,7 @@ return [
     '2_confirm_first_heartbeat' => '2. Confirm the first heartbeat',
     '3_recommended_security' => '3. Recommended security',
     'administrator_2fa' => 'Administrator 2FA',
-    'and_enter_your_id_server' => 'and enter your ID server, relay server, key and API server.',
+    'and_enter_your_id_server' => 'and enter the ID server, key and API server. Leave the relay server blank for automatic assignment.',
     'complete_server_settings' => 'Complete Server settings',
     'copy_them_from_client_setup' => 'Copy them from Client Setup',
     'device_approval' => 'Device approval',

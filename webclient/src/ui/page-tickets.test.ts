@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSessionConfig, type RdGlobalConfig } from './common';
-import { PageTickets, withTicket } from './page-tickets';
+import { PageTickets, RelayAttempt, withTicket } from './page-tickets';
+import { tl } from '../i18n';
+import { isRtcEvent, webRtcFor } from './webrtc-host';
 
 function page(): RdGlobalConfig {
   return {
@@ -23,6 +25,13 @@ function response(token: string): Response {
   return Response.json({ signal_token: token });
 }
 
+function route(version: number): Response {
+  return Response.json({
+    signal_token: `ticket-${version}`, ws_relay_url: `wss://edge${version}.example.org/relay`,
+    relay_server: `tcp${version}.example.org`, relay_node_uid: `node-${version}`, relay_pool_version: version,
+  });
+}
+
 describe('web client admission', () => {
   const request = vi.fn<typeof fetch>();
   beforeEach(() => {
@@ -35,6 +44,107 @@ describe('web client admission', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each(['regular', 'guest'])('refreshes the %s route once per connection, even across worker replacement', async (kind) => {
+    const cfg = kind === 'guest' ? share() : page();
+    const tickets = new PageTickets(cfg, vi.fn());
+    const attempt = new RelayAttempt();
+    const config = buildSessionConfig(cfg, '123456789', 'secret');
+    const connect = vi.fn();
+    const fail = vi.fn();
+    const worker = { postMessage: vi.fn() } as unknown as Worker;
+    request.mockResolvedValueOnce(route(1)).mockResolvedValueOnce(route(2)).mockResolvedValueOnce(route(3));
+    const mismatch = withTicket(tickets, config, () => true, connect, fail, attempt);
+    await tickets.refresh();
+    expect(connect).toHaveBeenCalledOnce();
+    expect(config).toMatchObject({
+      signalToken: 'ticket-1', wsRelayUrl: 'wss://edge1.example.org/relay',
+      relayServer: 'tcp1.example.org', relayNodeUid: 'node-1', relayPoolVersion: 1,
+    });
+    await mismatch(worker);
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      c: 'renewRelay', ticket: {
+        signalToken: 'ticket-2', wsRelayUrl: 'wss://edge2.example.org/relay',
+        relayServer: 'tcp2.example.org', relayNodeUid: 'node-2', relayPoolVersion: 2,
+      },
+    });
+    // A new worker and a normal ticket refresh cannot grant another retry.
+    const replacement = { postMessage: vi.fn() } as unknown as Worker;
+    const mismatchAgain = withTicket(tickets, config, () => true, connect, fail, attempt);
+    await tickets.refresh();
+    await mismatchAgain(replacement);
+    expect(fail).toHaveBeenCalledWith(tl('relay_mismatch'));
+    expect(replacement.postMessage).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(3);
+    // A separate, explicitly initiated connection has its own budget.
+    request.mockResolvedValueOnce(route(4));
+    await new RelayAttempt().onMismatch(tickets, () => true, fail)(replacement);
+    expect(replacement.postMessage).toHaveBeenCalledOnce();
+    tickets.dispose();
+  });
+
+  it('handles a mismatch with WebRTC off and rejects a second mismatch without another ticket request', async () => {
+    const tickets = new PageTickets(page(), vi.fn());
+    const fail = vi.fn();
+    const worker = { postMessage: vi.fn() } as unknown as Worker;
+    const retry = new RelayAttempt().onMismatch(tickets, () => true, fail);
+    const rtc = webRtcFor(worker, () => void retry(worker));
+    request.mockResolvedValueOnce(route(2));
+    expect(isRtcEvent(rtc, { t: 'relayMismatch' })).toBe(true);
+    await tickets.refresh();
+    expect(isRtcEvent(rtc, { t: 'relayMismatch' })).toBe(true);
+    expect(request).toHaveBeenCalledOnce();
+    expect(worker.postMessage).toHaveBeenCalledOnce();
+    expect(fail).toHaveBeenCalledWith(tl('relay_mismatch'));
+  });
+
+  it('never dials a stale URL when the pool is unavailable or only partially described', async () => {
+    const cfg = { ...page(), wsRelayUrl: 'wss://old.example.org/relay' };
+    const tickets = new PageTickets(cfg, vi.fn());
+    const connect = vi.fn();
+    const fail = vi.fn();
+    const config = buildSessionConfig(cfg, '123456789', '');
+    for (const relay_server of [null, 'tcp.example.org']) {
+      request.mockResolvedValueOnce(Response.json({
+        signal_token: 'new', ws_relay_url: null, relay_server, relay_node_uid: null, relay_pool_version: null,
+      }));
+      withTicket(tickets, config, () => true, connect, fail);
+      await tickets.refresh();
+    }
+    expect(fail).toHaveBeenCalledTimes(2);
+    expect(fail).toHaveBeenCalledWith(tl('relay_unavailable'));
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('honors the external WS bridge when the console has no managed pool', async () => {
+    const cfg = page();
+    const tickets = new PageTickets(cfg, vi.fn());
+    const config = buildSessionConfig(cfg, '123456789', '');
+    request.mockResolvedValueOnce(Response.json({
+      signal_token: '', ws_relay_url: 'ws://console.example.org:8080/ws/relay',
+      relay_server: null, relay_node_uid: null, relay_pool_version: null,
+    }));
+    const connect = vi.fn();
+    withTicket(tickets, config, () => true, connect, vi.fn());
+    await tickets.refresh();
+    expect(connect).toHaveBeenCalledOnce();
+    expect(config).toMatchObject({ wsRelayUrl: 'ws://console.example.org:8080/ws/relay', relayServer: null });
+  });
+
+  it('ends a revoked guest on a mismatch without sending another connect command', async () => {
+    const cfg = share();
+    const ended = vi.fn();
+    const tickets = new PageTickets(cfg, ended);
+    const worker = { postMessage: vi.fn() } as unknown as Worker;
+    const fail = vi.fn();
+    request.mockResolvedValueOnce(route(1)).mockResolvedValueOnce(new Response(null, { status: 410 }));
+    const retry = withTicket(tickets, buildSessionConfig(cfg, '123456789', ''), () => true, vi.fn(), fail);
+    await tickets.refresh();
+    await retry(worker);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(fail).not.toHaveBeenCalled();
+    expect(worker.postMessage).not.toHaveBeenCalled();
   });
 
   it('checks the original account on each new connection, even after an idle tab', async () => {

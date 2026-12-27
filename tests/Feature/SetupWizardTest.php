@@ -31,6 +31,15 @@ it('warns when a client value is still unset', function () {
         ->assertSee('is not set yet');
 });
 
+it('allows automatic assignment without a manual relay', function () {
+    config(['app.url' => 'https://desk.example.test', 'idesk.relay_server' => '']);
+    Setting::put('id_server', 'id.example.test:21116');
+    Setting::put('public_key', 'PUBLIC_KEY');
+
+    Livewire::actingAs(User::factory()->admin()->create())
+        ->test(SetupWizard::class)->assertSee(__('setup.and_enter_your_id_server'))->assertDontSee(__('setup.one_or_more_of_those'));
+});
+
 it('prompts on an empty install and remembers a dismissal', function () {
     $admin = User::factory()->admin()->create();
     expect(SetupWizard::shouldPrompt($admin))->toBeTrue();

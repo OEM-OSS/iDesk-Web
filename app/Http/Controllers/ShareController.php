@@ -70,7 +70,8 @@ class ShareController extends Controller
         $device = $share->device;
         ConsoleAudit::system('device.share.open', 'Share link "'.$share->label.'" opened for device '.$device->rustdesk_id.' from '.$request->ip(), 'device', $device->rustdesk_id);
 
-        [$wsIdUrl, $wsRelayUrl] = WebClientPageController::wsUrls($request);
+        [$wsIdUrl] = WebClientPageController::wsUrls($request);
+        $relay = WebClientPageController::relayRoute($request);
 
         return response()->json([
             'session' => $key,
@@ -82,7 +83,10 @@ class ShareController extends Controller
                 'peerId' => $device->rustdesk_id,
                 'serverKeyB64' => Setting::server('public_key'),
                 'wsIdUrl' => $wsIdUrl,
-                'wsRelayUrl' => $wsRelayUrl,
+                'wsRelayUrl' => $relay['ws_relay_url'],
+                'relayNodeUid' => $relay['relay_node_uid'],
+                'relayServer' => $relay['relay_server'],
+                'relayPoolVersion' => $relay['relay_pool_version'],
                 'myId' => 'share-'.$share->id,
                 // Shown in the device's accept window.
                 'myName' => Str::limit($share->label, 60, '').' (share link)',
@@ -124,7 +128,7 @@ class ShareController extends Controller
         }
 
         return response()
-            ->json(['ok' => true, 'signal_token' => ServerLink::shareTicket($share)])
+            ->json(['ok' => true, 'signal_token' => ServerLink::shareTicket($share)] + WebClientPageController::relayRoute($request))
             ->header('Cache-Control', 'no-store');
     }
 

@@ -2,7 +2,7 @@ import type { DisplayInfo, SessionConfig, SessionEvent, UiCommand } from '../cor
 import { disconnectIndependentWorker } from './advanced-worker-lifecycle';
 import { MseVideoPlayer } from '../media/mse-video';
 import { htl, tl } from '../i18n';
-import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { isRtcEvent, webRtcFor, type WorkerRtc } from './webrtc-host';
 import { withTicket, type PageTickets } from './page-tickets';
 
 export function buildCameraConfig(source: SessionConfig): SessionConfig {
@@ -22,7 +22,7 @@ type CameraWorkerEvent = SessionEvent | { t: 'h264'; data: Uint8Array; key: bool
 export class CameraPanel {
   private shell: HTMLElement | undefined;
   private worker: Worker | undefined;
-  private rtc: WebRtcHost | undefined;
+  private rtc: WorkerRtc | undefined;
   private canvas: HTMLCanvasElement | undefined;
   private video: HTMLVideoElement | undefined;
   private status: HTMLElement | undefined;
@@ -68,19 +68,19 @@ export class CameraPanel {
 
     const offscreen = this.canvas.transferControlToOffscreen();
     this.worker = new Worker(this.deps.workerUrl, { type: 'module' });
-    const rtc = webRtcFor(this.worker);
-    this.rtc = rtc;
+    this.rtc = webRtcFor(this.worker, () => void retryRelay(worker));
     this.worker.onmessage = (event: MessageEvent<CameraWorkerEvent>) => {
-      if (!isRtcEvent(rtc, event.data)) this.onEvent(event.data);
+      if (this.worker !== worker) return;
+      if (!isRtcEvent(this.rtc, event.data)) this.onEvent(event.data);
     };
     this.worker.onerror = () => this.fail(tl('camera_worker_failed'));
     const worker = this.worker;
-    withTicket(this.deps.tickets, config, () => this.worker === worker,
+    const retryRelay = withTicket(this.deps.tickets, config, () => this.worker === worker,
       () => worker.postMessage(
         { c: 'connect', config: buildCameraConfig(config), canvas: offscreen } satisfies UiCommand,
         [offscreen],
       ),
-      () => this.fail(tl('camera_connection_failed')));
+      (detail) => this.fail(detail ?? tl('camera_connection_failed')));
   }
 
   private onEvent(event: CameraWorkerEvent): void {

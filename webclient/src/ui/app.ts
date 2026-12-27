@@ -89,7 +89,7 @@ import {
   type ShareInfo,
 } from './common';
 import { FilePanel } from './file-panel';
-import { PageTickets, withTicket } from './page-tickets';
+import { PageTickets, RelayAttempt, withTicket } from './page-tickets';
 import { TerminalPanel } from './terminal-panel';
 import { TerminalApp, terminalModeFromSearch } from './terminal-app';
 import { consumeTwoFactorCode, logoUrl, renderConnectCard, showTwoFactor, type ConnectCardEls } from './connect-card';
@@ -127,7 +127,7 @@ import {
   type InputModePref,
   type SessionPrefs,
 } from './session-prefs';
-import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { isRtcEvent, webRtcFor, type WorkerRtc } from './webrtc-host';
 import { showWindowsSessions, watchFirstFrame, type WindowsOffer } from './windows-sessions';
 
 // Back-compat: everything that used to live here is re-exported for tests and
@@ -264,7 +264,7 @@ export class RdApp {
   private el!: Els;
   private canvas!: HTMLCanvasElement;
   private worker: Worker | undefined;
-  private rtc: WebRtcHost | undefined;
+  private rtc: WorkerRtc | undefined;
   private detach: (() => void) | undefined;
   private workerUrl = '';
   private fixedPeerId = '';
@@ -296,6 +296,7 @@ export class RdApp {
   private blockInputPending = false;
   private lockAfterSessionEnd = false;
   private reconnectConfig: SessionConfig | undefined;
+  private relayAttempt = new RelayAttempt();
   private restartFlow: RestartFlow | undefined;
   private windowsOffer?: WindowsOffer;
   private dismissSessions?: () => void;
@@ -2638,6 +2639,7 @@ export class RdApp {
     } else {
       config = buildSessionConfig(this.cfg, peerId, typed, undefined, undefined, !this.refusedAddressBookPeers.has(peerId));
     }
+    this.relayAttempt = new RelayAttempt();
     this.startSession({ ...config, sessionId: newSessionId() });
   }
 
@@ -2826,19 +2828,24 @@ export class RdApp {
     const offscreen = canvas.transferControlToOffscreen();
     const worker = new Worker(this.workerUrl, { type: 'module' });
     this.worker = worker;
-    const rtc = webRtcFor(worker);
-    this.rtc = rtc;
+    this.rtc = webRtcFor(worker, () => void retryRelay(worker));
     worker.onmessage = (e: MessageEvent<UiWorkerEvent>) => {
-      if (!isRtcEvent(rtc, e.data)) this.onEvent(e.data);
+      if (this.worker !== worker) return;
+      if (!isRtcEvent(this.rtc, e.data)) this.onEvent(e.data);
     };
     worker.onerror = (e: ErrorEvent) => this.setState('error', e.message || tl('session_worker_failed'));
     const cmd: UiCommand = { c: 'connect', config: {
       ...config,
       currentWindowsSessionOnly: !!this.share || this.viewOnly,
     }, canvas: offscreen };
-    withTicket(this.tickets, cmd.config, () => this.worker === worker,
+    const retryRelay = withTicket(this.tickets, cmd.config, () => this.worker === worker,
       () => worker.postMessage(cmd, [offscreen]),
-      () => this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') }));
+      (detail) => {
+        if (!detail) return this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') });
+        // A repeated mismatch must not enter the automatic reconnect loop.
+        this.clearRestartFlow();
+        this.setState('error', detail);
+      }, this.relayAttempt);
     this.detach = attachInput(canvas, (c) => this.post(c), () => this.currentRect(), this.inputOptions());
     const shown = this.share ? this.share.deviceName || this.share.label : this.peerId;
     this.el.peerLabel.textContent = shown;

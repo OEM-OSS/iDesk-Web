@@ -10,6 +10,7 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\DevicePresenceSnooze;
 use App\Models\NotificationDelivery;
+use App\Models\RelayNode;
 use App\Models\Setting;
 use App\Models\UserGroup;
 use App\Services\AdvertisedRelays;
@@ -18,6 +19,8 @@ use App\Services\DeviceEnrollment;
 use App\Services\MailSettings;
 use App\Services\OidcService;
 use App\Services\RelayLimits;
+use App\Services\RelayNodeValidation;
+use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Support\ClientLink;
 use App\Support\IceServers;
@@ -25,6 +28,7 @@ use App\Support\LoginEmailVerification;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
@@ -243,7 +247,6 @@ class SettingsPage extends Component
         // Only an explicit override belongs in the form. Saving another tab
         // must not pin the ID server inherited from IDESK_ID_SERVER or APP_URL.
         $this->idServer = trim((string) Setting::get('id_server'));
-        $this->relayServer = Setting::server('relay_server');
         $this->publicKey = Setting::server('public_key');
         $this->onlineWindow = (int) (Setting::get('online_window', (string) config('idesk.online_window')) ?: 60);
         $this->rdgenUrl = Setting::get('rdgen_url', config('idesk.rdgen_url')) ?? '';
@@ -305,6 +308,10 @@ class SettingsPage extends Component
             $this->appriseScopeDevices[$suffix] = json_decode((string) Setting::get('apprise_scope_devices_'.$suffix, '[]'), true) ?: [];
         }
 
+        if (app(RelayPool::class)->migrated()) {
+            return;
+        }
+        $this->relayServer = Setting::server('relay_server');
         $this->loadRelayLimits();
         $this->relaysLive = AdvertisedRelays::available() ? app(AdvertisedRelays::class)->live() : null;
 
@@ -335,7 +342,7 @@ class SettingsPage extends Component
 
     public function saveRelayLimits(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        $this->authorizeLegacyRelayWrite();
         if (! RelayLimits::available()) {
             return;
         }
@@ -358,7 +365,7 @@ class SettingsPage extends Component
     /** Fill the form with hbbr's built-in values; nothing changes until Save. */
     public function resetRelayLimits(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        $this->authorizeLegacyRelayWrite();
 
         $this->relayLimits = RelayLimits::DEFAULTS;
         $this->resetValidation();
@@ -367,7 +374,7 @@ class SettingsPage extends Component
     /** Append a blank relay row for the operator to fill in. */
     public function addRelay(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        $this->authorizeLegacyRelayWrite();
 
         $this->relayServers[] = ['address' => '', 'geo' => ''];
     }
@@ -375,10 +382,16 @@ class SettingsPage extends Component
     /** Drop a relay row and re-index the list. */
     public function removeRelay(int $index): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        $this->authorizeLegacyRelayWrite();
 
         unset($this->relayServers[$index]);
         $this->relayServers = array_values($this->relayServers);
+    }
+
+    private function authorizeLegacyRelayWrite(): void
+    {
+        $this->authorizeConsole('setting', 'rw');
+        abort_if(app(RelayPool::class)->migrated(), 403);
     }
 
     /**
@@ -497,34 +510,16 @@ class SettingsPage extends Component
             return;
         }
 
-        // Drop blank rows; persist the pool as JSON in the Setting model. The single
-        // relay_server value stays as the fallback for empty lists (docs/relay-protocol.md).
-        $relays = array_values(array_filter(array_map(fn ($r) => [
-            'address' => trim((string) ($r['address'] ?? '')),
-            'geo' => trim((string) ($r['geo'] ?? '')),
-        ], $this->relayServers), fn ($r) => $r['address'] !== ''));
-
-        $this->relayServers = $relays;
-        Setting::put('relay_servers', json_encode($relays));
-
         $this->idServer = trim($this->idServer);
-        Setting::put('id_server', $this->idServer);
-        // The field shows the environment's address until one is saved. Left
-        // as it was, it stays unsaved: the bundled ID server hands a saved
-        // address to clients (#181), and a copy of the environment's would go
-        // stale the day IDESK_RELAY_SERVER or APP_URL changes.
-        $relayServer = trim($this->relayServer);
-        Setting::put('relay_server', $relayServer === trim((string) config('idesk.relay_server')) ? '' : $relayServer);
-        if (AdvertisedRelays::available()) {
-            $relayService = app(AdvertisedRelays::class);
-            // hbbs swaps the list a moment after the command, so show what was sent.
-            $this->relaysLive = $relayService->apply() ? $relayService->addresses() : $relayService->live();
+        if (! $this->saveServerIdentity()) {
+            $this->tab = 'server';
+            $this->addError('idServer', __('relays.id_conflict'));
+
+            return;
         }
-        // Pasting a key through an editor commonly drags in a trailing newline
-        // or space. The comparison is exact, so an untrimmed key fails exactly
-        // like a wrong one and there is nothing on screen to hint at why.
-        if (Setting::bundledServerKey() === '') {
-            Setting::put('public_key', trim($this->publicKey));
+        // A form may have been open when the migration ran. Never trust its old relay fields.
+        if (! app(RelayPool::class)->migrated()) {
+            $this->saveLegacyRelays();
         }
         Setting::put('online_window', (string) $this->onlineWindow);
         Setting::put('rdgen_url', rtrim($this->rdgenUrl, '/'));
@@ -849,9 +844,47 @@ class SettingsPage extends Component
         return $query->get(['id', 'name']);
     }
 
+    /** Serialize ID-port changes with relay edits, including a concurrent enable of native WS. */
+    private function saveServerIdentity(): bool
+    {
+        return DB::transaction(function () {
+            if (app(RelayPool::class)->lock()) {
+                $port = RelayNodeValidation::idPort($this->idServer);
+                if ($port !== RelayNodeValidation::idPort() && RelayNode::where('native_ws_enabled', true)
+                    ->whereIn('advertise_port', [$port, $port - 1])->exists()) {
+                    return false;
+                }
+            }
+            Setting::put('id_server', $this->idServer);
+            if (Setting::bundledServerKey() === '') {
+                Setting::put('public_key', trim($this->publicKey));
+            }
+
+            return true;
+        });
+    }
+
+    private function saveLegacyRelays(): void
+    {
+        $this->relayServers = array_values(array_filter(array_map(fn ($r) => [
+            'address' => trim((string) ($r['address'] ?? '')),
+            'geo' => trim((string) ($r['geo'] ?? '')),
+        ], $this->relayServers), fn ($r) => $r['address'] !== ''));
+        Setting::put('relay_servers', json_encode($this->relayServers));
+
+        // Do not pin the environment's fallback address just by saving another tab.
+        $relayServer = trim($this->relayServer);
+        Setting::put('relay_server', $relayServer === trim((string) config('idesk.relay_server')) ? '' : $relayServer);
+        if (AdvertisedRelays::available()) {
+            $relayService = app(AdvertisedRelays::class);
+            $this->relaysLive = $relayService->apply() ? $relayService->addresses() : $relayService->live();
+        }
+    }
+
     public function render()
     {
         $isAdmin = (bool) auth()->user()?->is_admin;
+        $pool = app(RelayPool::class);
 
         return view('livewire.settings-page', [
             'apiUrl' => rtrim(config('app.url'), '/'),
@@ -861,7 +894,8 @@ class SettingsPage extends Component
             // Older consoles stored these defaults when any settings tab was saved.
             // Show the operator what is active without silently rewriting either value.
             'legacyInstaller' => strtolower((string) parse_url(trim($this->rdgenUrl), PHP_URL_HOST)) === 'rdgen.crayoneater.org',
-            'relayLimitsAvailable' => RelayLimits::available(),
+            'relayPool' => $pool->migrated() ? $pool->summary() : null,
+            'relayLimitsAvailable' => ! $pool->migrated() && RelayLimits::available(),
             'bundledKey' => Setting::bundledServerKey() !== '',
             'userGroups' => UserGroup::query()->orderBy('name')->get(['id', 'name']),
             'oidcCallbackUrl' => route('login.oidc.callback'),

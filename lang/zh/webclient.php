@@ -122,6 +122,8 @@ return [
     'error' => '错误',
     'error_malformed_rendezvous' => '从服务器收到无效响应',
     'error_relay_response_unsigned' => '中继响应未经服务器签名',
+    'relay_mismatch' => '中继与控制台配置仍不一致，请核对中继设置后重新连接。',
+    'relay_unavailable' => '当前没有可用的网页中继，请核对中继设置后重试。',
     'error_server_trust_failed' => '无法验证服务器：:message',
     'event_log' => '事件日志',
     'exit_fullscreen' => '退出全屏',

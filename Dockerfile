@@ -48,7 +48,7 @@ RUN php -r 'exit(version_compare(PHP_VERSION, "8.5.13", ">=") ? 0 : 1);' \
 # apk upgrade takes Alpine's security fixes: the base image keeps the package
 # versions it was built with (musl, curl, expat and so on).
 RUN apk upgrade --no-cache \
-    && apk add --no-cache nginx supervisor icu-libs gettext curl \
+    && apk add --no-cache nginx supervisor icu-libs gettext curl su-exec \
     && apk add --no-cache --virtual .build icu-dev openssl-dev \
     && docker-php-ext-configure ftp --with-ftp-ssl \
     && docker-php-ext-install -j"$(nproc)" pdo_mysql bcmath intl ftp \
@@ -75,11 +75,13 @@ COPY --from=server /usr/bin/cortendesk-utils /usr/bin/idesk-utils
 COPY docker/php.ini /usr/local/etc/php/conf.d/idesk.ini
 COPY docker/nginx.conf.template /etc/nginx/nginx.conf.template
 COPY docker/supervisord.conf /etc/supervisord.conf
-COPY docker/idesk-server.conf /etc/idesk/idesk-server.conf
+COPY docker/idesk-hbbs.conf docker/idesk-hbbr.conf /etc/idesk/
 COPY docker/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh /usr/bin/idesk-hbbs /usr/bin/idesk-hbbr /usr/bin/idesk-utils \
     && /bin/sh -n /entrypoint.sh && /bin/sh -n /app/docker/installation.sh \
+    && /bin/sh -n /app/docker/id-local.sh && /bin/sh -n /app/docker/relay-local.sh \
+    && env -u KEY true \
     && mkdir -p /data /run/nginx /etc/supervisor.d \
     && chown -R www-data:www-data /data /app/storage /app/bootstrap/cache
 

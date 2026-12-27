@@ -232,12 +232,37 @@ export class WebRtcHost {
   }
 }
 
-/** A WebRtcHost driven by this session worker. */
-export function webRtcFor(worker: Worker): WebRtcHost {
-  return new WebRtcHost((cmd, transfer) => worker.postMessage(cmd, transfer ?? []));
+export type WorkerRtc = Pick<WebRtcHost, 'handle' | 'close'>;
+
+/** Each negotiation gets its own peer connection, even in the same worker.
+ * Ignore late offers and candidates from the abandoned connection. */
+export function webRtcFor(worker: Worker, retryRelay: () => void): WorkerRtc {
+  let host: WebRtcHost | undefined;
+  return {
+    handle(ev) {
+      if (ev.t === 'relayMismatch') {
+        this.close();
+        retryRelay();
+        return true;
+      }
+      if (ev.t === 'rtcOffer') {
+        this.close();
+        const next = new WebRtcHost((cmd, transfer) => {
+          if (host === next) worker.postMessage(cmd, transfer ?? []);
+        });
+        host = next;
+      }
+      return host?.handle(ev) ?? false;
+    },
+    close() {
+      const previous = host;
+      host = undefined;
+      previous?.close();
+    },
+  };
 }
 
-/** Route the worker's WebRTC events to the host; true when the event was one. */
-export function isRtcEvent(host: WebRtcHost | undefined, ev: unknown): boolean {
+/** Route worker negotiation events, including relay mismatches when WebRTC is off. */
+export function isRtcEvent(host: WorkerRtc | undefined, ev: unknown): boolean {
   return host !== undefined && typeof ev === 'object' && ev !== null && host.handle(ev as WorkerOutMessage);
 }

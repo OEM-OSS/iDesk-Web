@@ -19,6 +19,16 @@
                 <option value="lan">{{ __('logs.path_lan') }}</option>
                 <option value="unknown">{{ __('logs.path_unknown') }}</option>
             </select>
+            <select class="form-select rd-toolbar-filter" wire:model.live="relayNode" aria-label="{{ __('relays.node') }}">
+                <option value="">{{ __('relays.all_nodes') }}</option>
+                <option value="unknown">{{ __('relays.unattributed') }}</option>
+                @foreach ($relayNodes as $id => $name)
+                    <option value="{{ $id }}">{{ $name }} · #{{ $id }}</option>
+                @endforeach
+                @if ($relayNode !== '' && $relayNode !== 'unknown' && ! $relayNodes->has($relayNode))
+                    <option value="{{ $relayNode }}">{{ __('relays.node') }} #{{ $relayNode }}</option>
+                @endif
+            </select>
             <select class="form-select rd-toolbar-narrow" wire:model.live="perPage" aria-label="{{ __('logs.rows_per_page') }}">
                 <option value="20">20</option>
                 <option value="50">50</option>
@@ -65,7 +75,12 @@
                         <td>
                             <x-conn-type :type="$conn->conn_type" icon/>
                         </td>
-                        <td><x-conn-path :conn="$conn"/></td>
+                        <td>
+                            <x-conn-path :conn="$conn"/>
+                            @if ($conn->transport() === 'relay')
+                                <span class="rd-cell-sub">{{ $conn->relaySession?->relay_node_name ?? __('relays.unattributed') }}</span>
+                            @endif
+                        </td>
                         <td class="rd-mono text-nowrap">{{ $conn->ip ?: '—' }}</td>
                         <td>
                             @if ($conn->closed_at)
@@ -128,6 +143,9 @@
                     <div class="rd-mini-foot">
                         <x-conn-type :type="$conn->conn_type"/>
                         <x-conn-path :conn="$conn" hide-unknown/>
+                        @if ($conn->transport() === 'relay')
+                            <span class="rd-mini-sub">{{ $conn->relaySession?->relay_node_name ?? __('relays.unattributed') }}</span>
+                        @endif
                         <span class="rd-mini-sub text-end">
                             {{ $conn->ip ?: '—' }} · {{ $conn->created_at?->diffForHumans(short: true) }}
                         </span>

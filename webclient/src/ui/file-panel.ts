@@ -33,7 +33,7 @@ import {
 } from '../core/file-transfer';
 import { escapeHtml, iconHtml } from './common';
 import { htl, pageLang, tl, tn } from '../i18n';
-import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { isRtcEvent, webRtcFor, type WorkerRtc } from './webrtc-host';
 import { withTicket, type PageTickets } from './page-tickets';
 
 type PickerWindow = Window & {
@@ -151,7 +151,7 @@ export class FilePanel {
   private readonly opts: FilePanelOpts;
   private el!: Els;
   private worker: Worker | undefined;
-  private rtc: WebRtcHost | undefined;
+  private rtc: WorkerRtc | undefined;
   private state: SessionState = 'closed';
   private peerLabel = '';
   private sep: '\\' | '/' = '/';
@@ -237,19 +237,19 @@ export class FilePanel {
     this.teardown();
     const worker = new Worker(this.opts.workerUrl, { type: 'module' });
     this.worker = worker;
-    const rtc = webRtcFor(worker);
-    this.rtc = rtc;
+    this.rtc = webRtcFor(worker, () => void retryRelay(worker));
     worker.onmessage = (e: MessageEvent) => {
-      if (!isRtcEvent(rtc, e.data)) this.onEvent(e.data as SessionEvent);
+      if (this.worker !== worker) return;
+      if (!isRtcEvent(this.rtc, e.data)) this.onEvent(e.data as SessionEvent);
     };
     worker.onerror = (e: ErrorEvent) => {
       this.state = 'error';
       this.setStatus('error', e.message || tl('session_worker_failed'));
       this.teardown();
     };
-    withTicket(this.opts.tickets, config, () => this.worker === worker,
+    const retryRelay = withTicket(this.opts.tickets, config, () => this.worker === worker,
       () => this.post({ c: 'connectFile', config }),
-      () => this.onEvent({ t: 'state', state: 'error', detail: tl('connection_failed') }));
+      (detail) => this.onEvent({ t: 'state', state: 'error', detail: detail ?? tl('connection_failed') }));
     this.state = 'connecting';
     this.setStatus('busy', tl('opening_file_channel'));
   }

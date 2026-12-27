@@ -3,12 +3,11 @@
 namespace App\Console\Commands;
 
 use App\Services\AdvertisedRelays;
+use App\Services\RelayPool;
 use Illuminate\Console\Command;
 
 /**
- * Give the bundled ID server the relay list saved on Settings → Server (#181).
- * The container runs this at every start, before hbbs, so the list is right
- * after an upgrade or a restored database too.
+ * Legacy console command. After migration only report pool state.
  */
 class ApplyRelayServers extends Command
 {
@@ -20,6 +19,14 @@ class ApplyRelayServers extends Command
 
     public function handle(AdvertisedRelays $relays): int
     {
+        $pool = app(RelayPool::class);
+        if ($pool->migrated()) {
+            $summary = $pool->summary();
+            $this->line(sprintf('[idesk] relay pool %s (%d/%d reachable)',
+                $summary['status'], $summary['active'], $summary['enabled']));
+
+            return self::SUCCESS;
+        }
         if (! AdvertisedRelays::available()) {
             $this->line('The ID server does not run in this container; nothing to do.');
 

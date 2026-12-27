@@ -3,6 +3,7 @@
 use App\Models\AddressBook;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\RelayPool;
 
 it('serves the webclient bootstrap script without auth', function () {
     $this->get('/webclient-config/index.js')
@@ -114,6 +115,43 @@ it('lets explicit config win over anything derived', function () {
         ->assertOk()
         ->assertSee('wss:\/\/edge.example.com\/id', false)
         ->assertDontSee('192.168.7.50:8080\/ws\/id', false);
+});
+
+it('refreshes the confirmed web node together with the ticket and never falls back for an empty managed pool', function () {
+    $user = User::factory()->create();
+    $data = ['my_id' => 'web-'.$user->id];
+    $first = [
+        'ws_relay_url' => 'wss://edge.example.com/relay',
+        'relay_node_uid' => 'ba9870ab-7115-4d4e-a04c-a7b5140093db',
+        'relay_server' => 'node.example.com:21117',
+        'relay_pool_version' => 8,
+    ];
+    $next = [
+        'ws_relay_url' => 'wss://edge2.example.com/relay',
+        'relay_node_uid' => '49b0bee3-7100-4115-9e40-b647c760fbd1',
+        'relay_server' => '[2001:db8::4]:31117',
+        'relay_pool_version' => 9,
+    ];
+    $unavailable = array_fill_keys(array_keys($first), null);
+    $this->partialMock(RelayPool::class)->shouldReceive('webRoute')->times(3)->andReturn($first, $next, $unavailable);
+
+    $this->actingAs($user)->get('/webclient')->assertOk()
+        ->assertSee('wss:\/\/edge.example.com\/relay', false)
+        ->assertSee('node.example.com:21117')->assertSee($first['relay_node_uid']);
+    $this->postJson('/webclient/ticket', ['my_id' => 'web-0'])->assertForbidden();
+    $this->postJson('/webclient/ticket', $data)->assertOk()->assertJson($next)->assertJsonStructure(['signal_token']);
+    $this->postJson('/webclient/ticket', $data)->assertOk()->assertJson($unavailable)->assertJsonStructure(array_keys($first));
+});
+
+it('refreshes the original external bridge without a managed TCP expectation', function () {
+    config(['app.url' => 'http://console.example.com:8080', 'idesk.ws_relay_url' => '']);
+    $this->partialMock(RelayPool::class)->shouldReceive('webRoute')->once()->andReturn(null);
+    $user = User::factory()->create();
+    $this->actingAs($user)->postJson('/webclient/ticket', ['my_id' => 'web-'.$user->id])
+        ->assertOk()->assertJson([
+            'ws_relay_url' => 'ws://console.example.com:8080/ws/relay',
+            'relay_node_uid' => null, 'relay_server' => null, 'relay_pool_version' => null,
+        ]);
 });
 
 /*

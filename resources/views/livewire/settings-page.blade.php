@@ -87,12 +87,15 @@
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.id_server_hbbs') }}</label>
                                     <input type="text" class="form-control" wire:model="idServer" placeholder="{{ $defaultIdServer ?: __('settings.e_g_hbbs_example_com') }}">
+                                    @error('idServer') <div class="text-danger">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.host_port_of_rendezvous_server') }}</div>
                                 </div>
+                                @if ($relayPool === null)
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.relay_server_hbbr') }}</label>
                                     <input type="text" class="form-control" wire:model="relayServer" placeholder="{{ __('settings.e_g_hbbs_example_com_2') }}">
                                 </div>
+                                @endif
                                 <div class="mb-3">
                                     <label class="form-label">{{ __('settings.public_key') }}</label>
                                     <input type="text" class="form-control rd-mono" wire:model="publicKey" placeholder="{{ __('settings.contents_of_id_ed25519_pub') }}" @readonly($bundledKey)>
@@ -207,6 +210,15 @@
                         </div>
                     </div>
 
+                    @if ($relayPool !== null)
+                        <div class="card">
+                            <div class="card-body">
+                                <h5>{{ __('relays.title') }}</h5>
+                                <p>{{ __('relays.counts', ['enabled' => $relayPool['enabled'], 'configured' => $relayPool['configured']]) }}</p>
+                                <a class="btn btn-outline-primary" href="{{ route('relay-nodes') }}">{{ __('relays.manage') }}</a>
+                            </div>
+                        </div>
+                    @else
                     <div class="card">
                         <div class="card-header">
                             <h5 class="card-title mb-0">{{ __('settings.relay_servers') }}</h5>
@@ -346,6 +358,7 @@
                             @endif
                         </div>
                     </div>
+                    @endif
                 </div>
             </div>
         </div>
@@ -369,10 +382,14 @@
                             </div>
 
                             <label class="form-label fs-13 text-muted mb-0">{{ __('settings.relay_server') }}</label>
+                            @if ($relayPool !== null)
+                                <p class="form-text mb-2">{{ __('relays.automatic') }}</p>
+                            @else
                             <div class="input-group input-group-sm mb-2">
                                 <input type="text" class="form-control rd-mono" readonly value="{{ $relayServer }}">
                                 <button class="btn btn-light" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line"></i></button>
                             </div>
+                            @endif
 
                             <label class="form-label fs-13 text-muted mb-0">{{ __('settings.api_server') }}</label>
                             <div class="input-group input-group-sm mb-2">

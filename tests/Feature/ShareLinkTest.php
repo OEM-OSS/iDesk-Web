@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\Setting;
 use App\Models\Strategy;
 use App\Models\User;
+use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Support\IceServers;
 use Illuminate\Support\Carbon;
@@ -98,6 +99,32 @@ it('opens a link with a ticket bound to the shared device', function () {
         ->and((int) $ticket['exp'])->toBeLessThanOrEqual(time() + ServerLink::SHARE_TICKET_TTL_SECONDS)
         ->and(ConsoleAudit::where('action', 'device.share.open')->count())->toBe(1)
         ->and(DeviceShareSession::count())->toBe(1);
+});
+
+it('refreshes the share route without widening the ticket and checks revocation before publishing a route', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $route = [
+        'ws_relay_url' => 'wss://share.example.com/relay',
+        'relay_node_uid' => '5aaeb99a-d91c-4947-a724-11c9935fd27b',
+        'relay_server' => 'tcp.example.com:31117',
+        'relay_pool_version' => 10,
+    ];
+    $unavailable = array_fill_keys(array_keys($route), null);
+    $this->partialMock(RelayPool::class)->shouldReceive('webRoute')->times(3)->andReturn($route, $unavailable, $route);
+    $session = startShare($token)->assertOk()
+        ->assertJsonPath('client.wsRelayUrl', $route['ws_relay_url'])
+        ->assertJsonPath('client.relayNodeUid', $route['relay_node_uid'])
+        ->assertJsonPath('client.relayServer', $route['relay_server'])
+        ->assertJsonPath('client.relayPoolVersion', $route['relay_pool_version'])
+        ->json('session');
+
+    pingShare($token, $session)->assertOk()->assertJson($unavailable)->assertJsonStructure(array_keys($route));
+    $res = pingShare($token, $session)->assertOk()->assertJson($route);
+    expect(boundTicket($res->json('signal_token'))['target'])->toBe('123456789')
+        ->and($res->headers->get('Cache-Control'))->toContain('no-store');
+
+    $share->forceFill(['revoked_at' => now()])->save();
+    pingShare($token, $session)->assertStatus(410)->assertJsonMissingPath('ws_relay_url');
 });
 
 it('never lets a ticket outlive its link', function () {

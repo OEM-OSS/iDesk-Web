@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AuditConnection;
 use App\Models\Device;
+use App\Models\RelaySession;
 use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Url;
@@ -32,6 +33,9 @@ class ConnectionLog extends Component
     /** relay, direct, lan, unknown, or '' for all (issue #130). */
     #[Url(except: '')]
     public string $path = '';
+
+    #[Url(except: '')]
+    public string $relayNode = '';
 
     public int $perPage = 20;
 
@@ -65,6 +69,11 @@ class ConnectionLog extends Component
         $this->resetPage();
     }
 
+    public function updatedRelayNode(): void
+    {
+        $this->resetPage();
+    }
+
     public function updatedPerPage(): void
     {
         $this->resetPage();
@@ -72,19 +81,25 @@ class ConnectionLog extends Component
 
     public function resetFilters(): void
     {
-        $this->reset('search', 'dateFrom', 'dateTo', 'path');
+        $this->reset('search', 'dateFrom', 'dateTo', 'path', 'relayNode');
         $this->resetPage();
     }
 
-    protected function query(): Builder
+    private function visibleConnections(): Builder
     {
+        $this->authorizeConsole('audit');
         $user = auth()->user();
 
         return AuditConnection::query()
             ->when(! $user->seesAllDevices(), fn (Builder $q) => $q->whereIn(
                 'rustdesk_id',
-                Device::query()->visibleTo($user)->pluck('rustdesk_id')
-            ))
+                Device::query()->visibleTo($user)->select('rustdesk_id')
+            ));
+    }
+
+    protected function query(): Builder
+    {
+        return $this->visibleConnections()
             ->when($this->search !== '', function (Builder $q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function (Builder $q) use ($s) {
@@ -98,6 +113,15 @@ class ConnectionLog extends Component
             ->when($this->dateFrom !== '', fn (Builder $q) => $q->whereDate('created_at', '>=', $this->dateFrom))
             ->when($this->dateTo !== '', fn (Builder $q) => $q->whereDate('created_at', '<=', $this->dateTo))
             ->when($this->path !== '', fn (Builder $q) => AuditConnection::whereTransport($q, $this->path))
+            ->when($this->relayNode !== '', function (Builder $query) {
+                if ($this->relayNode === 'unknown') {
+                    $query->where(fn (Builder $q) => $q->where('path', 'relay')->orWhereNotNull('relay_session_id'))
+                        ->whereDoesntHave('relaySession', fn (Builder $q) => $q->whereNotNull('relay_node_id'));
+                } else {
+                    $id = filter_var($this->relayNode, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                    $query->whereHas('relaySession', fn (Builder $q) => $q->where('relay_node_id', $id ?: 0));
+                }
+            })
             ->orderByDesc('created_at')
             ->orderByDesc('id');
     }
@@ -108,7 +132,7 @@ class ConnectionLog extends Component
 
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['When', 'Controlled Device', 'From ID', 'From Name', 'Type', 'Path', 'Relayed Bytes', 'IP', 'Closed At', 'Duration (s)', 'Note', 'Note By']);
+            fputcsv($out, ['When', 'Controlled Device', 'From ID', 'From Name', 'Type', 'Path', 'Relayed Bytes', 'IP', 'Closed At', 'Duration (s)', 'Note', 'Note By', 'Relay Node ID', 'Relay Node']);
             foreach ($rows as $row) {
                 fputcsv($out, Csv::row([
                     $row->created_at?->toDateTimeString(),
@@ -123,6 +147,8 @@ class ConnectionLog extends Component
                     $row->closed_at ? $row->created_at->diffInSeconds($row->closed_at) : '',
                     $row->note,
                     $row->noteUser?->username,
+                    $row->relaySession?->relay_node_id,
+                    $row->relaySession?->relay_node_name,
                 ]));
             }
             fclose($out);
@@ -131,7 +157,14 @@ class ConnectionLog extends Component
 
     public function render()
     {
+        // A log reader can see historical names for their devices, never the full admin inventory.
+        $lastSessions = RelaySession::query()->selectRaw('MAX(id)')
+            ->whereIn('id', $this->visibleConnections()->select('relay_session_id')->whereNotNull('relay_session_id'))
+            ->whereNotNull('relay_node_id')->groupBy('relay_node_id');
+
         return view('livewire.connection-log', [
+            'relayNodes' => RelaySession::query()->whereIn('id', $lastSessions)
+                ->orderBy('relay_node_name')->pluck('relay_node_name', 'relay_node_id'),
             'connections' => $this->query()->with([
                 'noteUser', 'relaySession',
                 'controlledDevice' => fn ($q) => $q->visibleTo(auth()->user())->select('rustdesk_id', 'alias'),

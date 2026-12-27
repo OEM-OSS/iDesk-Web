@@ -6,6 +6,8 @@ use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\OidcService;
+use App\Services\RelayNodeMigration;
+use App\Services\RelayPool;
 use App\Support\DatabaseSnapshot;
 use Carbon\CarbonInterface;
 use Illuminate\Encryption\Encrypter;
@@ -58,6 +60,7 @@ class BackupService
 
     /** Transient and installation-local state excluded from the archive and table replacement. */
     public const SKIP_TABLES = [
+        'relay_node_credentials',
         'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs',
         'oidc_auth_requests', 'password_reset_tokens', 'password_resets', 'pending_server_restores',
     ];
@@ -1054,7 +1057,7 @@ class BackupService
             $result['missing_downloads'] = $downloads->missing;
             $staged = ServerRestore::prepare($work.'/'.$serverPath);
             $result['files'] = $staged?->names() ?? [];
-            $result['restart_needed'] = $staged !== null;
+            $result['restart_needed'] = $staged !== null || (bool) config('idesk.embedded_hbbr');
 
             $connection = DB::connection();
             Schema::disableForeignKeyConstraints();
@@ -1066,6 +1069,10 @@ class BackupService
 
             try {
                 $connection->transaction(function () use ($live, $sources, $manifest, $staged, $downloads, &$result) {
+                    $oldVersion = app(RelayPool::class)->lock();
+                    // SKIP_TABLES excludes credentials even from the replacement loop.
+                    // Never allow old tokens to follow reused numeric IDs.
+                    DB::table('relay_node_credentials')->delete();
                     // These tables are excluded from both the dump and replacement.
                     // Their previous user IDs might now identify different people.
                     foreach (['password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
@@ -1126,6 +1133,7 @@ class BackupService
                             $result['dropped_columns'][$table] = array_keys($dropped);
                         }
                     }
+                    app(RelayNodeMigration::class)->restore(isset($sources['relay_nodes']), $oldVersion);
                     User::revokeRestoredBrowserSessions();
                     $staged?->record();
                 });

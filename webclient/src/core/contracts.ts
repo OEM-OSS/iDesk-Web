@@ -15,7 +15,9 @@ export type InitialSessionOptions = { imageQuality?:number; customImageQuality?:
 // console session cookie + this CSRF token) and gets h1 back. Only set when
 // there is neither a typed password nor a saved/session hash.
 export type AddressBookSignIn = { url:string; csrfToken:string };
-export type SessionConfig = { peerId:string; serverKeyB64:string; wsIdUrl:string; wsRelayUrl:string; password:string; myId:string; myName:string; signalToken?:string; savedHashHex?:string; addressBook?:AddressBookSignIn; sessionId?:string; videoAck?:boolean; currentWindowsSessionOnly?:boolean; connType?:'default'|'fileTransfer'|'viewCamera'|'terminal'; terminalServiceId?:string; terminalPersistent?:boolean; initialOptions?:InitialSessionOptions; messages?:Record<string,string>; webrtc?:{ iceServers:{ urls:string; username?:string; credential?:string }[]; relayHoldMs?:number; hairpinCidrs?:string[] } };
+export type RelayRoute = { wsRelayUrl:string; relayServer?:string|null; relayNodeUid?:string|null; relayPoolVersion?:number|null };
+export type SessionTicket = RelayRoute & { signalToken:string };
+export type SessionConfig = RelayRoute & { peerId:string; serverKeyB64:string; wsIdUrl:string; password:string; myId:string; myName:string; signalToken?:string; savedHashHex?:string; addressBook?:AddressBookSignIn; sessionId?:string; videoAck?:boolean; currentWindowsSessionOnly?:boolean; connType?:'default'|'fileTransfer'|'viewCamera'|'terminal'; terminalServiceId?:string; terminalPersistent?:boolean; initialOptions?:InitialSessionOptions; messages?:Record<string,string>; webrtc?:{ iceServers:{ urls:string; username?:string; credential?:string }[]; relayHoldMs?:number; hairpinCidrs?:string[] } };
 export type ResolutionInfo = { width:number; height:number };
 export type DisplayInfo = { index:number; x:number; y:number; width:number; height:number; name:string; scale:number; online:boolean; cursorEmbedded:boolean; originalResolution?:ResolutionInfo; resolutions:ResolutionInfo[] };
 export type SessionStats = { codec:string; width:number; height:number; fps:number; mbps:number; framesDropped:number; startedAtMs:number };
@@ -26,6 +28,7 @@ export type FtEntryKind = 'dir'|'file'|'drive'|'dirLink'|'fileLink';
 export type FtEntry = { kind:FtEntryKind; name:string; size:number; modifiedSec:number; isHidden:boolean };
 export type FtDirectory = { id:number; path:string; entries:FtEntry[] };
 export type SessionEvent =                       // worker -> main
+  | { t:'relayMismatch' }
   | { t:'state'; state:SessionState; detail?:string; peerInitiated?:boolean }
   | { t:'windowsSessions'; sessions:{sid:number; name:string}[]; currentSid:number }
   | { t:'firstFrame' }
@@ -74,6 +77,7 @@ export type SessionEvent =                       // worker -> main
   | { t:'ftSendConfirm'; id:number; fileNum:number; skip:boolean; offsetBytes:number } // peer confirmed our upload file (offset_blk is BYTES)
   | { t:'ftSent'; id:number; fileNum:number; buffered:number };                       // ack for an uploaded ftBlock (buffered = ws bytes queued)
 export type UiCommand =                           // main -> worker
+  | { c:'renewRelay'; ticket:SessionTicket }
   | { c:'connect'; config:SessionConfig; canvas:OffscreenCanvas }
   | { c:'mouse'; mask:number; x:number; y:number; modifiers:number[] }
   | { c:'key'; down:boolean; press:boolean; keyKind:'chr'|'control'|'unicode'|'map'; value:number; modifiers:number[] }

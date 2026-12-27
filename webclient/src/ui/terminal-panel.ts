@@ -9,7 +9,7 @@ import { htl, tl, tn } from '../i18n';
 import { ModifierLatches, XKEY_PAGES, charToKey, type Mod, type PhysKey, type XKey } from '../input/extra-keys';
 import { SoftKeyboardInput, sinkAttributes, type SoftKeyAction } from '../input/soft-keyboard';
 import { escapeHtml, iconHtml, peerStorageKey } from './common';
-import { isRtcEvent, webRtcFor, type WebRtcHost } from './webrtc-host';
+import { isRtcEvent, webRtcFor, type WorkerRtc } from './webrtc-host';
 import { withTicket, type PageTickets } from './page-tickets';
 
 /** A device that logs in but never answers the terminal open is treated as unable to. */
@@ -125,7 +125,7 @@ type TerminalPanelDeps = {
 
 export class TerminalPanel {
   private worker: Worker | undefined;
-  private rtc: WebRtcHost | undefined;
+  private rtc: WorkerRtc | undefined;
   private shell: HTMLElement | undefined;
   private output: HTMLElement | undefined;
   private terminal: Terminal | undefined;
@@ -347,16 +347,16 @@ export class TerminalPanel {
     this.resize();
     this.worker = new Worker(this.deps.workerUrl, { type: 'module' });
     this.setConnectionControlsVisible(false);
-    const rtc = webRtcFor(this.worker);
-    this.rtc = rtc;
+    this.rtc = webRtcFor(this.worker, () => void retryRelay(worker));
     this.worker.onmessage = (event: MessageEvent<SessionEvent>) => {
-      if (!isRtcEvent(rtc, event.data)) this.onEvent(event.data);
+      if (this.worker !== worker) return;
+      if (!isRtcEvent(this.rtc, event.data)) this.onEvent(event.data);
     };
     this.worker.onerror = () => this.fail(tl('terminal_worker_failed'));
     const worker = this.worker;
-    withTicket(this.deps.tickets, terminalConfig, () => this.worker === worker,
+    const retryRelay = withTicket(this.deps.tickets, terminalConfig, () => this.worker === worker,
       () => worker.postMessage({ c: 'connectTerminal', config: terminalConfig } satisfies UiCommand),
-      () => this.fail(tl('terminal_connection_failed')));
+      (detail) => this.fail(detail ?? tl('terminal_connection_failed')));
   }
 
   /** Answer the device's 2FA prompt (page mode). */

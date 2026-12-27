@@ -14,11 +14,8 @@
             <div class="card">
                 <div class="card-header"><h5 class="card-title mb-0">{{ __('setup.1_point_client_at_this') }}</h5></div>
                 <div class="card-body">
-                    {{-- Settings → Client Setup already lists these four values
-                         with copy buttons. Repeating them here would mean two
-                         screens to keep in step. --}}
                     <p>{{ __('setup.in_rustdesk_open') }} <strong>{{ __('common.rustdesk_network_path') }}</strong> {{ __('setup.and_enter_your_id_server') }}</p>
-                    @if ($idServer === '' || $relayServer === '' || $apiUrl === '' || $publicKey === '')
+                    @if ($idServer === '' || $apiUrl === '' || $publicKey === '')
                         <div class="alert alert-warning">
                             {{ __('setup.one_or_more_of_those') }}
                             <a class="alert-link" href="{{ route('settings', ['tab' => 'server']) }}">{{ __('setup.complete_server_settings') }}</a> {{ __('setup.first') }}

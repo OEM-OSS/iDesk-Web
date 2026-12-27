@@ -3,6 +3,7 @@
 use App\Livewire\SettingsPage;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\RelayNodeMigration;
 use Livewire\Livewire;
 
 function actingSettingsAdmin(): User
@@ -16,6 +17,24 @@ function actingSettingsAdmin(): User
 
     return $user;
 }
+
+it('freezes legacy relay settings after migration even for a form opened earlier', function () {
+    actingSettingsAdmin();
+    config(['idesk.embedded_hbbs' => false, 'idesk.embedded_hbbr' => false]);
+    Setting::put('relay_server', 'single.example.test:21117');
+    $original = json_encode([['address' => 'old.example.test:21117', 'geo' => 'EU']]);
+    Setting::put('relay_servers', $original);
+    $form = Livewire::test(SettingsPage::class)->set('relayServer', 'other.example.test:21117')
+        ->set('relayServers.0.address', 'another.example.test:21117');
+    app(RelayNodeMigration::class)->migrate();
+    $form->call('save')->assertHasNoErrors();
+    expect(Setting::get('relay_server'))->toBe('single.example.test:21117')
+        ->and(Setting::get('relay_servers'))->toBe($original);
+    Livewire::test(SettingsPage::class)->assertSee(__('relays.manage'))->assertSee(__('relays.automatic'))
+        ->assertDontSee('single.example.test:21117')->assertDontSee('old.example.test:21117')
+        ->assertDontSee(__('settings.relay_bandwidth_save'))->call('addRelay')->assertForbidden();
+    Livewire::test(SettingsPage::class)->call('saveRelayLimits')->assertForbidden();
+});
 
 it('hides the external installer builder by default', function () {
     actingSettingsAdmin();

@@ -158,6 +158,8 @@ Route::middleware('auth')->group(function () {
 
     Route::view('/settings', 'settings.index')->name('settings')
         ->middleware('console-can:setting,r');
+    Route::view('/relay-nodes', 'relay-nodes.index')->name('relay-nodes')
+        ->middleware('console-can:setting,r');
 
     // A backup archive carries the APP_KEY and every secret the database
     // holds, so fetching one is a Manage action, not a View one.

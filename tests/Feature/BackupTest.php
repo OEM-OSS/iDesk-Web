@@ -7,6 +7,9 @@ use App\Models\ClientDownload;
 use App\Models\ConsoleAudit;
 use App\Models\OidcAuthRequest;
 use App\Models\PasswordReset;
+use App\Models\RelayNode;
+use App\Models\RelayNodeCredential;
+use App\Models\RelaySession;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
@@ -16,6 +19,9 @@ use App\Services\Backups\RemoteConflict;
 use App\Services\Backups\RemoteSizeUnknown;
 use App\Services\Backups\S3Target;
 use App\Services\Backups\ServerRestore;
+use App\Services\RelayNodeManager;
+use App\Services\RelayNodeMigration;
+use App\Services\RelayPool;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -332,6 +338,9 @@ it('expires previous login handoffs only when the restored users commit', functi
     $service = app(BackupService::class);
     $user = User::factory()->create();
     $backup = $service->create();
+    config(['idesk.embedded_hbbr' => false]);
+    app(RelayNodeMigration::class)->migrate();
+    [, $token] = app(RelayNodeManager::class)->create(['name' => 'C', 'advertise_host' => 'c.example']);
     [, $old] = PasswordReset::issue($user);
     DB::table('password_reset_tokens')->insert(['email' => 'local@example.com', 'token' => 'previous']);
     OidcAuthRequest::start(['id' => '1234']);
@@ -347,11 +356,13 @@ it('expires previous login handoffs only when the restored users commit', functi
     $tar->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
     unset($tar);
     expect(fn () => $service->restore($bad))->toThrow(\Illuminate\Database\QueryException::class)
+        ->and(RelayNodeCredential::sole()->token_hash)->toBe(hash('sha256', $token))
         ->and(PasswordReset::findValid($old))->not->toBeNull()
         ->and(OidcAuthRequest::count())->toBe(1);
 
     $service->restore($backup['path']);
     expect(PasswordReset::findValid($old))->toBeNull()
+        ->and(RelayNodeCredential::count())->toBe(0)
         ->and(DB::table('password_reset_tokens')->exists())->toBeFalse()
         ->and(OidcAuthRequest::count())->toBe(0);
     [, $new] = PasswordReset::issue($user->fresh());
@@ -707,8 +718,45 @@ it('rejects unreadable credentials before publishing a backup or replacing live 
     expect($service->create()['path'])->toBeFile();
 });
 
+it('excludes node credentials, invalidates bindings and restores history under a higher pool version', function () {
+    config(['idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => false, 'idesk.relay_server' => '']);
+    app(RelayNodeMigration::class)->migrate();
+    $manager = app(RelayNodeManager::class);
+    [$node, $token] = $manager->create(['name' => 'B', 'advertise_host' => 'b.example']);
+    $node->update(['applied_version' => 1, 'registered_at' => now(), 'last_error' => 'unavailable']);
+    RelaySession::create(['uuid' => 'before-restore', 'rustdesk_id' => '123', 'relay_node_id' => $node->id]);
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $tar = new PharData($backup['path']);
+    expect($backup['manifest']['tables'])->not->toHaveKey('relay_node_credentials')
+        ->and(isset($tar['db/relay_node_credentials.ndjson.gz']))->toBeFalse()
+        ->and(gzdecode($tar['db/relay_nodes.ndjson.gz']->getContent()))->not->toContain($token, hash('sha256', $token));
+    $manager->issue($node);
+    $version = (int) Setting::get(RelayPool::VERSION);
+    $service->restore($backup['path']);
+    expect(RelayNodeCredential::count())->toBe(0)
+        ->and((int) Setting::get(RelayPool::VERSION))->toBeGreaterThan($version)
+        ->and($node->refresh()->applied_version)->toBeNull()
+        ->and($node->registered_at)->toBeNull()->and($node->last_error)->toBeNull()
+        ->and(RelaySession::sole()->relayNode->node_uid)->toBe($node->node_uid);
+});
+
+it('respects a deliberately empty archived pool instead of reviving frozen settings', function () {
+    config(['idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => false]);
+    Setting::put('relay_server', 'old.example');
+    app(RelayNodeMigration::class)->migrate();
+    RelayNode::query()->forceDelete();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    app(RelayNodeManager::class)->create(['name' => 'C', 'advertise_host' => 'c.example']);
+    $service->restore($backup['path']);
+    expect(RelayNode::withTrashed()->count())->toBe(0)->and(RelayNodeCredential::count())->toBe(0);
+});
+
 it('imports a legacy archive and stages its server identity in the configured directory', function () {
     $service = app(BackupService::class);
+    config(['idesk.embedded_hbbr' => false]);
+    Setting::put('relay_server', 'old.example:31117');
     Setting::put('rdgen_url', 'original');
     $backup = $service->create();
 
@@ -718,6 +766,8 @@ it('imports a legacy archive and stages its server identity in the configured di
     rename($pkg.'/files/idesk-server', $pkg.'/files/rustdesk');
     $manifest = $backup['manifest'];
     $manifest['app'] = 'cortendesk';
+    unset($manifest['tables']['relay_nodes']);
+    unlink($pkg.'/db/relay_nodes.ndjson.gz');
     $manifest['files'] = str_replace('idesk-server/', 'rustdesk/', $manifest['files']);
     file_put_contents($pkg.'/manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
     $name = 'cortendesk-backup-20260101-123456.tar';
@@ -735,6 +785,7 @@ it('imports a legacy archive and stages its server identity in the configured di
     expect($service->import($archive, $name))->toBe($name)
         ->and($service->list()[0]['manifest']['app'])->toBe('cortendesk')
         ->and(Artisan::call('idesk:restore', ['backup' => $name, '--force' => true]))->toBe(0)
+        ->and(RelayNode::sole()->endpoint())->toBe('old.example:31117')
         ->and(Setting::get('rdgen_url'))->toBe('original')
         ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($currentKey)
         ->and(Artisan::call('idesk:apply-server-restore'))->toBe(0)

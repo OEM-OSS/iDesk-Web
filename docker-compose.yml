@@ -4,11 +4,11 @@ services:
     image: oemoss/idesk:${IDESK_WEB_TAG:?Select a published iDesk Web tag}
     ports:
       - "8080:8080"
-      # hbbs: NAT test, signalling (tcp+udp). hbbr: the relay.
+      # Remove the three hbbs mappings when using an external ID server.
       - "21115:21115"
       - "21116:21116"
       - "21116:21116/udp"
-      - "21117:21117"
+      - "21117:21117" # Remove when IDESK_EMBEDDED_HBBR=false.
       # WebSocket, for the in-browser client. Only needed if something outside
       # this container talks to them directly — nginx here already bridges
       # /ws/id and /ws/relay over loopback.
@@ -26,23 +26,25 @@ services:
       DB_DATABASE: ${DB_DATABASE:-idesk}
       DB_USERNAME: ${DB_USERNAME:-idesk}
       DB_PASSWORD: ${DB_PASSWORD:?Set a database password}
-      # The ID server, relay and key default to this host and the key pair in
-      # the volume. Set them only to point at servers you run yourself, with
-      # IDESK_EMBEDDED_SERVER: "false".
-      #
-      # IDESK_EMBEDDED_SERVER: "false"
+      # Each role inherits the old switch when empty. Set only HBBR=false
+      # for Web + ID with remote relays. Disable both for external services.
+      IDESK_EMBEDDED_SERVER: "${IDESK_EMBEDDED_SERVER:-true}"
+      IDESK_EMBEDDED_HBBS: "${IDESK_EMBEDDED_HBBS:-}"
+      IDESK_EMBEDDED_HBBR: "${IDESK_EMBEDDED_HBBR:-}"
       # IDESK_ID_SERVER: hbbs.example.com:21116
       # IDESK_RELAY_SERVER: hbbs.example.com:21117
+      # IDESK_WS_HOST: hbbs.example.com
       # IDESK_PUBLIC_KEY: ""
       #
       # Largest installer System -> Client Downloads accepts, in MB. nginx and
       # PHP inside the container are sized from it at boot.
       # IDESK_DOWNLOADS_MAX_MB: "512"
       #
-      # Web client wss endpoints as seen by BROWSERS. Derived from APP_URL when
-      # empty; set them if your TLS proxy serves them somewhere else.
-      IDESK_WS_ID_URL: ""
-      IDESK_WS_RELAY_URL: ""
+      # Browser endpoints. To import an external WSS bridge, also supply
+      # the corresponding TCP relay host:port in IDESK_WEB_RELAY_SERVER.
+      IDESK_WS_ID_URL: "${IDESK_WS_ID_URL:-}"
+      IDESK_WS_RELAY_URL: "${IDESK_WS_RELAY_URL:-}"
+      IDESK_WEB_RELAY_SERVER: "${IDESK_WEB_RELAY_SERVER:-}"
     volumes:
       - idesk-data:/data
       # Upgrading from separate hbbs/hbbr containers? Mount their data

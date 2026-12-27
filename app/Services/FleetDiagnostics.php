@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\TcpProbe;
 use App\Models\Device;
+use App\Models\RelayNode;
 use App\Models\Setting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,25 @@ class FleetDiagnostics
     {
         $database = $this->databaseIsAvailable();
         $idServer = $database && $this->serviceIsAvailable('id_server');
-        $relayServer = $database && $this->serviceIsAvailable('relay_server');
+        $pool = app(RelayPool::class);
+        if (! $database || $pool->migrated()) {
+            $ready = $idServer && ServerLink::status()['ok'] !== false;
+            $summary = $ready ? $pool->summary() : null;
+            $reachable = $summary['active'] ?? 0;
+
+            return [
+                'ready' => $ready, 'database' => $database, 'id_server' => $idServer,
+                'relay_server' => $reachable > 0,
+                'control_plane' => ['ready' => $ready],
+                'relay_pool' => [
+                    'configured' => $summary['configured'] ?? 0,
+                    'enabled' => $summary['enabled'] ?? 0,
+                    'reachable' => $reachable, 'available' => $reachable > 0,
+                    'status' => $summary['status'] ?? 'unknown',
+                ],
+            ];
+        }
+        $relayServer = $this->serviceIsAvailable('relay_server');
 
         return [
             'ready' => $database && $idServer && $relayServer,
@@ -51,6 +70,10 @@ class FleetDiagnostics
             && parse_url((string) config('app.url'), PHP_URL_HOST) !== null;
         $websocketIdConfigured = trim((string) config('idesk.ws_id_url')) !== '' || $appHostConfigured;
         $websocketRelayConfigured = trim((string) config('idesk.ws_relay_url')) !== '' || $appHostConfigured;
+        $pool = app(RelayPool::class);
+        if ($pool->managed()) {
+            $websocketRelayConfigured = (bool) $pool->webRoute()['ws_relay_url'];
+        }
         $mail = app(MailSettings::class);
         $smtpConfigured = $mail->isConfigured();
         $smtpObserved = trim((string) Setting::get('smtp_ok_at', '')) !== ''
@@ -67,7 +90,7 @@ class FleetDiagnostics
             'database' => ['ok' => $database],
             'services' => [
                 'id_server' => $this->probeService('id_server', true),
-                'relay_server' => $this->probeService('relay_server', true),
+                'relay_server' => $pool->managed() ? $this->poolReport($pool) : $this->probeService('relay_server', true),
                 'api' => ['ok' => true, 'mode' => 'local route', 'version_route' => '/api/version'],
                 'websocket_bridge' => [
                     'ok' => (bool) config('idesk.native_webclient') && $websocketIdConfigured && $websocketRelayConfigured,
@@ -143,6 +166,32 @@ class FleetDiagnostics
         $service = $this->probeService($key, false);
 
         return ! $service['configured'] || $service['ok'];
+    }
+
+    /** Reuse hbbs results. The console must not run one blocking probe per node. */
+    private function poolReport(RelayPool $pool): array
+    {
+        $summary = $pool->summary();
+        $targets = [];
+        foreach (RelayNode::where('enabled', true)->orderBy('sort_order')->orderBy('id')->get() as $node) {
+            if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
+                continue;
+            }
+            $ok = ($summary['probes'][$node->node_uid] ?? null) === '1';
+            $targets[] = [
+                'port' => $node->probe_port ?? $node->advertise_port,
+                'host_label' => $this->hostLabel($node->advertise_host),
+                'bundled' => $node->kind === 'embedded', 'ok' => $ok, 'latency_ms' => null,
+                'advertised_port' => $node->advertise_port,
+                'advertised_ok' => $node->probe_host || $node->probe_port ? null : $ok,
+            ];
+        }
+
+        return [
+            'configured' => $targets !== [], 'port' => $targets[0]['port'] ?? 21117,
+            'host_label' => $targets[0]['host_label'] ?? '', 'ok' => $summary['active'] > 0,
+            'latency_ms' => null, 'targets' => $targets,
+        ];
     }
 
     /**

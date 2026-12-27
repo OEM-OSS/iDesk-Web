@@ -65,7 +65,6 @@ class SetupWizard extends Component
     {
         return view('livewire.setup-wizard', [
             'idServer' => Setting::server('id_server'),
-            'relayServer' => Setting::server('relay_server'),
             'publicKey' => Setting::server('public_key'),
             'apiUrl' => rtrim((string) config('app.url'), '/'),
             'approvalEnabled' => Setting::get('require_device_approval', '0') === '1',

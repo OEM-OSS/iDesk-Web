@@ -111,6 +111,7 @@ class ServerLink
                 }
             });
         ksort($tokens);
+        $pool = app(RelayPool::class);
 
         return [
             'mode' => self::mode(),
@@ -118,6 +119,7 @@ class ServerLink
             'incoming_only' => $incomingOnly,
             'tokens' => (object) $tokens,
             'ip_match' => self::ipMatch(),
+            ...($pool->managed() && ! $pool->pendingRestore() ? ['relay_pool' => $pool->published()] : []),
         ];
     }
 
@@ -157,7 +159,7 @@ class ServerLink
         return $signed.'.'.hash_hmac('sha256', $signed, self::secret());
     }
 
-    public static function recordPull(string $agent, ?string $interval = null): void
+    public static function recordPull(string $agent, ?string $interval = null, bool $supportsPool = false): void
     {
         // hbbs sleeps after each response. Allow time for the request and a retry.
         $seconds = filter_var($interval, FILTER_VALIDATE_INT, [
@@ -167,6 +169,7 @@ class ServerLink
             'stale_after' => max(self::STALE_SECONDS, (int) $seconds + 30),
             'at' => now()->toIso8601String(),
             'agent' => mb_substr($agent, 0, 80),
+            'supports_pool' => $supportsPool,
         ]);
     }
 
@@ -206,6 +209,7 @@ class ServerLink
             'last_pull_at' => $at,
             'agent' => is_array($pull) ? ($pull['agent'] ?? null) : null,
             'fresh' => $configured && $fresh,
+            'legacy_hbbs' => $configured && $fresh && empty($pull['supports_pool']),
             'needed' => $needed,
             'ok' => $configured && $fresh ? true : ($needed ? false : null),
             'note' => $note,

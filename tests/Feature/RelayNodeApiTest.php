@@ -1,0 +1,109 @@
+<?php
+
+use App\Models\RelayNodeCredential;
+use App\Models\RelaySession;
+use App\Services\RelayNodeManager;
+use App\Services\RelayNodeMigration;
+use App\Services\RelayPool;
+use Illuminate\Support\Str;
+
+beforeEach(function () {
+    config([
+        'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => false,
+        'idesk.public_key' => base64_encode(str_repeat('A', 32)), 'idesk.server_secret' => Str::random(48),
+        'idesk.relay_server' => '', 'idesk.web_relay_server' => '', 'idesk.ws_relay_url' => '',
+    ]);
+    app(RelayNodeMigration::class)->migrate();
+    $this->manager = app(RelayNodeManager::class);
+    [$this->node, $this->token] = $this->manager->create([
+        'name' => 'B', 'advertise_host' => 'B.example', 'advertise_port' => 32117, 'ws_url' => '',
+    ]);
+    $this->registration = [
+        'instance_uid' => (string) Str::uuid(), 'node_uid' => $this->node->node_uid,
+        'version' => '1.5.3', 'platform' => 'linux-amd64', 'listen_host' => '0.0.0.0',
+        'listen_port' => 21117, 'ws_listen_port' => 21119, 'key_fingerprint' => null, 'applied_version' => 0,
+    ];
+    $this->authHeaders = [
+        'Authorization' => 'Bearer '.$this->token, 'X-IDesk-Instance' => $this->registration['instance_uid'],
+    ];
+    $this->ackHeaders = $this->authHeaders + [
+        'X-IDesk-Key-Fingerprint' => hash('sha256', str_repeat('A', 32)),
+        'X-IDesk-Applied-Version' => '1', 'If-None-Match' => '"node-1"',
+    ];
+});
+
+it('binds once, checks both identities and invalidates a lost token before rebinding', function () {
+    $url = '/api/relay-node/register';
+    $body = $this->registration;
+    $headers = $this->authHeaders;
+    $this->postJson($url, $body)->assertUnauthorized();
+    $this->postJson($url, $body, ['Authorization' => 'Bearer '.config('idesk.server_secret')])->assertUnauthorized();
+    $this->postJson($url, ['key_fingerprint' => str_repeat('b', 64)] + $body, $headers)->assertConflict();
+    $this->postJson($url, ['node_uid' => (string) Str::uuid()] + $body, $headers)->assertForbidden();
+    $this->postJson($url, ['listen_port' => 31217] + $body, $headers)->assertUnprocessable();
+    expect(RelayNodeCredential::sole()->instance_uid)->toBeNull();
+    $this->postJson($url, $body, $headers)->assertOk()
+        ->assertJsonPath('advertise.host', 'b.example')->assertJsonPath('advertise.port', 32117)
+        ->assertJsonPath('advertise.ws_url', null)->assertJsonPath('listen.port', 21117)
+        ->assertJsonPath('public_key', config('idesk.public_key'))->assertDontSee($this->token);
+    $this->postJson($url, $body, $headers)->assertOk();
+    $other = (string) Str::uuid();
+    $this->postJson($url, ['instance_uid' => $other] + $body, ['X-IDesk-Instance' => $other] + $headers)->assertConflict();
+    expect(RelayNodeCredential::sole()->token_hash)->toBe(hash('sha256', $this->token));
+    $new = $this->manager->issue($this->node);
+    expect(RelayNodeCredential::sole()->instance_uid)->toBeNull();
+    $this->getJson('/api/relay-node/config', $this->ackHeaders)->assertUnauthorized();
+    $newHeaders = ['Authorization' => 'Bearer '.$new, 'X-IDesk-Instance' => $other];
+    $this->postJson($url, ['instance_uid' => $other] + $body, $newHeaders)->assertOk();
+    $this->manager->revoke($this->node);
+    $this->getJson('/api/relay-node/config', $newHeaders)->assertForbidden();
+});
+
+it('consumes confirmations on 304 and keeps error reports scoped to previously offered versions', function () {
+    $pool = app(RelayPool::class);
+    $url = '/api/relay-node/config';
+    $headers = $this->ackHeaders;
+    $node = $this->node;
+    $this->postJson('/api/relay-node/register', $this->registration, $this->authHeaders)->assertOk();
+    expect($pool->published()['nodes'])->toBe([]);
+    $this->getJson($url, ['X-IDesk-Key-Fingerprint' => str_repeat('a', 64)] + $headers)->assertConflict();
+    $this->getJson($url, $headers)->assertStatus(304);
+    expect($node->refresh()->applied_version)->toBe(1)->and($node->last_sync_at)->not->toBeNull()
+        ->and($pool->published()['nodes'][0]['uid'])->toBe($node->node_uid);
+    $seen = $node->last_sync_at;
+    $this->travel(2)->seconds();
+    $this->getJson($url, ['X-IDesk-Node-Error' => 'unavailable'] + $headers)->assertStatus(304);
+    expect($node->refresh()->last_error)->toBe('unavailable')->and($node->last_sync_at->gt($seen))->toBeTrue();
+    $this->manager->update($node, ['limits' => ['total' => 300]]);
+    $this->getJson($url, ['X-IDesk-Node-Error' => 'invalid-config'] + $headers)->assertOk()
+        ->assertJsonPath('config_version', 2)->assertJsonPath('limits.total', 300);
+    expect($node->refresh()->last_error)->toBe('unavailable');
+    $this->getJson($url, ['X-IDesk-Node-Error' => 'storage-failure'] + $headers)->assertOk();
+    $this->getJson($url, $headers)->assertOk();
+    expect($node->refresh()->last_error)->toBe('storage-failure');
+    $next = ['X-IDesk-Applied-Version' => '2', 'If-None-Match' => '"node-2"'] + $headers;
+    $this->getJson($url, $next)->assertStatus(304);
+    expect($node->refresh()->last_error)->toBeNull()->and($node->applied_version)->toBe(2);
+    $this->manager->enable($node, false);
+    $this->getJson($url, $next)->assertOk()->assertJsonPath('enabled', false);
+    expect($pool->published()['nodes'])->toBe([]);
+    $this->manager->enable($node, true);
+    $this->getJson($url, $next)->assertOk()->assertJsonPath('enabled', true);
+    expect($pool->published()['nodes'])->toBe([]);
+});
+
+it('attributes reports from authentication, keeps old reports nullable and rejects ownership changes', function () {
+    $this->postJson('/api/relay-node/register', $this->registration, $this->authHeaders)->assertOk();
+    $url = '/api/relay-node/relay-sessions';
+    $legacy = '/api/server/relay-sessions';
+    $session = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 90, 'ended_at' => time()];
+    $this->postJson($url, ['sessions' => [$session + ['relay_node_id' => 999]]], $this->authHeaders)->assertOk();
+    $this->postJson($url, ['sessions' => [['bytes' => 4] + $session]], $this->authHeaders)->assertOk();
+    $headers = ['Authorization' => 'Bearer '.config('idesk.server_secret')];
+    $this->postJson($legacy, ['sessions' => [$session]], $headers)->assertUnprocessable();
+    $this->postJson($legacy, ['sessions' => [['uuid' => 'legacy'] + $session]], $headers)->assertOk();
+    $this->manager->delete($this->node);
+    $row = RelaySession::where('uuid', $session['uuid'])->sole();
+    expect($row->relay_node_id)->toBe($this->node->id)->and($row->relay_node_name)->toBe('B')
+        ->and($row->bytes)->toBe(90)->and(RelaySession::where('uuid', 'legacy')->sole()->relay_node_id)->toBeNull();
+});

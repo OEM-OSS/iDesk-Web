@@ -1,0 +1,143 @@
+<?php
+
+use App\Models\RelayNode;
+use App\Models\Setting;
+use App\Services\AdvertisedRelays;
+use App\Services\FleetDiagnostics;
+use App\Services\RelayAddress;
+use App\Services\RelayLimits;
+use App\Services\RelayNodeManager;
+use App\Services\RelayNodeMigration;
+use App\Services\RelayPool;
+use App\Services\ServerLink;
+use Illuminate\Support\Str;
+
+beforeEach(function () {
+    config([
+        'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => false,
+        'idesk.public_key' => base64_encode(str_repeat('A', 32)), 'idesk.server_secret' => Str::random(48),
+        'idesk.id_server' => '', 'idesk.server_dir' => '', 'idesk.relay_server' => '',
+        'idesk.web_relay_server' => '', 'idesk.ws_relay_url' => '',
+    ]);
+    $this->migration = app(RelayNodeMigration::class);
+    $this->pool = app(RelayPool::class);
+    $this->policyHeaders = ['Authorization' => 'Bearer '.config('idesk.server_secret'), 'X-IDesk-Relay-Capability' => '1'];
+});
+
+it('preserves order, regions and local limits, coalesces aliases and freezes all legacy writers', function () {
+    config(['idesk.embedded_hbbr' => true, 'idesk.relay_server' => 'a.example:30017', 'idesk.hbbr_port' => 21117]);
+    $old = json_encode([
+        ['address' => 'B.Example.', 'geo' => 'North'], ['address' => 'b.example:21117'],
+        ['address' => 'A.example:30017'], ['address' => '[2001:db8::1]:31117'],
+    ]);
+    Setting::put('relay_servers', $old);
+    Setting::put('relay_server', 'ignored.example');
+    Setting::put('relay_limits', '{"total":222}');
+    $this->migration->migrate();
+    $version = $this->pool->published()['version'];
+    $this->migration->migrate();
+    expect($this->pool->published()['version'])->toBe($version)
+        ->and(RelayNode::count())->toBe(3)
+        ->and(Setting::relayServers())->toBe([
+            ['address' => 'b.example:21117', 'geo' => 'North'],
+            ['address' => 'a.example:30017', 'geo' => ''],
+            ['address' => '[2001:db8::1]:31117', 'geo' => ''],
+        ]);
+    $local = RelayNode::where('kind', 'embedded')->sole();
+    expect($local->limits['total'])->toBe(222)->and($local->listen_port)->toBe(21117)
+        ->and($local->probe_host)->toBe('127.0.0.1')->and($local->advertise_port)->toBe(30017)
+        ->and(RelayNode::where('kind', 'legacy')->whereNotNull('limits')->exists())->toBeFalse();
+    Setting::put('relay_servers', '[]');
+    Setting::put('relay_server', '');
+    expect(app(AdvertisedRelays::class)->apply())->toBeFalse()
+        ->and(app(RelayLimits::class)->save(RelayLimits::DEFAULTS))->toBeFalse()
+        ->and(Setting::get('relay_servers'))->toBe($old)
+        ->and(Setting::get('relay_server'))->toBe('ignored.example')
+        ->and(Setting::get('relay_limits'))->toBe('{"total":222}');
+});
+
+it('keeps an external hbbs on its own static list until explicit takeover and follows the environment', function () {
+    config(['idesk.embedded_hbbs' => false, 'idesk.relay_server' => 'b.example']);
+    $this->migration->migrate();
+    expect(app(ServerLink::class)->policy())->not->toHaveKey('relay_pool');
+    config(['idesk.relay_server' => 'C.example:30117']);
+    $this->migration->migrate();
+    $this->pool->takeOver();
+    expect(app(ServerLink::class)->policy()['relay_pool']['nodes'][0]['host'])->toBe('c.example');
+    $this->getJson('/api/server/policy', ['Authorization' => $this->policyHeaders['Authorization']])->assertOk();
+    expect($this->pool->summary()['legacy_hbbs'])->toBeTrue()
+        ->and($this->pool->summary()['applied_version'])->toBeNull();
+});
+
+it('keeps a damaged pool for review and never substitutes the environment silently', function () {
+    config(['idesk.relay_server' => 'a.example']);
+    Setting::put('relay_servers', '[{"address":"0.0.0.0"}]');
+    $this->migration->migrate();
+    expect($this->pool->managed())->toBeFalse()->and(Setting::get('relay_migration_review'))->not->toBeNull()
+        ->and(RelayNode::count())->toBe(0);
+    $this->pool->takeOver();
+    expect(Setting::get('relay_migration_review'))->toBeNull();
+});
+
+it('preserves an old ID directory list without assigning native sessions to a new local relay', function () {
+    $dir = sys_get_temp_dir().'/relay-list-'.Str::uuid();
+    mkdir($dir, 0700);
+    try {
+        file_put_contents($dir.'/.env', "RELAY_SERVERS=B.example,c.example:30117\n");
+        config(['idesk.embedded_hbbr' => true, 'idesk.server_dir' => $dir,
+            'idesk.relay_server' => 'a.example', 'app.url' => 'https://a.example']);
+        $this->migration->migrate();
+        $this->migration->migrate();
+        $local = RelayNode::where('kind', 'embedded')->sole();
+        expect($local->native_enabled)->toBeFalse()->and(Setting::get(RelayPool::WEB))->toBe($local->node_uid)
+            ->and(array_column($this->pool->published()['nodes'], 'host'))->toBe(['b.example', 'c.example']);
+    } finally {
+        unlink($dir.'/.env');
+        rmdir($dir);
+    }
+});
+
+it('rejects non-routable declarations', function (string $address) {
+    expect(fn () => RelayAddress::parse($address))->toThrow(InvalidArgumentException::class);
+})->with(['::', '[::]:21117', '0.0.0.0', 'example:0', 'a:65536', 'relay/path']);
+
+it('uses an ordered full bitmap on 304, invalidates it on change and keeps health independent', function () {
+    $this->migration->migrate();
+    $health = app(FleetDiagnostics::class);
+    expect($health->readiness()['relay_pool']['status'])->toBe('empty');
+    $manager = app(RelayNodeManager::class);
+    $c = $manager->createLegacy(['name' => 'C', 'advertise_host' => 'c.example', 'sort_order' => 5]);
+    $a = $manager->createLegacy(['name' => 'A', 'advertise_host' => 'a.example', 'sort_order' => 2,
+        'native_enabled' => false, 'ws_url' => 'wss://a.example/ws/relay']);
+    $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example', 'sort_order' => 2]);
+    $manager->setWeb($a);
+    $url = '/api/server/policy';
+    $response = $this->getJson($url, $this->policyHeaders)->assertOk();
+    expect(array_column($response->json('relay_pool.nodes'), 'uid'))->toBe([$a->node_uid, $b->node_uid, $c->node_uid])
+        ->and($this->pool->webRoute()['ws_relay_url'])->toBeNull();
+    $v = $response->json('relay_pool.version');
+    $ack = $this->policyHeaders + [
+        'If-None-Match' => $response->headers->get('ETag'), 'X-IDesk-Relay-Applied-Version' => (string) $v,
+        'X-IDesk-Relay-Probe-Version' => (string) $v, 'X-IDesk-Relay-Probe-Result' => '101',
+    ];
+    $this->getJson($url, ['X-IDesk-Relay-Probe-Result' => '10'] + $ack)->assertStatus(304);
+    expect($this->pool->summary()['status'])->toBe('unknown');
+    $this->getJson($url, $ack)->assertStatus(304);
+    expect($this->pool->summary()['probes'])->toBe([$a->node_uid => '1', $b->node_uid => '0', $c->node_uid => '1'])
+        ->and($this->pool->webRoute()['relay_server'])->toBe('a.example:21117')
+        ->and($health->readiness()['relay_pool'])->toBe([
+            'configured' => 3, 'enabled' => 3, 'reachable' => 2, 'available' => true, 'status' => 'degraded',
+        ]);
+    $this->getJson($url, ['X-IDesk-Relay-Probe-Result' => '000'] + $ack)->assertStatus(304);
+    $ready = $health->readiness();
+    expect($ready['ready'])->toBeTrue()->and($ready['relay_server'])->toBeFalse()
+        ->and($ready['relay_pool']['status'])->toBe('unavailable')
+        ->and(json_encode($ready))->not->toContain('a.example');
+    $manager->enable($a, false);
+    $this->getJson($url, $ack)->assertOk()->assertJsonCount(2, 'relay_pool.nodes');
+    expect($this->pool->summary()['applied_version'])->toBeNull()
+        ->and($this->pool->webRoute()['ws_relay_url'])->toBeNull();
+    $manager->delete($c);
+    $manager->delete($b);
+    $this->getJson($url, $this->policyHeaders)->assertJsonPath('relay_pool.nodes', []);
+});

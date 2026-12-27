@@ -1,16 +1,15 @@
 // Shared UI helpers for the desktop client (app.ts) and the file-transfer
 // window (file-app.ts): icons, state labels, saved-credential storage, session
 // config plumbing. app.ts re-exports everything here for back-compat.
-import type { DisplayInfo, SessionConfig, SessionState, UiCommand } from '../core/contracts';
+import type { DisplayInfo, RelayRoute, SessionConfig, SessionState, UiCommand } from '../core/contracts';
 import type { DisplayRect } from '../input/mouse-keyboard';
 import { tl, type Catalog } from '../i18n';
 import { DEFAULT_ICE_SERVERS, parseIceServers } from '../core/webrtc';
 
-export type RdGlobalConfig = {
+export type RdGlobalConfig = RelayRoute & {
   peerId?: string;
   serverKeyB64: string;
   wsIdUrl: string;
-  wsRelayUrl: string;
   myId: string;
   myName: string;
   /** Console-signed ticket for the ID server, empty when the server link is off. */
@@ -229,6 +228,9 @@ export function buildSessionConfig(
     serverKeyB64: g.serverKeyB64,
     wsIdUrl: g.wsIdUrl,
     wsRelayUrl: g.wsRelayUrl,
+    relayServer: g.relayServer,
+    relayNodeUid: g.relayNodeUid,
+    relayPoolVersion: g.relayPoolVersion,
     password,
     myId: g.myId,
     myName: g.myName,

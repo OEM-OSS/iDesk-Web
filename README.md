@@ -50,7 +50,8 @@ existing users. Keep the console data volume even with an external database.
 | `IDESK_HTTP_PORT` | Internal console port, default 8080. Match the published container port. |
 | `IDESK_HBBS_PORT` | ID service TCP and UDP port, default 21116. NAT tests use the preceding TCP port. The ID WebSocket uses the base plus two. |
 | `IDESK_HBBR_PORT` | Relay TCP port, default 21117. The relay WebSocket uses the base plus two. |
-| `IDESK_EMBEDDED_SERVER` | Defaults to true in Docker. Set false for an external ID server and relay. |
+| `IDESK_EMBEDDED_SERVER` | Defaults to true in Docker. Supplies the default for each unspecified role. |
+| `IDESK_EMBEDDED_HBBS`, `IDESK_EMBEDDED_HBBR` | Enable the local ID and relay processes independently. The local relay requires the local ID process. |
 | `IDESK_ID_SERVER`, `IDESK_RELAY_SERVER`, `IDESK_PUBLIC_KEY` | Public client endpoints and public verification key. Check saved settings in the console too. |
 | `IDESK_PRIVATE_KEY_FILE` | Optional read-only mounted key for the embedded server. It must agree with any existing or staged identity. |
 | `IDESK_SERVER_SECRET` | Shared server link secret for policies and web tickets. An embedded deployment persists the generated secret in `/data`. |
@@ -67,13 +68,34 @@ server link, set the same secret on both sides and configure the server's
 `IDESK_CONSOLE_URL` to reach this console. Some external servers lack this
 extension. Check availability before relying on device policies or web tickets.
 
-With multiple relays the bundled server pairs browser connections on the
-relay advertised by `IDESK_RELAY_SERVER` while the native pool rotates.
-A single relay keeps the saved address and LAN route. If the
-WebSocket bridge leads to another hbbr, set `IDESK_WEB_RELAY_SERVER` on
-the ID server to that hbbr's public TCP address (for example
-`relay.example.com:21117`). Forward the browser's Origin header. Leave
-the device's manual relay empty or point it at this same relay.
+## Relay pool
+
+Use a matching iDesk Server image with managed relay support. Docker runs
+`php artisan idesk:bootstrap-relay-nodes` after migrations and identity recovery.
+Run the same command after migrations for a standalone console. The bundled
+relay binds automatically using private files in `/data/relay-local`. For a
+console with just the ID service, set `IDESK_EMBEDDED_HBBS=true` and
+`IDESK_EMBEDDED_HBBR=false`. Its local `/ws/relay` returns 503. With both
+roles off, the original external WebSocket proxy remains available.
+
+Review the imported addresses in **Relay nodes**. The first migration reads
+the ordered list, single address or environment defaults and freezes the old
+settings. An external ID service keeps its static list until takeover. Compare
+any addresses defined on that host before enabling policy management.
+An explicitly empty managed list disables new relay assignments.
+
+For each additional relay, enter the public TCP address and internal listener.
+Use the generated Linux deployment command and paste the one-time token at
+its prompt. The node calls the console over HTTPS. Keep its data volume and
+token private. Resetting a token unbinds the instance. Disabling a node
+removes it from new assignments while existing sessions drain. Restart or
+redeploy after listener changes. Check the applied version and TCP result.
+
+For browsers, forward the Origin and Upgrade headers to the selected
+node's WebSocket listener through TLS. Set that node's WSS URL and choose
+it as the web default. The public TCP endpoint and WSS proxy must reach
+the same relay. Native clients can leave the relay field empty. Enable
+native WebSocket support only if the corresponding route is reachable.
 
 For custom ports, for example `IDESK_HBBS_PORT=22116` and `IDESK_HBBR_PORT=23117`,
 publish TCP 22115, 22116 and 23117 and UDP 22116 on matching host ports.
@@ -84,18 +106,21 @@ bridge at their corresponding WebSocket ports. They do not change the
 external servers. Check explicit or saved public addresses and relay pools
 when changing ports. They take priority over the generated defaults.
 
-In the native client's network settings enter the ID server, relay, public
-key and console URL as the API server. Check the values against Settings in
-the console. `/health/live` probes the app. `/health/ready` checks the database,
-ID service and every configured relay. Diagnostics lists relays in pool order.
-For bundled services it shows the local TCP listener and a separate connection
-to the advertised address from Web. Lack of NAT loopback can prevent the latter
-without affecting readiness. For several relays on the same host, set
-`IDESK_RELAY_SERVER` to the bundled relay's advertised host and port.
+Configure the ID server, public key and console URL in the native client.
+`/health/live` probes the app. After migration, `/health/ready` checks the
+database, ID service and required policy link. Monitor `relay_pool.status`
+and `relay_pool.available` separately. The ID server reports TCP reachability
+from its own network. A probe override can target an internal route behind NAT.
 Verify public access from a different network with a permitted direct connection
 and a forced relay session after deployment.
 
 ## Upgrade, migration and rollback
+
+Back up the database and matching data volumes together before upgrading.
+Application archives preserve relay definitions and session history but exclude
+node credentials. Restore, restart to rebind the local node, then issue fresh
+tokens for the independent relays. For rollback restore the pre-upgrade
+database, volumes and corresponding images together.
 
 The first upgrade to browser session versioning signs existing browsers out
 once. Subsequent force-logouts and password resets revoke browser sessions

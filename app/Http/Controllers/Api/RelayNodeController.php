@@ -1,0 +1,95 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\RelayNode;
+use App\Services\RelayNodeManager;
+use App\Services\RelayPool;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class RelayNodeController extends Controller
+{
+    public function register(Request $request, RelayNodeManager $manager): Response
+    {
+        $data = $request->validate([
+            'node_uid' => ['required', 'uuid'],
+            'instance_uid' => ['required', 'uuid'],
+            'version' => ['required', 'string', 'max:64'],
+            'platform' => ['required', 'string', 'max:64'],
+            'listen_host' => ['required', 'ip'],
+            'listen_port' => ['required', 'integer', 'between:1,65533'],
+            'ws_listen_port' => ['required', 'integer', 'between:3,65535'],
+            'key_fingerprint' => ['nullable', 'regex:/^[a-f0-9]{64}$/D'],
+            'applied_version' => ['nullable', 'integer', 'min:0'],
+        ]);
+        /** @var RelayNode $node */
+        $node = $request->attributes->get('authenticated_relay');
+        $credential = $node->credential;
+        $instance = $data['instance_uid'];
+        abort_unless($node->node_uid === $data['node_uid'], 403);
+        abort_if(($credential->instance_uid && $credential->instance_uid !== $instance)
+            || $request->header('X-IDesk-Instance', $instance) !== $instance, 409);
+        $key = $manager->fingerprint();
+        abort_unless($key, 503);
+        abort_if(isset($data['key_fingerprint']) && ! hash_equals($key, $data['key_fingerprint']), 409);
+        abort_if((int) $data['listen_port'] !== $node->listen_port
+            || (int) $data['ws_listen_port'] !== $node->listen_port + 2
+            || ($node->listen_host && inet_pton($data['listen_host']) !== inet_pton($node->listen_host)), 422);
+
+        $credential->instance_uid = $instance;
+        $credential->save();
+        $node->registered_at ??= now();
+        $node->offered_version = $node->config_version;
+        $node->server_version = $data['version'];
+        $node->save();
+
+        // The configuration GET after binding both sockets confirms admission.
+        return response()->json($manager->configuration($node))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function config(Request $request, RelayNodeManager $manager, RelayPool $pool): Response
+    {
+        /** @var RelayNode $node */
+        $node = $request->attributes->get('authenticated_relay');
+        $fingerprint = $manager->fingerprint();
+        abort_unless($fingerprint, 503);
+        abort_unless(hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')), 409);
+        $version = filter_var($request->header('X-IDesk-Applied-Version'), FILTER_VALIDATE_INT);
+        abort_if($version === false || $version < 0 || $version > $node->config_version, 422);
+        $wasConfirmed = $node->applied_version && $node->key_fingerprint === $fingerprint;
+        $node->last_sync_at = now();
+        $node->applied_version = $version;
+        $current = $version === $node->config_version;
+        if ($current) {
+            $node->key_fingerprint = $fingerprint;
+        }
+        // The first request to receive a new version can only report errors
+        // from the previous one. Later retries may report failed application.
+        if (! $request->hasHeader('X-IDesk-Node-Error')) {
+            if ($current) {
+                $node->last_error = null;
+            }
+        } elseif ($current || $node->offered_version === $node->config_version) {
+            $error = $request->header('X-IDesk-Node-Error');
+            $node->last_error = in_array($error, [
+                'unavailable', 'access-denied', 'identity-conflict', 'restart-required',
+                'invalid-config', 'storage-failure', 'rate-limited',
+            ], true) ? $error : 'unknown';
+        }
+        $node->offered_version = $node->config_version;
+        $node->save();
+        if ($wasConfirmed !== ($version > 0 && $node->key_fingerprint === $fingerprint)) {
+            $pool->bump();
+        }
+
+        $response = response()->json($manager->configuration($node))
+            ->header('Cache-Control', 'private, no-cache')->setEtag('node-'.$node->config_version);
+        if ($current) {
+            $response->isNotModified($request);
+        }
+
+        return $response;
+    }
+}

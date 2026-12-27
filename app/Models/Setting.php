@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use App\Services\RelayPool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 #[Fillable(['key', 'value'])]
 class Setting extends Model
@@ -24,6 +26,23 @@ class Setting extends Model
 
     public static function put(string $key, ?string $value): void
     {
+        if (in_array($key, ['relay_servers', 'relay_server', 'relay_limits'], true)
+            && app(RelayPool::class)->migrated()) {
+            return;
+        }
+        if ($key === 'public_key' && app(RelayPool::class)->migrated()) {
+            DB::transaction(function () use ($key, $value) {
+                $pool = app(RelayPool::class);
+                $pool->lock();
+                $previous = static::server($key);
+                static::query()->updateOrCreate(['key' => $key], ['value' => $value]);
+                if ($previous !== static::server($key)) {
+                    $pool->bump();
+                }
+            });
+
+            return;
+        }
         static::query()->updateOrCreate(['key' => $key], ['value' => $value]);
 
         // Device memoizes the online window per process; without this flush a
@@ -47,6 +66,9 @@ class Setting extends Model
      */
     public static function server(string $name): string
     {
+        if ($name === 'relay_server' && app(RelayPool::class)->managed()) {
+            return '';
+        }
         // The bundled server's key is whatever its private key says: the
         // entrypoint derives it at boot (#137). A key saved on Settings
         // earlier must not override it.
@@ -79,6 +101,12 @@ class Setting extends Model
      */
     public static function relayServers(): array
     {
+        if (app(RelayPool::class)->migrated()) {
+            return RelayNode::where('enabled', true)->where('native_enabled', true)
+                ->when(! config('idesk.embedded_hbbr'), fn ($q) => $q->where('kind', '!=', 'embedded'))
+                ->orderBy('sort_order')->orderBy('id')->get()
+                ->map(fn (RelayNode $node) => ['address' => $node->endpoint(), 'geo' => (string) $node->region])->all();
+        }
         $raw = static::get('relay_servers');
 
         if ($raw) {

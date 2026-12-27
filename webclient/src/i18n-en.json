@@ -120,6 +120,8 @@
     "error": "Error",
     "error_malformed_rendezvous": "Received an invalid response from the server",
     "error_relay_response_unsigned": "The relay response was not signed by the server",
+    "relay_mismatch": "The relay still differs from the console setting. Check the relay settings and reconnect.",
+    "relay_unavailable": "No web relay is available. Check the relay settings and try again.",
     "error_server_trust_failed": "Could not verify the server: :message",
     "event_log": "Event log",
     "exit_fullscreen": "Exit fullscreen",

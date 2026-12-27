@@ -249,6 +249,31 @@ describe('rendezvous phase', () => {
     expect(rm.union.punch_hole_request.version).toBe(CLIENT_VERSION);
   });
 
+  it('accepts an equivalent expected host without an explicit port', () => {
+    const h = makeHarness({ relayServer: 'RELAY.Example.com' });
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer));
+    expect(h.openRelayCalls).toEqual([RELAY_SERVER]);
+  });
+
+  it('abandons an unexpected relay before opening a socket and ignores duplicate responses', () => {
+    const h = makeHarness({ relayServer: 'relay.example.com:31117' });
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer));
+    h.session.onSignalingBytes(relayResponseFrame(h.peer));
+    expect(h.session.currentState).toBe('closed');
+    expect(h.events.filter(e => e.t === 'relayMismatch')).toHaveLength(1);
+    expect(h.openRelayCalls).toEqual([]);
+  });
+
+  it('never retries a node mismatch on an untrusted response', () => {
+    const h = makeHarness({ relayServer: 'other.example.com' });
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer, { omitPk: true }));
+    expect(h.session.currentState).toBe('error');
+    expect(h.events.some(e => e.t === 'relayMismatch')).toBe(false);
+  });
+
   it('verifies trust link 1 and opens the relay', () => {
     const h = makeHarness();
     h.session.start();

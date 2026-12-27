@@ -8,7 +8,8 @@ idesk_error() {
 # Restrict aliases to the settings used by the container. Laravel resolves
 # its own remaining settings in IDeskEnvironment, including non-Docker installs.
 idesk_import_settings() {
-    for _suffix in HTTP_PORT HBBS_PORT HBBR_PORT LOG_LEVEL INSTALL_MODE EMBEDDED_SERVER PRIVATE_KEY_FILE \
+    for _suffix in HTTP_PORT HBBS_PORT HBBR_PORT LOG_LEVEL INSTALL_MODE PRIVATE_KEY_FILE \
+        EMBEDDED_SERVER EMBEDDED_HBBS EMBEDDED_HBBR \
         SERVER_SECRET CONSOLE_URL POLICY_INTERVAL ID_SERVER RELAY_SERVER PUBLIC_KEY \
         WS_TRUSTED_PROXIES BACKUPS_PATH DOWNLOADS_PATH DOWNLOADS_MAX_MB \
         DOWNLOADS_MAX_KB FPM_MAX_CHILDREN NGINX_WORKER_CONNECTIONS SERVER_DIR WS_HOST
@@ -40,6 +41,29 @@ idesk_import_settings() {
 
 _is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
+idesk_boolean() {
+    case "$(printf '%s' "$2" | tr 'A-Z' 'a-z')" in
+        1|true|yes|on) printf true ;;
+        0|false|no|off) printf false ;;
+        *) idesk_error "Expected a boolean value for $1." ;;
+    esac
+}
+
+# EMBEDDED controls the ID key, peer database and committed restore batches.
+# The old switch remains the default for each independently selected role.
+idesk_configure_roles() {
+    IDESK_EMBEDDED_SERVER="$(idesk_boolean IDESK_EMBEDDED_SERVER "${IDESK_EMBEDDED_SERVER:-true}")" || exit 1
+    IDESK_EMBEDDED_HBBS="$(idesk_boolean IDESK_EMBEDDED_HBBS "${IDESK_EMBEDDED_HBBS:-$IDESK_EMBEDDED_SERVER}")" || exit 1
+    IDESK_EMBEDDED_HBBR="$(idesk_boolean IDESK_EMBEDDED_HBBR "${IDESK_EMBEDDED_HBBR:-$IDESK_EMBEDDED_SERVER}")" || exit 1
+    case "$IDESK_EMBEDDED_HBBS:$IDESK_EMBEDDED_HBBR" in
+        true:true) EMBEDDED=1; RELAY_EMBEDDED=1 ;;
+        true:false) EMBEDDED=1; RELAY_EMBEDDED=0 ;;
+        false:false) EMBEDDED=0; RELAY_EMBEDDED=0 ;;
+        *) idesk_error 'IDESK_EMBEDDED_HBBR requires IDESK_EMBEDDED_HBBS. Use the standalone relay image for a separate host.' ;;
+    esac
+    export IDESK_EMBEDDED_SERVER IDESK_EMBEDDED_HBBS IDESK_EMBEDDED_HBBR
+}
+
 # Check the whole port layout before touching /data. The ID server and
 # relay each listen for WebSocket connections two ports above their base.
 # The ID server also uses the preceding port for NAT tests and its console.
@@ -65,8 +89,14 @@ idesk_configure_ports() {
     # Include php-fpm on 9000. Keep comparing HTTP numerically for older
     # deployments that used leading zeros in the console port.
     _ports=' '
-    for _p in 9000 "$((IDESK_HBBS_PORT - 1))" "$IDESK_HBBS_PORT" "$IDESK_HBBR_PORT" \
-        "$IDESK_HBBS_WS_PORT" "$IDESK_HBBR_WS_PORT"; do
+    set -- 9000
+    if [ "${EMBEDDED:-1}" = 1 ]; then
+        set -- "$@" "$((IDESK_HBBS_PORT - 1))" "$IDESK_HBBS_PORT" "$IDESK_HBBS_WS_PORT"
+    fi
+    if [ "${RELAY_EMBEDDED:-1}" = 1 ]; then
+        set -- "$@" "$IDESK_HBBR_PORT" "$IDESK_HBBR_WS_PORT"
+    fi
+    for _p in "$@"; do
         if [ "$IDESK_HTTP_PORT" -eq "$_p" ]; then
             idesk_error "IDESK_HTTP_PORT conflicts with a reserved port ($_p)."
         fi
@@ -79,21 +109,43 @@ idesk_configure_ports() {
     export IDESK_HTTP_PORT IDESK_HBBS_PORT IDESK_HBBR_PORT IDESK_HBBS_WS_PORT IDESK_HBBR_WS_PORT
 }
 
+# Only Web + ID has no relay upstream. The old Web-only deployment still
+# bridges both sockets to its external host, even though no local ports open.
+idesk_configure_bridge() {
+    if [ "$EMBEDDED" = 1 ]; then
+        IDESK_WS_HOST=127.0.0.1
+    elif [ -z "${IDESK_WS_HOST:-}" ]; then
+        _id_server="${IDESK_ID_SERVER:-127.0.0.1}"
+        case "$_id_server" in
+            \[*\]*) IDESK_WS_HOST="${_id_server%%\]*}]" ;;
+            *) IDESK_WS_HOST="${_id_server%%:*}" ;;
+        esac
+    fi
+    case "$IDESK_WS_HOST" in
+        ''|*[[:space:]]*) idesk_error 'Invalid IDESK_WS_HOST. Supply a hostname or an IP address without a port.' ;;
+    esac
+    printf '%s\n' "$IDESK_WS_HOST" | grep -Eq '^([A-Za-z0-9_][A-Za-z0-9_.-]*|\[[0-9a-fA-F.:]+\])$' ||
+        idesk_error 'Invalid IDESK_WS_HOST. Enclose IPv6 addresses in square brackets.'
+    if [ "$EMBEDDED" = 1 ] && [ "$RELAY_EMBEDDED" = 0 ]; then
+        IDESK_RELAY_WS_ROUTE='return 503;'
+    else
+        IDESK_RELAY_WS_ROUTE='proxy_pass http://$rd_ws_host:'"$IDESK_HBBR_WS_PORT"'/;'
+    fi
+    export IDESK_WS_HOST IDESK_RELAY_WS_ROUTE
+}
+
 # Let the server's INI parser validate the exact directory used by Supervisor.
-# Keep the marker in the environment so both daemons repeat the check at start.
+# Keep the marker in the environment so hbbs repeats the check at start.
 idesk_check_server_config() {
     export IDESK_MANAGED_SERVER=1
-    # Older images use the legacy names. Preflight and both daemons must see
-    # the same aliases, including the preferred interval from idesk_import_settings.
+    # Preflight and hbbs must see the same aliases and policy interval.
     export CORTENDESK_CONSOLE_URL="$IDESK_CONSOLE_URL" CORTENDESK_SERVER_SECRET="$IDESK_SERVER_SECRET"
     if [ -n "${IDESK_POLICY_INTERVAL:-}" ]; then export CORTENDESK_POLICY_INTERVAL="$IDESK_POLICY_INTERVAL"; fi
     command -v idesk-utils >/dev/null 2>&1 || idesk_error 'Missing idesk-utils for the embedded server.'
-    if (idesk-utils --help || :) | grep -Eq '^[[:space:]]*check-config[[:space:]]'; then
-        (cd "$1" && idesk-utils check-config) ||
-            idesk_error 'Embedded server configuration refused. Check the server directory and deployment settings.'
-    elif [ -e "$1/.env" ]; then
-        echo '[idesk] WARNING: older Server cannot check the embedded .env. Verify DB_URL and the console link settings offline.' >&2
-    fi
+    (idesk-utils --help || :) | grep -Fq 'check-config [hbbs|hbbr]' ||
+        idesk_error 'This installation requires an iDesk Server image with managed relay support.'
+    (cd "$1" && idesk-utils check-config hbbs) ||
+        idesk_error 'Embedded server configuration refused. Check the server directory and deployment settings.'
 }
 
 # Keep partial key material out of the live path even if the process dies.

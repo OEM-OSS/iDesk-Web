@@ -286,6 +286,12 @@ final class ServerRestore
             // A snapshot belongs to the previous console and peer database.
             // Remove it before swapping files and consuming the pending row.
             $policy = $server.'/policy_snapshot.json';
+            $localDir = (string) config('idesk.relay_local_dir');
+            $snapshot = $localDir.'/node_snapshot.json';
+            if (config('idesk.embedded_hbbr') && $localDir !== '' && (is_link($localDir)
+                || ((file_exists($snapshot) || is_link($snapshot)) && ! @unlink($snapshot)))) {
+                throw new RuntimeException('Cannot remove the previous local relay snapshot.');
+            }
             if ((file_exists($policy) || is_link($policy)) && ! @unlink($policy)) {
                 throw new RuntimeException('Cannot remove the previous server policy snapshot.');
             }
