@@ -38,6 +38,7 @@ describe('web client admission', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('WebSocket', undefined);
     vi.stubGlobal('document', new EventTarget());
     vi.stubGlobal('fetch', request.mockReset());
   });

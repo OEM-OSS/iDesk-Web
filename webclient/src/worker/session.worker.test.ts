@@ -329,6 +329,25 @@ describe('connect flow', () => {
     }
   });
 
+  it('bounds even the first signaling open and discards its late completion', async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeTransport();
+      let finish!: (socket: FakeTransport) => void;
+      const rig = makeRig({ openWs: () => new Promise(resolve => { finish = resolve; }) });
+      const relayCandidates = [{ uid: 'one', relay_server: 'edge.test', ws_url: 'wss://edge.test/relay' }];
+      rig.host.handle({ c: 'connectFile', config: { ...CONFIG, relayCandidates } });
+      await vi.advanceTimersByTimeAsync(25001);
+      expect(rig.states().at(-1)?.state).toBe('error');
+      finish(socket);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(socket.closed).toBe(true);
+      expect(rig.sessions).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('readies crypto, probes codecs, opens ws1 and starts the session in order', async () => {
     const rig = makeRig();
     await connect(rig);

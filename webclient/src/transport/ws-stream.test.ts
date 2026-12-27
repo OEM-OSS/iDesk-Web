@@ -52,6 +52,25 @@ describe('WsStream.open', () => {
     expect(created!.binaryType).toBe('arraybuffer');
   });
 
+  it('cancels a pending handshake without closing an established stream', async () => {
+    const sockets: FakeWs[] = [];
+    const Ctor = class extends FakeWs {
+      constructor(_url: string) { super(); sockets.push(this); }
+    };
+    const first = new AbortController();
+    const pending = WsStream.open('wss://a.test', Ctor, first.signal);
+    first.abort();
+    await expect(pending).rejects.toThrow(/cancelled/);
+    expect(sockets[0].closeCalls).toBe(1);
+    const second = new AbortController();
+    const ready = WsStream.open('wss://b.test', Ctor, second.signal);
+    sockets[1].emit('open', {});
+    const stream = await ready;
+    second.abort();
+    expect(stream.isClosed).toBe(false);
+    stream.close();
+  });
+
   it('rejects on error before open', async () => {
     let created: FakeWs | undefined;
     const Ctor = class extends FakeWs {

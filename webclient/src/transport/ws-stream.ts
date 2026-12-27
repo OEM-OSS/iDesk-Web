@@ -44,7 +44,8 @@ export class WsStream implements Transport {
     ws.addEventListener('error', () => this.teardown());
   }
 
-  static open(url: string, WsCtor?: WebSocketCtor): Promise<WsStream> {
+  static open(url: string, WsCtor?: WebSocketCtor, signal?: AbortSignal): Promise<WsStream> {
+    if (signal?.aborted) return Promise.reject(new Error('websocket open cancelled'));
     // The URL is the console's own ws/relay endpoint, handed to the worker as
     // session config. Still, this is the one place a socket is opened, so
     // refuse anything that is not a WebSocket URL before it reaches the
@@ -55,9 +56,18 @@ export class WsStream implements Transport {
     return new Promise((resolve, reject) => {
       const ws = new Ctor(url);
       ws.binaryType = 'arraybuffer';
-      ws.addEventListener('error', () => reject(new Error(`websocket error before open: ${url}`)));
-      ws.addEventListener('close', () => reject(new Error(`websocket closed before open: ${url}`)));
-      ws.addEventListener('open', () => resolve(new WsStream(ws)));
+      const abort = () => {
+        reject(new Error('websocket open cancelled'));
+        try { ws.close(); } catch { /* already closed */ }
+      };
+      const settled = () => signal?.removeEventListener('abort', abort);
+      signal?.addEventListener('abort', abort, { once: true });
+      ws.addEventListener('error', () => { settled(); reject(new Error('websocket error before open')); });
+      ws.addEventListener('close', () => { settled(); reject(new Error('websocket closed before open')); });
+      ws.addEventListener('open', () => {
+        settled();
+        if (!signal?.aborted) resolve(new WsStream(ws));
+      });
     });
   }
 

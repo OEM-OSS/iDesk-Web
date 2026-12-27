@@ -141,7 +141,7 @@ export interface AudioPipelineLike {
 
 export interface WorkerDeps {
   post(msg: WorkerOutMessage, transfer?: Transferable[]): void;
-  openWs?(url: string): Promise<Transport>;
+  openWs?(url: string, signal?: AbortSignal): Promise<Transport>;
   createSession?(config: SessionConfig, sinks: SessionSinks): SessionLike;
   createVideoPipeline?(
     canvas: OffscreenCanvas,
@@ -188,6 +188,7 @@ export class WorkerHost {
   private probe: SupportedDecoding | null = null;
   private connectStarted = false;
   private awaitingRelay?: SessionConfig;
+  private opening?: AbortController;
   private pairTimer?: ReturnType<typeof setTimeout>;
   private pairBudget?: ReturnType<typeof setTimeout>;
   private tornDown = false;
@@ -205,7 +206,7 @@ export class WorkerHost {
 
   constructor(deps: WorkerDeps) {
     this.deps = {
-      openWs: (url) => WsStream.open(url),
+      openWs: (url, signal) => WsStream.open(url, undefined, signal),
       createSession: (config, sinks) => new Session(config, sinks),
       createVideoPipeline: (canvas, onAck, onNeedRefresh, onStats) =>
         new VideoPipeline(canvas, onAck, onNeedRefresh, onStats),
@@ -551,7 +552,17 @@ export class WorkerHost {
    *  private login material and the already transferred canvas in this worker. */
   private async negotiate(config: SessionConfig): Promise<void> {
     try {
-      const ws1 = await this.deps.openWs(config.wsIdUrl);
+      if (config.relayCandidates?.length && this.pairBudget === undefined) {
+        // One deadline for all attempts, including ticket refresh and new signaling.
+        this.pairBudget = setTimeout(() => {
+          if (this.tornDown) return;
+          this.deps.post({ t: 'state', state: 'error', detail: tl('relay_unavailable') });
+          this.teardown();
+        }, CONNECT_TIMEOUT_MS);
+      }
+      this.opening?.abort();
+      const opening = this.opening = new AbortController();
+      const ws1 = await this.deps.openWs(config.wsIdUrl, opening.signal);
       if (this.tornDown) {
         ws1.close();
         return;
@@ -561,14 +572,6 @@ export class WorkerHost {
       this.relayClosedByUs = false;
       this.reassembler = new Reassembler();
       this.rtcPosted = this.rtcTaken = this.rtcBuffered = 0;
-      if (config.relayCandidates?.length && this.pairBudget === undefined) {
-        // One deadline for all attempts, including ticket refresh and new signaling.
-        this.pairBudget = setTimeout(() => {
-          if (this.tornDown) return;
-          this.deps.post({ t: 'state', state: 'error', detail: tl('relay_unavailable') });
-          this.teardown();
-        }, CONNECT_TIMEOUT_MS);
-      }
 
       const addressBook = config.addressBook;
       const session = this.deps.createSession(config, {
@@ -605,6 +608,7 @@ export class WorkerHost {
             // before accepting an answer. Discard stale ID and RTC events.
             if (this.session !== session || this.tornDown) return;
             this.clearConnectTimer();
+            this.opening?.abort();
             clearTimeout(this.pairTimer);
             const abandoned = this.ws2;
             this.ws2 = null;
@@ -669,6 +673,7 @@ export class WorkerHost {
           if (mappedUrl && (config.relayCandidates?.length ?? 0) > 1) {
             this.pairTimer = setTimeout(() => {
               if (this.session !== session || this.tornDown || this.relayClosedByUs) return;
+              this.opening?.abort();
               const socket = this.ws2;
               this.ws2 = null;
               socket?.close();
@@ -729,12 +734,15 @@ export class WorkerHost {
         }, CONNECT_TIMEOUT_MS);
       }
     } catch (e) {
+      if (this.tornDown) return;
       this.deps.post({ t: 'state', state: 'error', detail: errMsg(e) });
       this.teardown();
     }
   }
 
   private finishPairing(): void {
+    this.opening?.abort();
+    this.opening = undefined;
     clearTimeout(this.pairTimer);
     clearTimeout(this.pairBudget);
     this.pairBudget = undefined;
@@ -742,9 +750,10 @@ export class WorkerHost {
 
   private async openRelay(url: string): Promise<void> {
     const owner = this.session;
+    const signal = this.opening?.signal;
     try {
-      const ws2 = await this.deps.openWs(url);
-      if (this.tornDown || this.relayClosedByUs || this.session !== owner) {
+      const ws2 = await this.deps.openWs(url, signal);
+      if (this.tornDown || this.relayClosedByUs || this.session !== owner || signal?.aborted) {
         ws2.close();
         return;
       }
@@ -763,7 +772,7 @@ export class WorkerHost {
       });
       if (this.ws2 === ws2 && this.session === owner) owner?.relayOpened();
     } catch (e) {
-      if (this.session !== owner) return;
+      if (this.session !== owner || signal?.aborted) return;
       const failed = this.ws2;
       this.ws2 = null;
       failed?.close();
