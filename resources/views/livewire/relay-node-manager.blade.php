@@ -30,20 +30,29 @@
                         </div>
                     @endif
                     @if ($templates)
+                        @php
+                            $path = ['path' => '/opt/idesk/relay-'.strtolower($deployment->node_uid)];
+                            $tabs = [
+                                'bash' => ['label' => __('relays.tab_bash'), 'help' => __('relays.help_bash')],
+                                'compose' => ['label' => __('relays.tab_compose'), 'help' => __('relays.help_compose', $path)],
+                                'panel' => ['label' => __('relays.tab_panel'), 'help' => __('relays.help_panel', $path)],
+                                'token' => ['label' => __('relays.tab_token'), 'help' => __('relays.help_token', $path)],
+                            ];
+                        @endphp
                         {{-- Switch locally. A server round trip would discard the one-time token. --}}
                         <div x-data="{ tab: 'bash' }">
                             <div class="nav nav-pills gap-1 mb-3">
                                 @foreach ($templates as $key => $text)
                                     <button type="button" class="nav-link border" :class="{active: tab === '{{ $key }}'}"
                                             :aria-pressed="tab === '{{ $key }}'" x-on:click="tab = '{{ $key }}'">
-                                        {{ __('relays.tab_'.$key) }}
+                                        {{ $tabs[$key]['label'] }}
                                     </button>
                                 @endforeach
                             </div>
                             @foreach ($templates as $key => $text)
                                 <div x-show="tab === '{{ $key }}'" @if ($key !== 'bash') style="display:none" @endif>
-                                    <p class="text-break">{{ __('relays.help_'.$key, ['path' => '/opt/idesk/relay-'.strtolower($deployment->node_uid)]) }}</p>
-                                    <textarea class="form-control rd-mono mb-2" readonly rows="13" spellcheck="false" aria-label="{{ __('relays.tab_'.$key) }}">{{ $text }}</textarea>
+                                    <p class="text-break">{{ $tabs[$key]['help'] }}</p>
+                                    <textarea class="form-control rd-mono mb-2" readonly rows="13" spellcheck="false" aria-label="{{ $tabs[$key]['label'] }}">{{ $text }}</textarea>
                                     <button class="btn btn-outline-primary" type="button" onclick="rdCopyPrevious(this)"><i class="ri-file-copy-line me-1"></i>{{ __('relays.copy_command') }}</button>
                                 </div>
                             @endforeach

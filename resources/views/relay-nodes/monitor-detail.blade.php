@@ -12,7 +12,7 @@
             {{ __('relays.capacity') }} · {{ $selected->capacity_mbps ?? '—' }} Mbps · {{ $selected->capacity_pairs ?? '—' }} {{ __('relays.pairs') }}
             · {{ __('relays.thresholds', ['warn' => $selected->warn_pct, 'recover' => $selected->recover_pct]) }} ·
         @endif
-        {{ __('relays.drain_'.$state['drain']) }}
+        {{ $drainLabels[$state['drain']] }}
     </div>
     <div class="row g-3">
         <div class="col-md-6 col-lg-4">
@@ -39,7 +39,7 @@
         @foreach (['avg_bps' => 'peak_bps', 'avg_pairs' => 'peak_pairs'] as $average => $peak)
             @php
                 $isRate = $average === 'avg_bps';
-                $label = __($isRate ? 'relays.throughput_bps' : 'relays.active_pairs');
+                $label = $isRate ? __('relays.throughput_bps') : __('relays.active_pairs');
                 $points = collect($trend)->filter(static fn ($p) => isset($p[$average]) && $p['time'] >= $windowStart && $p['time'] < $windowEnd);
                 $maximum = max(1, $points->max($peak) ?? 0);
                 $format = static fn ($v) => $isRate ? $rate($v) : number_format($v, 1);
@@ -88,10 +88,18 @@
             </div>
             <div class="col-lg-5">
                 <h6>{{ __('relays.deliveries') }}</h6>
+                @php
+                    $deliveryLabels = [
+                        'sent' => __('relays.delivery_sent'),
+                        'failed' => __('relays.delivery_failed'),
+                        'suppressed' => __('relays.delivery_suppressed'),
+                        'superseded' => __('relays.delivery_superseded'),
+                    ];
+                @endphp
                 @forelse ($deliveries as $delivery)
                     <div class="small border-top py-1 text-break">
                         {{ $delivery->created_at?->toDateTimeString() }} · {{ \App\Services\AppriseNotifications::eventLabel($delivery->event) }}
-                        · {{ __('relays.delivery_'.$delivery->status) }}
+                        · {{ $deliveryLabels[$delivery->status] ?? $delivery->status }}
                     </div>
                 @empty
                     <span class="text-muted">—</span>

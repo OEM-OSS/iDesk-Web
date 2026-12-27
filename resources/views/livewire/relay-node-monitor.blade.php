@@ -20,13 +20,52 @@
         $rate = static fn ($bps) => is_null($bps) ? '—' : number_format($bps / 1000000, 2).' Mbps';
         $fresh = static fn ($state, $key) => $state['heartbeat'] === 'fresh' ? ($state[$key] ?? null) : null;
         $periods = [1 => __('relays.today'), 7 => __('relays.week'), 30 => __('relays.month')];
+        $poolLabels = [
+            'healthy' => __('relays.healthy'),
+            'degraded' => __('relays.degraded'),
+            'unavailable' => __('relays.unavailable'),
+            'unknown' => __('relays.unknown'),
+            'empty' => __('relays.empty'),
+        ];
+        $metricLabels = [
+            'active_pairs' => __('relays.active_pairs'),
+            'waiting_pairs' => __('relays.waiting_pairs'),
+            'throughput_bps' => __('relays.throughput_bps'),
+        ];
+        $drainLabels = [
+            'off' => __('relays.drain_off'),
+            'pending' => __('relays.drain_pending'),
+            'drained' => __('relays.drain_drained'),
+            'unknown' => __('relays.drain_unknown'),
+            'legacy' => __('relays.drain_legacy'),
+        ];
+        $heartbeatLabels = [
+            'fresh' => __('relays.heartbeat_fresh'),
+            'delayed' => __('relays.heartbeat_delayed'),
+            'timeout' => __('relays.heartbeat_timeout'),
+            'unknown' => __('relays.heartbeat_unknown'),
+            'unsupported' => __('relays.heartbeat_unsupported'),
+        ];
+        $wssLabels = [
+            'ok' => __('relays.wss_ok'),
+            'down' => __('relays.wss_down'),
+            'unknown' => __('relays.wss_unknown'),
+            'disabled' => __('relays.wss_disabled'),
+        ];
+        $bandLabels = [
+            'normal' => __('relays.band_normal'),
+            'high' => __('relays.band_high'),
+            'saturated' => __('relays.band_saturated'),
+            'unknown' => __('relays.band_unknown'),
+            'unconfigured' => __('relays.band_unconfigured'),
+        ];
     @endphp
     <div class="card-body">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <h5 class="mb-0">{{ __('relays.monitor') }}</h5>
             @if ($managed)
                 <div class="text-muted">
-                    {{ __('relays.'.$summary['status']) }} · {{ __('relays.active_count', ['count' => $summary['active'], 'published' => $summary['published']]) }}
+                    {{ $poolLabels[$summary['status']] }} · {{ __('relays.active_count', ['count' => $summary['active'], 'published' => $summary['published']]) }}
                     · {{ __('relays.pool_version') }} <code>{{ $summary['version'] }}</code>
                     @if ($summary['legacy_hbbs'])
                         <span class="text-warning">{{ __('relays.unmanaged') }}</span>
@@ -42,9 +81,9 @@
             <div role="status" class="alert alert-warning">{{ __('relays.probe_degraded') }}</div>
         @endif
         <div class="row g-3">
-            @foreach (['active_pairs', 'waiting_pairs', 'throughput_bps'] as $metric)
+            @foreach ($metricLabels as $metric => $label)
                 <div class="col-6 col-lg-2">
-                    <div class="text-muted">{{ __('relays.'.$metric) }}</div>
+                    <div class="text-muted">{{ $label }}</div>
                     <strong class="fs-16">{{ $metric === 'throughput_bps' ? $rate($summary[$metric]) : ($summary[$metric] ?? '—') }}</strong>
                 </div>
             @endforeach
@@ -61,7 +100,7 @@
             <span @class(['text-warning' => $summary['high_load']])>{{ __('relays.band_high') }} <strong>{{ $summary['high_load'] }}</strong></span>
             <span @class(['text-danger' => $summary['heartbeat_timeout']])>{{ __('relays.heartbeat_timeout') }} <strong>{{ $summary['heartbeat_timeout'] }}</strong></span>
             @if ($managed)
-                <span>{{ __('relays.web_default') }} · {{ __($summary['web_available'] ? 'relays.web_ready' : 'relays.web_unavailable') }}</span>
+                <span>{{ __('relays.web_default') }} · {{ $summary['web_available'] ? __('relays.web_ready') : __('relays.web_unavailable') }}</span>
             @endif
         </div>
         @if ($nodes->isNotEmpty())
@@ -94,22 +133,22 @@
                                 <td>
                                     <a href="#relay-config-{{ $node->id }}">{{ $node->name }} · #{{ $node->id }}</a>
                                     @if ($node->kind !== 'legacy')
-                                        <div class="small text-muted">{{ $waiting ? __('relays.pending') : __($synced ? 'relays.synced' : 'relays.not_synced') }}</div>
+                                        <div class="small text-muted">{{ $waiting ? __('relays.pending') : ($synced ? __('relays.synced') : __('relays.not_synced')) }}</div>
                                     @endif
                                     @unless ($node->enabled)<div class="small">{{ __('common.disabled') }}</div>@endunless
-                                    @if ($node->draining)<div class="text-warning">{{ __('relays.drain_'.$state['drain']) }}</div>@endif
+                                    @if ($node->draining)<div class="text-warning">{{ $drainLabels[$state['drain']] }}</div>@endif
                                 </td>
                                 <td>
-                                    <span @class(['text-success' => $beat === 'fresh', 'text-danger' => $beat === 'timeout', 'text-warning' => $beat === 'delayed'])>{{ __('relays.heartbeat_'.$beat) }}</span>
+                                    <span @class(['text-success' => $beat === 'fresh', 'text-danger' => $beat === 'timeout', 'text-warning' => $beat === 'delayed'])>{{ $heartbeatLabels[$beat] }}</span>
                                     <div class="small {{ $probe === '1' ? 'text-success' : ($probe === '0' ? 'text-danger' : 'text-muted') }}">
                                         {{ $probe === '1' ? __('relays.reachable') : ($probe === '0' ? __('relays.unreachable') : __('relays.unprobed')) }}
                                     </div>
                                 </td>
-                                <td @class(['text-danger' => $state['wss'] === 'down'])>{{ __('relays.wss_'.$state['wss']) }}</td>
+                                <td @class(['text-danger' => $state['wss'] === 'down'])>{{ $wssLabels[$state['wss']] }}</td>
                                 <td>{{ $fresh($state, 'active_pairs') ?? '—' }} / {{ $fresh($state, 'waiting_pairs') ?? '—' }}</td>
                                 <td>{{ $rate($fresh($state, 'throughput_bps')) }}</td>
                                 <td @class(['text-warning' => in_array($state['load_band'], ['high', 'saturated'], true)])>
-                                    @if (isset($state['load_pct'])){{ round($state['load_pct']) }}% · @endif{{ __('relays.band_'.$state['load_band']) }}
+                                    @if (isset($state['load_pct'])){{ round($state['load_pct']) }}% · @endif{{ $bandLabels[$state['load_band']] }}
                                 </td>
                                 <td>{{ $managed && $probe === '1' && $node->native_enabled && ! $node->draining ? $state['weight'] : '—' }}</td>
                                 <td>{{ $bytes($traffic[$node->id][1]['bytes'] ?? 0) }}</td>
