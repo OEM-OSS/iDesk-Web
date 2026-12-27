@@ -54,7 +54,19 @@ it('shows an iOS device as outgoing only on its page, without connect buttons', 
         ->assertDontSee('?id=111111111', false);
 });
 
-it('does not link an iOS address book entry to the client', function () {
+it('links only controllable personal entries to the native client', function () {
+    $book = AddressBook::personalFor($this->admin);
+    AddressBookEntry::create(['address_book_id' => $book->id, 'rustdesk_id' => '111111111', 'platform' => 'iOS']);
+    AddressBookEntry::create(['address_book_id' => $book->id, 'rustdesk_id' => '222222222', 'platform' => 'Windows']);
+
+    Livewire::actingAs($this->admin)->test(AddressBookManager::class)
+        ->call('selectBook', $book->id)
+        ->assertDontSeeHtml(ClientLink::to('111111111'))
+        ->assertDontSeeHtml('?id=111111111')
+        ->assertSeeHtml(ClientLink::to('222222222'));
+});
+
+it('links only controllable shared entries through the authorized book route', function () {
     $book = AddressBook::create(['name' => 'Shared', 'owner_user_id' => $this->admin->id, 'is_personal' => false]);
     AddressBookEntry::create(['address_book_id' => $book->id, 'rustdesk_id' => '111111111', 'platform' => 'iOS']);
     AddressBookEntry::create(['address_book_id' => $book->id, 'rustdesk_id' => '222222222', 'platform' => 'Windows']);
@@ -62,5 +74,7 @@ it('does not link an iOS address book entry to the client', function () {
     Livewire::actingAs($this->admin)->test(AddressBookManager::class)
         ->call('selectBook', $book->id)
         ->assertDontSeeHtml(ClientLink::to('111111111'))
-        ->assertSeeHtml(ClientLink::to('222222222'));
+        ->assertDontSeeHtml('?id=111111111')
+        ->assertDontSeeHtml(ClientLink::to('222222222'))
+        ->assertSeeHtml(e(route('webclient', ['id' => '222222222', 'book' => $book->guid])));
 });

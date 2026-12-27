@@ -32,7 +32,11 @@ final class BookGrants
             $rule->assertConsistent($subjectField === 'subject_id' ? 'permission' : 'rulePermission');
             abort_unless($rule->within($rights), 403);
             $rule->saveOrFail();
-            self::audit($user, $current, $rule, $ruleId === null ? 'add' : 'update');
+            ConsoleAudit::record(
+                $ruleId === null ? 'address-book.rule-add' : 'address-book.rule-update',
+                self::details($current, $rule, $ruleId === null ? 'add' : 'update'),
+                'address_book', $current->guid, $user,
+            );
 
             return $rule;
         }, 3);
@@ -44,7 +48,11 @@ final class BookGrants
             [$user, $current, $rights] = self::lock($actor, $book);
             $rule = self::existing($current, $user, $ruleId, $rights);
             $rule->delete();
-            self::audit($user, $current, $rule, 'delete');
+            ConsoleAudit::record(
+                'address-book.rule-delete',
+                self::details($current, $rule, 'delete'),
+                'address_book', $current->guid, $user,
+            );
         }, 3);
     }
 
@@ -67,12 +75,12 @@ final class BookGrants
         return $rule;
     }
 
-    private static function audit(User $actor, AddressBook $book, AddressBookRule $rule, string $verb): void
+    private static function details(AddressBook $book, AddressBookRule $rule, string $verb): string
     {
-        ConsoleAudit::record('address-book.rule-'.$verb, sprintf(
+        return sprintf(
             'Book %d rule %d %s %s %s level %d (%s)', $book->id, $rule->id, $verb,
             $rule->subject_type, $rule->subject_id ?? 'all', $rule->permission,
             implode(', ', array_keys(array_filter($rule->capabilities()))),
-        ), 'address_book', $book->guid, $actor);
+        );
     }
 }
