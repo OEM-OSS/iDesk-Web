@@ -560,7 +560,8 @@ class AddressBookController extends Controller
             $peer['hash'] = (string) $e->hash;
         } else {
             // A display marker only. Never return a reusable secret, including to the owner.
-            $peer['has_credential'] = $e->password_enc !== null || $book->default_password_enc !== null;
+            $peer['has_override'] = $e->password_enc !== null;
+            $peer['has_credential'] = $peer['has_override'] || $book->default_password_enc !== null;
         }
 
         return $peer;

@@ -793,6 +793,8 @@ it('lists shared credential availability without passwords even for the owner (#
 
     expect($data['111']['has_credential'])->toBeTrue()
         ->and($data['222']['has_credential'])->toBeTrue()
+        ->and($data['111']['has_override'])->toBeFalse()
+        ->and($data['222']['has_override'])->toBeTrue()
         ->and($data['111'])->not->toHaveKey('password')
         ->and($data['222'])->not->toHaveKey('password')
         ->and($data['111'])->not->toHaveKey('hash')
@@ -821,7 +823,8 @@ it('preserves an omitted shared password and restores inheritance when explicitl
         expect($peer->fresh()->password_enc)->toBeNull();
         expect($peer->fresh()->sharedPassword($book)['password'])->toBe('default');
         $this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)
-            ->assertJsonMissingPath('data.0.password')->assertJsonPath('data.0.has_credential', true);
+            ->assertJsonMissingPath('data.0.password')->assertJsonPath('data.0.has_credential', true)
+            ->assertJsonPath('data.0.has_override', false);
     }
 });
 
