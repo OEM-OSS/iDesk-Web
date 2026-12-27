@@ -13,6 +13,12 @@ use Illuminate\Support\Str;
 #[Fillable(['action', 'conn_id', 'rustdesk_id', 'from_peer', 'from_name', 'ip', 'session_id', 'conn_type', 'path', 'uuid', 'closed_at', 'guid', 'note', 'note_user_id', 'noted_at'])]
 class AuditConnection extends Model
 {
+    /** Heartbeat reconciliation and the stale-session sweep own the close time. */
+    public function scopeLiveSession(Builder $query): Builder
+    {
+        return $query->whereNull('closed_at')->whereNotNull('from_peer')->where('from_peer', '!=', '');
+    }
+
     /** Current target identity; missing or deleted devices leave the audit ID intact. */
     public function controlledDevice(): BelongsTo
     {

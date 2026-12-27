@@ -482,6 +482,43 @@ it('round-trips the legacy triple-encoded address book (spec §25.1)', function 
     $this->postJson('/api/ab/get', [], $headers)->assertOk()->assertJsonStructure(['data']);
 });
 
+it('retains per-peer connection fields when a legacy snapshot edits a single alias', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    foreach (['123', '456'] as $id) {
+        $book->entries()->create([
+            'rustdesk_id' => $id, 'force_always_relay' => true, 'rdp_port' => $id,
+            'rdp_username' => 'rdp'.$id, 'login_name' => 'login'.$id,
+        ]);
+    }
+    $data = json_decode($this->getJson('/api/ab', $headers)->assertOk()->json('data'), true);
+    $data['peers'][0]['alias'] = 'Edited';
+    $this->postJson('/api/ab', ['data' => json_encode($data)], $headers)->assertOk()->assertContent('{}');
+    expect($book->entries()->where('alias', 'Edited')->count())->toBe(1);
+    foreach (['123', '456'] as $id) {
+        $entry = $book->entries()->where('rustdesk_id', $id)->sole();
+        expect((bool) $entry->force_always_relay)->toBeTrue()
+            ->and($entry->rdp_port)->toBe($id)->and($entry->rdp_username)->toBe('rdp'.$id)
+            ->and($entry->login_name)->toBe('login'.$id);
+    }
+});
+
+it('replaces a case-only ID change before inserting its new spelling without carrying over credentials', function () {
+    $user = apiUser();
+    $book = AddressBook::personalFor($user);
+    $book->entries()->create(['rustdesk_id' => 'DeskAA', 'password_enc' => 'old', 'login_name' => 'old-user']);
+    $data = json_encode(['peers' => [['id' => 'deskaa', 'alias' => 'New']]]);
+
+    $this->postJson('/api/ab', ['data' => $data], bearerFor($user))->assertOk()->assertContent('{}');
+
+    $entry = $book->entries()->sole();
+    expect($entry->rustdesk_id)->toBe('deskaa')
+        ->and($entry->alias)->toBe('New')
+        ->and($entry->password_enc)->toBeNull()
+        ->and($entry->login_name)->toBeNull();
+});
+
 it('rolls back a failed full replacement of peers and tags and accepts an explicit clear', function () {
     $user = apiUser();
     $headers = bearerFor($user);
@@ -493,7 +530,7 @@ it('rolls back a failed full replacement of peers and tags and accepts an explic
         '{}',
         '{"peers":{}}',
         '{"tags":["new"],"peers":[{"id":"222"},{}]}',
-        // Duplicate ID fails the unique index after the old rows were deleted.
+        // Duplicate IDs must still fail the whole replacement.
         '{"tags":["new"],"peers":[{"id":"222"},{"id":"222"}]}',
     ] as $payload) {
         $this->postJson('/api/ab', ['data' => $payload], $headers)->assertOk()->assertJsonStructure(['error']);

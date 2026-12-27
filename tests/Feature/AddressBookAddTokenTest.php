@@ -28,6 +28,30 @@ function addHeaders(string $plain): array
     return ['Authorization' => "Bearer {$plain}", 'Accept' => 'application/json'];
 }
 
+it('keeps one personal GUID across both creation paths and permits multiple shared books', function () {
+    [, $rw] = ApiToken::issue($this->admin, 'rw', ['address_book' => 'rw']);
+    $url = '/api/v1/address-books';
+    $body = ['name' => 'Mine', 'is_personal' => true];
+    $guid = $this->postJson($url, $body, addHeaders($rw))->assertCreated()->json('data.guid');
+    $this->postJson($url, $body, addHeaders($rw))->assertStatus(409);
+    expect(AddressBook::personalFor($this->admin)->guid)->toBe($guid);
+    foreach (['Shared A', 'Shared B'] as $name) {
+        $this->postJson($url, ['name' => $name], addHeaders($rw))->assertCreated();
+    }
+});
+
+it('keeps the oldest personal book and leaves historical duplicate entries untouched', function () {
+    $first = AddressBook::personalFor($this->admin);
+    [, $rw] = ApiToken::issue($this->admin, 'rw', ['address_book' => 'rw']);
+    $this->postJson('/api/v1/address-books', ['name' => 'Another', 'is_personal' => true], addHeaders($rw))
+        ->assertStatus(409);
+    $old = AddressBook::create(['name' => 'Duplicate', 'owner_user_id' => $this->admin->id, 'is_personal' => true]);
+    $old->entries()->create(['rustdesk_id' => '999000222', 'alias' => 'Preserve']);
+    expect(AddressBook::personalFor($this->admin)->guid)->toBe($first->guid)
+        ->and(AddressBook::ensurePersonal($this->admin)->guid)->toBe($first->guid)
+        ->and($old->entries()->sole()->alias)->toBe('Preserve');
+});
+
 it('adds an entry with a password and returns only its id', function () {
     $res = $this->postJson("/api/v1/address-books/{$this->book->id}/peers",
         ['rustdesk_id' => '123456789', 'alias' => 'Front desk PC', 'password' => 's3cret'], addHeaders($this->add))

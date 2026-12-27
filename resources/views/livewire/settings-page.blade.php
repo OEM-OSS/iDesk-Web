@@ -34,7 +34,9 @@
     {{-- Nothing was written if any field failed — say so where it can be seen.
          save() also jumps $tab to the failing field, since one giant validate()
          covers every tab and the error may otherwise render off-screen. --}}
-    @if ($errors->any())
+    @if ($errors->has('serverEnvFile'))
+        <div class="alert alert-danger py-2">{{ $errors->first('serverEnvFile') }}</div>
+    @elseif ($errors->any())
         <div class="alert alert-danger py-2">
             <i class="ri-error-warning-line me-1"></i>{{ __('settings.settings_were') }} <strong>{{ __('settings.not') }}</strong> {{ __('settings.saved_fix_highlighted_field_below') }}
         </div>
@@ -922,12 +924,17 @@
                             </div>
                             <div class="d-flex gap-2">
                                 <button type="button" class="btn btn-primary" wire:click="save" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('common.save') }}</button>
-                                <button type="button" class="btn btn-light" wire:click="pruneNow"
-                                        wire:confirm="{{ __('settings.delete_logs_older_than_confirm', ['days' => $logRetentionDays]) }}"
-                                        @if($logRetentionDays < 1 || ! $canManageSettings) disabled @endif>
-                                    <i class="ri-delete-bin-6-line me-1"></i>{{ __('settings.prune_now') }}
+                                <button type="button" class="btn btn-light" wire:click="pruneNow" @disabled(! $canManageSettings)>
+                                    <i class="ri-delete-bin-6-line me-1"></i>{{ __('settings.preview_prune') }}
                                 </button>
                             </div>
+                            @if ($prunePreview && $canManageSettings)
+                                <div class="alert alert-warning mt-2" role="alert">
+                                    <p>{{ __('settings.delete_logs_older_than_confirm', ['days' => $prunePreview['days'], 'cutoff' => $prunePreview['cutoff']]) }}</p>
+                                    <button type="button" class="btn btn-danger" wire:click="confirmPrune" wire:loading.attr="disabled">{{ __('settings.prune_now') }}</button>
+                                    <button type="button" class="btn btn-light" wire:click="cancelPrune">{{ __('common.cancel') }}</button>
+                                </div>
+                            @endif
                             @if ($pruneResult)
                                 {{-- pre-line keeps the line breaks the pruner emits; rd-mono adds the
                                      break-anywhere guard, since the counts are printed per table name. --}}
