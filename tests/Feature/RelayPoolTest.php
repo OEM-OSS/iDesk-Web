@@ -132,6 +132,19 @@ it('keeps a healthy published pool healthy with an additional unregistered node'
     $this->artisan('idesk:relay-servers')->expectsOutput('[idesk] relay pool healthy (1/1 reachable)')->assertSuccessful();
 });
 
+it('reports an empty pool when the only enabled node drains and unknown when another awaits admission', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    [$node] = $manager->create(['name' => 'B', 'advertise_host' => 'b.example']);
+    $manager->drain($node, true);
+    $summary = $this->pool->summary();
+    expect($summary['status'])->toBe('empty')->and($summary['enabled'])->toBe(1)
+        ->and($summary['draining'])->toBe(1)->and($summary['published'])->toBe(0);
+
+    $manager->create(['name' => 'C', 'advertise_host' => 'c.example']);
+    expect($this->pool->summary()['status'])->toBe('unknown');
+});
+
 it('reports unknown with only pending nodes even after hbbs confirms the empty published list', function () {
     $this->migration->migrate();
     app(RelayNodeManager::class)->create(['name' => 'B', 'advertise_host' => 'b.example']);

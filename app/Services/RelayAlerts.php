@@ -174,7 +174,7 @@ class RelayAlerts
         ConsoleAudit::system($event, $body, $node ? 'relay_node' : 'relay_pool', $node ? (string) $node->id : null);
         if ($notify) {
             $this->notifications->send($event, $title, $body, $this->subject($node, $summary),
-                cooldownSubject: 'relay:'.($node?->node_uid ?? 'pool').':'.$dimension);
+                cooldownSubject: 'relay:'.($node ? strtolower($node->node_uid) : 'pool').':'.$dimension);
         }
     }
 
@@ -201,7 +201,7 @@ class RelayAlerts
         }
 
         $uid = explode(':', (string) $delivery->subject)[1] ?? '';
-        $node = RelayNode::with('credential')->where('node_uid', $uid)->first();
+        $node = RelayNode::with('credential')->whereRaw('LOWER(node_uid) = ?', [$uid])->first();
         if (! $node || ! $this->eligible($node) || $delivery->subject !== $this->subject($node, $summary)) {
             return false;
         }

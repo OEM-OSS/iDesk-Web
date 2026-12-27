@@ -72,6 +72,15 @@ it('requires a valid WebSocket upgrade including the nonce response', function (
         ->and(RelayWssProbe::accepted($headers, 'wrong-key'))->toBeFalse();
 });
 
+it('deduplicates WSS probes without skipping an early next round', function (int $seconds, int $expected) {
+    $start = now()->startOfMinute();
+    $this->travelTo($start);
+    $this->probe->sweep([$this->relay]);
+    $this->travelTo($start->copy()->addSeconds($seconds));
+    $this->probe->sweep([$this->relay]);
+    expect($this->probe->connections)->toHaveCount($expected);
+})->with([[0, 1], [44, 1], [45, 2], [55, 2]]);
+
 it('shares the round and node deadlines with DNS and rotates past slow nodes without penalizing skipped ones', function () {
     $nodes = [$this->relay];
     foreach (range(2, 7) as $n) {

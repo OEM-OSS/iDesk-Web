@@ -67,7 +67,8 @@ class RelayWssProbe
             $key = $this->key($node, $epoch);
             $entry = $cache->get($key);
             $at = now()->getTimestamp();
-            if ($entry && $at - $entry['at'] < 60) {
+            // A node near the end of a 15-second sweep may run first next minute.
+            if ($entry && $at - $entry['at'] < 45) {
                 continue;
             }
             $now = $this->nowMs();

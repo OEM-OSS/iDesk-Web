@@ -183,12 +183,12 @@ class RelayPool
         $probes = $ack['probes'] ?? null;
         $nodes = RelayNode::with('credential')->get();
         $configured = $nodes->count();
-        $enabled = $nodes->filter(fn ($node) => $node->enabled
-            && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr')))->count();
+        $enabledNodes = $nodes->filter(fn ($node) => $node->enabled
+            && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr')));
         $published = count($pool['nodes']);
         $active = count(array_filter($probes ?? [], fn ($v) => $v === '1'));
         $status = match (true) {
-            ! $enabled => 'empty',
+            $enabledNodes->every(fn ($node) => $node->draining) => 'empty',
             $published === 0 => 'unknown',
             $active === $published => 'healthy',
             $active > 0 => 'degraded',
@@ -199,7 +199,7 @@ class RelayPool
         $summary = $this->context() + [
             'status' => $status, 'version' => $pool['version'], 'legacy_hbbs' => $legacy,
             'applied_version' => $probes === null ? null : $pool['version'],
-            'configured' => $configured, 'enabled' => $enabled, 'published' => $published, 'active' => $active,
+            'configured' => $configured, 'enabled' => $enabledNodes->count(), 'published' => $published, 'active' => $active,
             'probes' => $probes ?? [], 'web_node_uid' => Setting::get(self::WEB),
             'probe_degraded' => $ack['degraded'] ?? false,
             'draining' => 0, 'high_load' => 0, 'heartbeat_timeout' => 0, 'web_available' => false,

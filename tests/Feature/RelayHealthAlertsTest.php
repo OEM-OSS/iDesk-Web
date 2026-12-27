@@ -83,12 +83,19 @@ it('coalesces joint failures through the grace period and preserves brief outage
     ])->and(ConsoleAudit::where('target_type', 'relay_node')->count())->toBe(0);
 });
 
-it('uses the scheduler and existing per-event Apprise cooldown while retaining all edges', function () {
+it('keeps scheduled Apprise cooldown and retry lookup consistent across node UID casing', function () {
     relayApprise(200);
     Setting::put('apprise_event_relay_online', '1');
-    foreach (['1', '0', '0', '1', '0'] as $bits) {
+    // Simulate a legacy row without the lowercase normalization performed on model save.
+    $uid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    RelayNode::whereKey($this->relay->id)->update(['node_uid' => strtoupper($uid)]);
+    foreach (['1', '0', '0', '1', '0'] as $i => $bits) {
         relayProbeReport($bits);
         $this->artisan('idesk:check-relay-health')->assertSuccessful();
+        if ($i === 1) {
+            expect($this->alerts->current(NotificationDelivery::sole()))->toBeTrue();
+            $this->relay->update(['node_uid' => $uid]);
+        }
     }
     expect(ConsoleAudit::orderBy('id')->pluck('action')->all())->toBe(['relay.offline', 'relay.online', 'relay.offline'])
         ->and(NotificationDelivery::orderBy('id')->pluck('event')->all())->toBe(['relay.offline', 'relay.online'])
