@@ -4,6 +4,7 @@ use App\Livewire\DeviceList;
 use App\Livewire\SettingsPage;
 use App\Models\ApiToken;
 use App\Models\ClientToken;
+use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\Setting;
@@ -104,7 +105,7 @@ it('applies the default group to a CLI assign that names no group', function () 
 
 // ------------------------------------------------------ approval by sign-in ---
 
-it('approves a pending device when its user signs in afterwards', function () {
+it('approves a pending device without claiming an existing unowned row', function () {
     Setting::put('require_device_approval', '1');
     Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
     $tech = enrollUser();
@@ -116,7 +117,44 @@ it('approves a pending device when its user signs in afterwards', function () {
 
     $device = Device::where('rustdesk_id', '400000010')->first();
     expect($device->status)->toBe(Device::STATUS_ACTIVE)
-        ->and($device->user_id)->toBe($tech->id);
+        ->and($device->user_id)->toBeNull()
+        ->and(ConsoleAudit::where('action', 'device.bind')->count())->toBe(0);
+});
+
+it('keeps client identity independent of the device owner after a second sign-in or unbind', function () {
+    $a = enrollUser('account-a');
+    $b = enrollUser('account-b');
+    $id = '400000026';
+    enrollLogin($a, $id);
+    enrollLogin($b, $id);
+    $device = Device::where('rustdesk_id', $id)->sole();
+    $audit = ConsoleAudit::where('action', 'device.bind')->sole();
+    expect($device->user_id)->toBe($a->id)
+        ->and(ClientToken::latest('id')->first()->user_id)->toBe($b->id)
+        ->and($audit->user_id)->toBe($a->id)
+        ->and($audit->target_id)->toBe($id);
+
+    $this->postJson('/api/v1/devices/'.$device->id.'/unbind', [], enrollAssignHeaders())->assertOk();
+    Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
+    $device->refresh()->update(['status' => Device::STATUS_PENDING]);
+    enrollLogin($b, $id);
+    expect($device->fresh()->user_id)->toBeNull()
+        ->and($device->fresh()->status)->toBe(Device::STATUS_ACTIVE)
+        ->and(ConsoleAudit::where('action', 'device.bind')->count())->toBe(1);
+});
+
+it('issues a stable personal identity independent of the login name and device', function () {
+    $user = enrollUser('first-name');
+    $uid = $user->account_uid;
+    expect($uid)->toBeString()->toHaveLength(36);
+    $request = fn (string $name) => $this->postJson('/api/login', [
+        'username' => $name, 'password' => 'secret-password',
+    ])->assertOk();
+    $token = $request($user->username)->assertJsonPath('user.account_uid', $uid)->json('access_token');
+    $user->update(['username' => 'renamed']);
+    $this->withToken($token)->postJson('/api/currentUser')->assertOk()->assertJsonPath('account_uid', $uid);
+    $user->delete();
+    expect(enrollUser('first-name')->account_uid)->not->toBe($uid);
 });
 
 it('approves a device that registers after its user signed in', function () {
@@ -266,7 +304,7 @@ it('requires a complete matching device before approving or granting device acce
         ->and(Device::where('rustdesk_id', '200')->value('uuid'))->toBe('');
 
     enrollLogin($tech, '100', base64_encode('known'));
-    expect(Device::where('rustdesk_id', '100')->value('user_id'))->toBe($tech->id)
+    expect(Device::where('rustdesk_id', '100')->value('user_id'))->toBeNull()
         ->and(ClientToken::sole()->hasCurrentBinding())->toBeTrue();
 });
 

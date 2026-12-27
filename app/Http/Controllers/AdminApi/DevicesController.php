@@ -7,9 +7,11 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\User;
 use App\Services\DeviceAddressBooks;
+use App\Services\DeviceOwnership;
 use App\Services\DuplicateDevices;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class DevicesController extends AdminApiController
 {
@@ -122,6 +124,43 @@ class DevicesController extends AdminApiController
      */
     public function assign(Request $request, Device $device): JsonResponse
     {
+        return $this->applyAssignment($request, $device);
+    }
+
+    /** POST /api/v1/devices/{device}/bind, /transfer or /unbind. */
+    public function ownership(Request $request, Device $device, string $operation): JsonResponse
+    {
+        if (! $this->token($request)->user->is_admin) {
+            return $this->fail('Only an administrator can change the owner.', 403);
+        }
+        if ($operation === 'unbind') {
+            if ($request->filled('user_id') || $request->filled('user_name')) {
+                return $this->fail('An unbind cannot specify a new owner.', 422);
+            }
+            $request->merge(['user_id' => null]);
+        } elseif (! $request->filled('user_id') && ! $request->filled('user_name')) {
+            return $this->fail('A new owner is required.', 422);
+        }
+        if ($request->hasAny(['device_group_id', 'device_group_name'])) {
+            return $this->fail('Use assign to change a device group.', 422);
+        }
+
+        return $this->applyAssignment($request, $device, $operation);
+    }
+
+    private function applyAssignment(Request $request, Device $device, ?string $operation = null): JsonResponse
+    {
+        $actor = $this->token($request)->user;
+        $request->validate([
+            'user_id' => 'sometimes|nullable|integer|min:1',
+            'user_name' => 'sometimes|nullable|string|max:255',
+            'expected_user_id' => 'sometimes|nullable|integer|min:1',
+            'device_group_id' => 'sometimes|nullable|integer|min:1',
+            'device_group_name' => 'sometimes|nullable|string|max:255',
+        ]);
+        if ($request->filled('user_id') && $request->filled('user_name')) {
+            return $this->fail('Use either a user ID or a user name.', 422);
+        }
         $changes = [];
 
         if ($request->has('user_id') || $request->has('user_name')) {
@@ -167,11 +206,33 @@ class DevicesController extends AdminApiController
             return $this->fail('Nothing to assign; provide user_(id|name) or device_group_(id|name).', 422);
         }
 
-        $device->update($changes);
+        return DB::transaction(function () use ($actor, $device, $changes, $operation, $request) {
+            $current = Device::query()->visibleTo($actor)->lockForUpdate()->findOrFail($device->id);
+            $from = $current->user_id === null ? null : (int) $current->user_id;
+            if (array_key_exists('user_id', $changes)) {
+                $to = $changes['user_id'];
+                $expected = $request->has('expected_user_id')
+                    ? ($request->filled('expected_user_id') ? (int) $request->input('expected_user_id') : null)
+                    : ($device->user_id === null ? null : (int) $device->user_id);
+                if ($from !== $expected || ($operation !== null && DeviceOwnership::action($from, $to) !== 'device.'.$operation)) {
+                    return $this->fail('The current owner no longer matches this operation.', 409);
+                }
+                if ($from !== $to && ! $actor->is_admin) {
+                    return $this->fail('Only an administrator can change the owner.', 403);
+                }
+                if ($from !== $to && $to !== null && ! DeviceOwnership::eligible($to)) {
+                    return $this->fail('The new owner must be active.', 422);
+                }
+            }
+            $current->fill($changes)->saveOrFail();
+            DeviceOwnership::record($current, $from, $actor, 'API');
+            if (array_key_exists('device_group_id', $changes)) {
+                ConsoleAudit::record('device.assign', 'Reassigned device '.$current->rustdesk_id.' (API)',
+                    'device', $current->rustdesk_id, $actor);
+            }
 
-        ConsoleAudit::record('device.assign', 'Reassigned device '.$device->rustdesk_id.' (API)', 'device', $device->rustdesk_id);
-
-        return $this->ok($this->serialize($device->fresh()->load(['user', 'group'])), 'Device assigned.');
+            return $this->ok($this->serialize($current->fresh()->load(['user', 'group'])), 'Device assigned.');
+        }, 3);
     }
 
     /**

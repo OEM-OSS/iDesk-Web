@@ -193,7 +193,7 @@ return [
     'webclient_webrtc' => 'Web 客户端使用 WebRTC',
     'webclient_webrtc_help' => '允许 Web 客户端直接连接运行 iDesk 1.5 或更高版本的设备，中继作为备用。浏览器和设备会得知彼此的 IP 地址。',
     'when_on_newly_seen_device' => '开启后，新出现的设备会被置为',
-    'with_gate_on_pending_device' => '开启审批后，如果待审批设备的 iDesk 客户端已用用户账户登录此控制台，该设备会在接入时被批准，该用户成为其所有者。顺序不限：先有设备或先登录均可。',
+    'with_gate_on_pending_device' => '开启审批后，已登录的待审批设备可自动通过审批。仅在登录时新建设备才绑定登录账号。已登记设备的负责人保持不变。',
     'write_only_and_encrypted_at' => '只写，静态加密存储。',
     'you_have_view_only_access' => '你对设置只有查看权限。无法进行更改。',
     'relay_bandwidth' => '中继带宽',

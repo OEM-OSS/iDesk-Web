@@ -14,6 +14,7 @@ trait SerializesUsers
     {
         return [
             'name' => $user->username,
+            'account_uid' => $user->account_uid,
             'display_name' => $user->displayName(),
             'email' => (string) $user->email,
             'note' => (string) $user->note,

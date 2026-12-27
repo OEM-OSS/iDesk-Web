@@ -4,6 +4,7 @@ use App\Livewire\BackupManager;
 use App\Livewire\ClientDownloadManager;
 use App\Models\AddressBook;
 use App\Models\ClientDownload;
+use App\Models\ClientToken;
 use App\Models\ConsoleAudit;
 use App\Models\OidcAuthRequest;
 use App\Models\PasswordReset;
@@ -234,6 +235,7 @@ it('restores every data table and stages the server files', function () {
     Setting::put('rdgen_url', 'before');
     Setting::put(Setting::INSTALLATION_ID, str_repeat('a', 64));
     $kept = User::create(['username' => 'kept', 'password' => 'x']);
+    ClientToken::issue($kept);
     $kept->forceFill(['remember_token' => 'previous-login', 'browser_session_version' => str_repeat('a', 32)])->save();
     $backup = $service->create();
 
@@ -241,7 +243,8 @@ it('restores every data table and stages the server files', function () {
     Setting::put(Setting::INSTALLATION_ID, str_repeat('b', 64));
     Setting::put('brand_new_key', 'added later');
     $kept->delete();
-    User::create(['username' => 'later', 'password' => 'x']);
+    ClientToken::issue(User::create(['username' => 'later', 'password' => 'x']));
+    expect($backup['manifest']['tables'])->not->toHaveKey('client_tokens');
 
     $result = $service->restore($backup['path']);
     $restored = User::findOrFail($kept->getKey());
@@ -251,6 +254,8 @@ it('restores every data table and stages the server files', function () {
         ->and(Setting::get(Setting::INSTALLATION_ID))->toBe(str_repeat('b', 64))
         ->and(Setting::get('brand_new_key'))->toBeNull()
         ->and(User::where('username', 'kept')->exists())->toBeTrue()
+        ->and(ClientToken::count())->toBe(0)
+        ->and($restored->account_uid)->toBe($kept->account_uid)
         ->and($restored->remember_token)->toBeNull()
         ->and($restored->browser_session_version)->toHaveLength(32)->not->toBe(str_repeat('a', 32))
         ->and(User::where('username', 'later')->exists())->toBeFalse()
@@ -264,6 +269,20 @@ it('restores every data table and stages the server files', function () {
         ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($this->privateKey);
     expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
+});
+
+it('assigns a fresh personal identity to an older archive without an account UID', function () {
+    $user = User::factory()->create();
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    $tar = new PharData($backup['path']);
+    $path = 'db/users.ndjson.gz';
+    $row = json_decode(gzdecode($tar[$path]->getContent()), true, 512, JSON_THROW_ON_ERROR);
+    unset($row['account_uid']);
+    $tar->addFromString($path, gzencode(json_encode($row, JSON_THROW_ON_ERROR)."\n"));
+    unset($tar);
+    $service->restore($backup['path']);
+    expect($user->fresh()->account_uid)->toHaveLength(36)->not->toBe($user->account_uid);
 });
 
 it('checks the live peer schema without creating tables or requiring registered devices', function () {

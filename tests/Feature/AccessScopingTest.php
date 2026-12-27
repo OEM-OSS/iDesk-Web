@@ -128,6 +128,17 @@ it('keeps ownership private and unchanged when a delegated editor saves a shared
     expect($device->fresh()->user_id)->toBe($viewer->id);
 });
 
+it('rejects a stale device editor before changing the owner or unrelated fields', function () {
+    $first = plainUser();
+    $second = plainUser();
+    $device = deviceIn(DeviceGroup::create(['name' => 'Operations']), $first);
+    $editor = Livewire::actingAs(admin())->test(DeviceList::class)->call('edit', $device->id);
+    $device->update(['user_id' => $second->id]);
+    $editor->set('formUserId', 0)->set('formAlias', 'stale')->call('save')->assertHasErrors('formUserId');
+    expect($device->fresh()->user_id)->toBe($second->id)
+        ->and($device->fresh()->alias)->not->toBe('stale');
+});
+
 it('non-admin with no grants and no owned devices sees nothing', function () {
     $u = plainUser();
     DeviceGroup::create(['name' => 'G']);

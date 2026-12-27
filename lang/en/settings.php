@@ -193,7 +193,7 @@ return [
     'webclient_webrtc' => 'Web client uses WebRTC',
     'webclient_webrtc_help' => 'Lets the web client connect straight to devices running iDesk 1.5 or later, with the relay as fallback. The browser and the device learn each other\'s IP addresses.',
     'when_on_newly_seen_device' => 'When on, a newly seen device is held as',
-    'with_gate_on_pending_device' => 'With the gate on, a pending device whose iDesk client is signed in to this console with a user account is approved on arrival, and that user becomes its owner. Works in either order: device first or sign-in first.',
+    'with_gate_on_pending_device' => 'A signed-in device may be approved automatically. Only a device created at sign-in is assigned to that account. Existing ownership stays unchanged.',
     'write_only_and_encrypted_at' => 'Write-only and encrypted at rest.',
     'you_have_view_only_access' => 'You have view-only access to settings. Changes are disabled.',
     'relay_bandwidth' => 'Relay Bandwidth',

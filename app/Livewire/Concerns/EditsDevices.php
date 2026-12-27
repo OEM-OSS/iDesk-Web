@@ -7,6 +7,10 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\Strategy;
 use App\Models\User;
+use App\Services\DeviceOwnership;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 
 /**
  * The Add / Edit device modal, shared by the device list and the device
@@ -28,6 +32,9 @@ trait EditsDevices
     public int $formGroupId = 0;
 
     public int $formUserId = 0;
+
+    #[Locked]
+    public int $originalOwner = 0;
 
     /** Device-level strategy assignment (PLAN C4). 0 = none, inherit. */
     public int $formStrategyId = 0;
@@ -53,6 +60,7 @@ trait EditsDevices
         $this->formNote = (string) $device->note;
         $this->formGroupId = (int) $device->device_group_id;
         $this->formUserId = auth()->user()?->is_admin ? (int) $device->user_id : 0;
+        $this->originalOwner = $this->formUserId;
         $this->formCanInitiate = ! $device->isIncomingOnly();
         // Only admins may see or set strategies; for everyone else the field
         // stays 0 and save() ignores it, so it cannot be posted from a form
@@ -71,7 +79,7 @@ trait EditsDevices
             'formAlias' => 'nullable|string|max:255',
             'formNote' => 'nullable|string|max:500',
             'formGroupId' => 'integer',
-            'formUserId' => 'integer',
+            'formUserId' => 'integer|min:0',
             'formStrategyId' => 'integer',
             'formCanInitiate' => 'boolean',
         ], [], [
@@ -108,6 +116,18 @@ trait EditsDevices
             $attributes['user_id'] = $data['formUserId'] ?: null;
         }
 
+        DB::transaction(function () use ($data, $attributes) {
+            $this->persistEditor($data, $attributes);
+        }, 3);
+    }
+
+    private function persistEditor(array $data, array $attributes): void
+    {
+        $actor = auth()->user();
+        $to = $attributes['user_id'] ?? null;
+        if ($to !== null && ($this->editingId === 0 || $to !== $this->originalOwner) && ! DeviceOwnership::eligible($to)) {
+            throw ValidationException::withMessages(['formUserId' => __('devices.owner_inactive')]);
+        }
         if ($this->editingId === 0) {
             // withTrashed: the DB unique index also covers rejected/removed rows,
             // which the list hides. Say so instead of a bare "already taken".
@@ -121,14 +141,21 @@ trait EditsDevices
 
                 return;
             }
-            Device::create($attributes + [
+            $device = Device::create($attributes + [
                 'rustdesk_id' => $data['formRustdeskId'],
                 'uuid' => '',
             ]);
+            DeviceOwnership::record($device, null, $actor, 'console registration');
             ConsoleAudit::record('device.create', 'Created device '.$data['formRustdeskId'], 'device', $data['formRustdeskId']);
         } else {
-            $device = $this->scopedDevice((int) $this->editingId);
-            $device->update($attributes);
+            $device = Device::withTrashed()->visibleWithTrashed($actor)->lockForUpdate()->findOrFail($this->editingId);
+            $from = $device->user_id;
+            if ($actor->is_admin && ((int) $from !== $this->originalOwner
+                || ($device->trashed() && (int) $to !== (int) $from))) {
+                throw ValidationException::withMessages(['formUserId' => __('devices.owner_conflict')]);
+            }
+            $device->fill($attributes)->saveOrFail();
+            DeviceOwnership::record($device, $from, $actor, 'console editor');
             ConsoleAudit::record('device.update', 'Updated device '.$device->rustdesk_id, 'device', $device->rustdesk_id);
             if ($device->wasChanged('can_initiate')) {
                 ConsoleAudit::record(
@@ -206,7 +233,9 @@ trait EditsDevices
 
         return [
             'editorGroups' => $open ? $this->accessibleDeviceGroups() : collect(),
-            'editorUsers' => $open && auth()->user()?->is_admin ? User::orderBy('username')->get(['id', 'username']) : collect(),
+            'editorUsers' => $open && auth()->user()?->is_admin ? User::query()
+                ->where(fn ($q) => $q->where('is_active', true)->orWhere('id', $this->originalOwner))
+                ->orderBy('username')->get(['id', 'username']) : collect(),
             'strategies' => $this->editorStrategies(),
             'strategyExplain' => $this->editorStrategyExplain(),
         ];

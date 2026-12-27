@@ -35,8 +35,9 @@ class ConsoleAudit extends Model
         string $summary,
         ?string $targetType = null,
         ?string $targetId = null,
+        ?User $actor = null,
     ): void {
-        $user = Auth::user();
+        $user = $actor ?? Auth::user();
         if (! $user) {
             return;
         }

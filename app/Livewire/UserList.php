@@ -6,8 +6,8 @@ use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Role;
-use App\Models\Strategy;
 use App\Models\User;
+use App\Services\DeviceOwnership;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -375,13 +375,7 @@ class UserList extends Component
 
         $user = User::findOrFail($id);
         $this->guardTarget($user);
-        $username = $user->username;
-
-        // Keep the devices, just detach them from the deleted owner.
-        $user->devices()->update(['user_id' => null]);
-        $user->delete();
-
-        ConsoleAudit::record('user.delete', 'Deleted user '.$username, 'user', $username);
+        DeviceOwnership::deleteUser($user, auth()->user(), 'console');
     }
 
     // --- Assign devices (bulk owner reassignment) ----------------------------
@@ -424,33 +418,26 @@ class UserList extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
-        $user = User::findOrFail($this->assignUserId);
-        $this->guardTarget($user);
-
-        $ids = $this->assignableDevices()
-            ->whereIn('id', array_map('intval', $this->assignDeviceIds))
-            ->pluck('id')->map(fn ($id) => (int) $id)->all();
-
-        // Devices to gain this owner, and this user's current devices to release
-        // — the release is scoped too, or a delegated actor could orphan devices
-        // they cannot see just by opening the modal and saving.
-        Device::whereIn('id', $ids)->update(['user_id' => $user->id]);
-        $this->assignableDevices()
-            ->where('user_id', $user->id)
-            ->whereNotIn('id', $ids ?: [0])
-            ->update(['user_id' => null]);
-
-        // Both updates above are query-builder writes, so no model event fired
-        // and the cached strategy resolution (PLAN C2) is now stale for every
-        // device that changed hands. Rebuild it.
-        Strategy::recomputeAll();
-
-        ConsoleAudit::record(
-            'user.assign-devices',
-            'Assigned '.count($ids).' device(s) to '.$user->username,
-            'user',
-            $user->username,
-        );
+        DB::transaction(function () {
+            $actor = auth()->user();
+            $user = User::query()->lockForUpdate()->findOrFail($this->assignUserId);
+            $this->guardTarget($user);
+            abort_unless($user->is_active && ! $user->isSsoPending(), 422);
+            $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
+            $count = 0;
+            // Scope both sides of the delta before taking row locks, including deselections.
+            $this->assignableDevices()
+                ->where(fn ($q) => $q->whereIn('id', array_keys($wanted))->orWhere('user_id', $user->id))
+                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $wanted, $user, &$count) {
+                    foreach ($devices as $device) {
+                        $to = isset($wanted[$device->id]) ? $user->id : null;
+                        $count += (int) ($to !== null);
+                        DeviceOwnership::setLocked($device, $to, $actor, 'scoped bulk assignment');
+                    }
+                });
+            ConsoleAudit::record('user.assign-devices', 'Assigned '.$count.' device(s) to '.$user->username,
+                'user', $user->username, $actor);
+        }, 3);
 
         $this->showAssignModal = false;
     }

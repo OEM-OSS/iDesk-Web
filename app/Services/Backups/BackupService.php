@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use PDO;
 use PharData;
 use RuntimeException;
@@ -60,7 +61,7 @@ class BackupService
 
     /** Transient and installation-local state excluded from the archive and table replacement. */
     public const SKIP_TABLES = [
-        'relay_node_credentials',
+        'relay_node_credentials', 'client_tokens',
         'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs',
         'oidc_auth_requests', 'password_reset_tokens', 'password_resets', 'pending_server_restores',
     ];
@@ -1075,7 +1076,7 @@ class BackupService
                     DB::table('relay_node_credentials')->delete();
                     // These tables are excluded from both the dump and replacement.
                     // Their previous user IDs might now identify different people.
-                    foreach (['password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
+                    foreach (['client_tokens', 'password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
                         DB::table($table)->delete();
                     }
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
@@ -1100,6 +1101,12 @@ class BackupService
                         foreach ($this->readRows($file) as $bytes => $row) {
                             if ($table === 'settings' && ($row['key'] ?? null) === Setting::INSTALLATION_ID) {
                                 throw new RuntimeException('An archive cannot replace the installation identity.');
+                            }
+                            if ($table === 'users') {
+                                // A pre-3.4 archive cannot prove ownership of a local account cache.
+                                $uid = $row['account_uid'] ?? null;
+                                $row['account_uid'] = is_string($uid) && Str::isUuid($uid)
+                                    ? strtolower($uid) : (string) Str::uuid();
                             }
                             if ($table === 'client_downloads') {
                                 $row = $downloads->restoredRow($row);

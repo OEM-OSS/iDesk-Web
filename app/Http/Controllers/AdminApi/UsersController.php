@@ -4,6 +4,7 @@ namespace App\Http\Controllers\AdminApi;
 
 use App\Models\ConsoleAudit;
 use App\Models\User;
+use App\Services\DeviceOwnership;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -110,11 +111,7 @@ class UsersController extends AdminApiController
             return $this->fail('You cannot delete the token owner account.', 422);
         }
 
-        $username = $user->username;
-        $user->devices()->update(['user_id' => null]);
-        $user->delete();
-
-        ConsoleAudit::record('user.delete', 'Deleted user '.$username.' (API)', 'user', $username);
+        DeviceOwnership::deleteUser($user, $this->token($request)->user, 'API');
 
         return $this->ok(null, 'User deleted.');
     }

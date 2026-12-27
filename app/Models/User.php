@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 #[Fillable(['username', 'name', 'email', 'password', 'avatar', 'is_admin', 'role_id', 'is_active', 'note', 'devices_columns', 'devices_sort', 'devices_sort_direction', 'theme', 'locale', 'setup_wizard_dismissed_at', 'setup_wizard_completed_at'])]
-#[Hidden(['password', 'remember_token', 'totp_secret', 'browser_session_version'])]
+#[Hidden(['password', 'remember_token', 'totp_secret', 'browser_session_version', 'account_uid'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -121,6 +121,10 @@ class User extends Authenticatable
      */
     protected static function booted(): void
     {
+        static::creating(function (User $user) {
+            $user->account_uid = (string) Str::uuid();
+        });
+
         // A personal address book is private to one user and readable by nobody
         // else, so it has no meaning once that user is gone — it just becomes a
         // row labelled "unknown" that no permission check can ever reach.

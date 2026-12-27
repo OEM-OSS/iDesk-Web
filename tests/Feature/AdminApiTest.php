@@ -10,6 +10,7 @@ use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ApiToken;
 use App\Models\AuditConnection;
+use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\Role;
@@ -267,6 +268,31 @@ it('carries the full device inventory in API payloads (issue #16)', function () 
         ->assertJsonPath('data.0.last_online_ip', '198.51.100.7')
         ->assertJsonPath('data.0.status', 'active')
         ->assertJsonStructure(['data' => [0 => ['created_at', 'updated_at', 'note']]]);
+});
+
+it('locks explicit bind transfer and unbind to the owner shown to the operator', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['device' => 'rw'], $admin));
+    $device = apiMakeDevice();
+    $a = User::factory()->create();
+    $b = User::factory()->create();
+    $inactive = User::factory()->create(['is_active' => false]);
+    $uri = "/api/v1/devices/{$device->id}";
+    $this->postJson($uri.'/bind', ['user_id' => $a->id], apiHeaders(apiTokenPlain(['device' => 'r'])))->assertForbidden();
+    $this->postJson($uri.'/bind', ['user_id' => $a->id, 'user_name' => $b->username], $headers)->assertStatus(422);
+    $this->postJson($uri.'/bind', ['user_id' => $inactive->id], $headers)->assertStatus(422);
+    $this->postJson($uri.'/transfer', ['user_id' => $b->id], $headers)->assertConflict();
+    $this->postJson($uri.'/bind', ['user_id' => $a->id], $headers)->assertOk();
+    $this->postJson($uri.'/bind', ['user_id' => $b->id], $headers)->assertConflict();
+    $this->postJson($uri.'/transfer', ['user_id' => $b->id, 'expected_user_id' => $a->id], $headers)->assertOk();
+    $this->postJson($uri.'/unbind', ['expected_user_id' => $a->id], $headers)->assertConflict();
+    expect($device->fresh()->user_id)->toBe($b->id);
+    $this->postJson($uri.'/unbind', ['expected_user_id' => $b->id], $headers)->assertOk();
+    $actions = ConsoleAudit::where('user_id', $admin->id)->where('target_type', 'device')
+        ->where('target_id', $device->rustdesk_id)->orderBy('id')->get();
+    expect($device->fresh()->user_id)->toBeNull()
+        ->and($actions->pluck('action')->all())->toBe(['device.bind', 'device.transfer', 'device.unbind'])
+        ->and($actions[1]->summary)->toContain($a->id.' -> '.$b->id);
 });
 
 it('assigns a device to a user and a device group', function () {

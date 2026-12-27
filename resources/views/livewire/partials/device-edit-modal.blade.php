@@ -39,12 +39,24 @@
                             @if (auth()->user()?->is_admin)
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label">{{ __('devices.owner') }}</label>
-                                    <select class="form-select" wire:model="formUserId">
+                                    <select class="form-select @error('formUserId') is-invalid @enderror" wire:model.live="formUserId">
                                         <option value="0">{{ __('devices.unassigned') }}</option>
                                         @foreach ($editorUsers as $u)
                                             <option value="{{ $u->id }}">{{ $u->username }}</option>
                                         @endforeach
                                     </select>
+                                    @error('formUserId') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    <div class="form-text">
+                                        @if ($formUserId === $originalOwner)
+                                            {{ __('devices.owner_scope') }}
+                                        @elseif (! $formUserId)
+                                            {{ __('devices.owner_unbind') }}
+                                        @elseif (! $originalOwner)
+                                            {{ __('devices.owner_bind') }}
+                                        @else
+                                            {{ __('devices.owner_transfer') }}
+                                        @endif
+                                    </div>
                                 </div>
                             @endif
                         </div>

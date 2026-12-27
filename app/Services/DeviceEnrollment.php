@@ -21,8 +21,7 @@ use Illuminate\Support\Facades\Log;
  *   role scoped to that group can see them without an admin filing each one.
  * - Approval by sign-in: with the approval gate on, a device whose RustDesk
  *   client is signed in to this console with a user account is approved on
- *   arrival and that user becomes its owner. Either order works: the device
- *   may register first and the user sign in later, or the reverse.
+ *   arrival. Only a new row created by sign-in gets that initial owner.
  */
 class DeviceEnrollment
 {
@@ -52,6 +51,10 @@ class DeviceEnrollment
         }
 
         return DB::transaction(function () use ($user, $client, $ip) {
+            $user = User::query()->lockForUpdate()->find($user->id);
+            if (! $user || ! $user->is_active || $user->isSsoPending()) {
+                return null;
+            }
             $id = trim(DeviceId::fromInput($client['id'] ?? null));
             if ($id === '') {
                 unset($client['id'], $client['uuid']);
@@ -139,6 +142,7 @@ class DeviceEnrollment
             }
 
             if ($device->wasRecentlyCreated) {
+                DeviceOwnership::record($device, null, $user, 'first sign-in');
                 self::approveIfSignedIn($device, $user);
 
                 if ($device->isPending()) {
@@ -196,11 +200,8 @@ class DeviceEnrollment
             return false;
         }
 
-        $changes = ['status' => Device::STATUS_ACTIVE];
-        if ($device->user_id === null) {
-            $changes['user_id'] = $user->id;
-        }
-        $device->update($changes);
+        // Approval is independent of ownership, including after an explicit unbind.
+        $device->update(['status' => Device::STATUS_ACTIVE]);
 
         Log::info('Device approved on sign-in', ['device' => $device->rustdesk_id, 'user' => $user->username]);
 

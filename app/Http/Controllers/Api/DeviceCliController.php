@@ -14,6 +14,7 @@ use App\Models\Strategy;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
+use App\Services\DeviceOwnership;
 use App\Support\DeviceId;
 use App\Support\DeviceUuid;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -131,7 +132,7 @@ class DeviceCliController extends Controller
         if ($request->filled('user_name')) {
             $user = User::where('username', $request->input('user_name'))
                 ->where('is_active', true)->lockForUpdate()->first();
-            if (! $user) {
+            if (! $user || $user->isSsoPending()) {
                 return $this->message("User '".$request->input('user_name')."' not found.", 404);
             }
             $userChange = $user->id;
@@ -227,6 +228,7 @@ class DeviceCliController extends Controller
         if ($isNew) {
             $device = new Device(['rustdesk_id' => $id, 'can_initiate' => ! DeviceEnrollment::newDevicesIncomingOnly()]);
         }
+        $priorOwner = $device->user_id;
         $device->uuid = $uuid;
 
         // A deploy/assign carrying a Device rw token is an authenticated,
@@ -251,7 +253,8 @@ class DeviceCliController extends Controller
             $device->username = (string) $request->input('device_username');
         }
 
-        $device->save();
+        $device->saveOrFail();
+        DeviceOwnership::record($device, $priorOwner, $actor, 'explicit deployment');
 
         // Add / update the address-book entry for this device.
         if ($book !== null) {

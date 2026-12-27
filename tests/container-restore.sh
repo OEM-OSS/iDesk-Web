@@ -144,18 +144,19 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=6 \
+php artisan migrate:rollback --force --step=7 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
     --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
     --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
     --path=database/migrations/2026_12_27_000002_create_relay_node_credentials_table.php \
     --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php \
-    --path=database/migrations/2026_12_28_000001_add_relay_health_settings.php
+    --path=database/migrations/2026_12_28_000001_add_relay_health_settings.php \
+    --path=database/migrations/2026_12_28_000002_add_account_uid_to_users.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');
 $db->exec("DELETE FROM settings WHERE key LIKE 'relay_%'");
-if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='browser_session_version'")->fetchColumn()
+if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name IN ('browser_session_version','account_uid')")->fetchColumn()
     || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='pending_server_restores'")->fetchColumn()
     || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='relay_nodes'")->fetchColumn()
     || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
@@ -177,9 +178,9 @@ $service = app(App\Services\Backups\BackupService::class);
 // value() sets a limit. Reusing that builder for an SQLite update can
 // change its selected columns to rowid and invalidate the next read.
 $users = static fn () => Illuminate\Support\Facades\DB::table('users');
-if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version')
+if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version') || ! $users()->value('account_uid')
     || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
-    throw new RuntimeException('Upgrade did not preserve the account and initialize both migrations.');
+    throw new RuntimeException('Upgrade did not preserve the account and initialize its identity.');
 }
 echo "SQLite fixture upgraded with the original account and public identity.\n";
 $users()->update(['name' => 'Before backup']);
@@ -229,7 +230,7 @@ docker exec -i -u www-data "$container" php <<'PHP'
     $db = new PDO("sqlite:/data/idesk.sqlite");
     $peer = new PDO("sqlite:/data/idesk-server/db_v2.sqlite3");
     if ($db->query("SELECT COUNT(*) FROM pending_server_restores")->fetchColumn() != 0
-        || $db->query("SELECT COUNT(*) FROM users WHERE browser_session_version IS NOT NULL AND name='Before backup'")->fetchColumn() != 1
+        || $db->query("SELECT COUNT(*) FROM users WHERE browser_session_version IS NOT NULL AND account_uid IS NOT NULL AND name='Before backup'")->fetchColumn() != 1
         || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='after_backup'")->fetchColumn() != 0
         || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='peer'")->fetchColumn() != 1
         || glob("/data/idesk-server/.idesk-restore-*") !== []
