@@ -15,7 +15,19 @@ export type InitialSessionOptions = { imageQuality?:number; customImageQuality?:
 // console session cookie + this CSRF token) and gets h1 back. Only set when
 // there is neither a typed password nor a saved/session hash.
 export type AddressBookSignIn = { url:string; csrfToken:string };
-export type RelayRoute = { wsRelayUrl:string; relayServer?:string|null; relayNodeUid?:string|null; relayPoolVersion?:number|null };
+export type RelayCandidate = { uid: string; relay_server: string; ws_url: string };
+export type RelaySample = [uid: string, rttMs: number, reachable: boolean, ageMs: number];
+export type RelayRoute = {
+  wsRelayUrl: string;
+  relayServer?: string|null;
+  relayNodeUid?: string|null;
+  relayPoolVersion?: number|null;
+  relayCandidates?: RelayCandidate[];
+  relayCandidateVersion?: number;
+  relaySamples?: RelaySample[];
+  relaySamplesAt?: number;
+  excludedRelays?: string[];
+};
 export type SessionTicket = RelayRoute & { signalToken:string };
 export type SessionConfig = RelayRoute & { peerId:string; serverKeyB64:string; wsIdUrl:string; password:string; myId:string; myName:string; signalToken?:string; savedHashHex?:string; addressBook?:AddressBookSignIn; sessionId?:string; videoAck?:boolean; currentWindowsSessionOnly?:boolean; connType?:'default'|'fileTransfer'|'viewCamera'|'terminal'; terminalServiceId?:string; terminalPersistent?:boolean; initialOptions?:InitialSessionOptions; messages?:Record<string,string>; webrtc?:{ iceServers:{ urls:string; username?:string; credential?:string }[]; relayHoldMs?:number; hairpinCidrs?:string[] } };
 export type ResolutionInfo = { width:number; height:number };
@@ -28,7 +40,7 @@ export type FtEntryKind = 'dir'|'file'|'drive'|'dirLink'|'fileLink';
 export type FtEntry = { kind:FtEntryKind; name:string; size:number; modifiedSec:number; isHidden:boolean };
 export type FtDirectory = { id:number; path:string; entries:FtEntry[] };
 export type SessionEvent =                       // worker -> main
-  | { t:'relayMismatch' }
+  | { t:'relayMismatch'; failedUid?:string }
   | { t:'state'; state:SessionState; detail?:string; peerInitiated?:boolean }
   | { t:'windowsSessions'; sessions:{sid:number; name:string}[]; currentSid:number }
   | { t:'firstFrame' }

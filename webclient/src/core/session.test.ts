@@ -138,7 +138,7 @@ function makeHarness(config?: Partial<SessionConfig>): Harness {
     onVideo: (f) => videos.push(f),
     onAudioFormat: (sampleRate, channels) => audioFormats.push({ sampleRate, channels }),
     onAudioFrame: (d) => audioFrames.push(d),
-    openRelay: (s) => openRelayCalls.push(s),
+    openRelay: (s, url) => openRelayCalls.push(url ?? s),
     closeAll: () => closeCalls.n++,
     onCursor: (c) => cursors.push(c),
     onCursorId: (id) => cursorIds.push(id),
@@ -264,6 +264,26 @@ describe('rendezvous phase', () => {
     expect(h.session.currentState).toBe('closed');
     expect(h.events.filter(e => e.t === 'relayMismatch')).toHaveLength(1);
     expect(h.openRelayCalls).toEqual([]);
+  });
+
+  it('uses only a mapped WSS URL and requests another pairing only before data', async () => {
+    const uid = 'cee7621d-a32a-48c5-9614-ca21af0679ba';
+    const config = {
+      relayCandidateVersion: 12, relayServer: 'other.test',
+      relayCandidates: [
+        { uid, relay_server: 'RELAY.Example.com', ws_url: 'wss://gateway.test/one' },
+        { uid: '04e9760f-206c-4fe5-8095-28ae4e698f17', relay_server: 'other.test', ws_url: 'wss://gateway.test/two' },
+      ],
+    };
+    const h = makeHarness(config);
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer));
+    expect(h.openRelayCalls).toEqual(['wss://gateway.test/one']);
+    expect(h.session.onRelayClosed()).toBe(false);
+    expect(h.events.at(-1)).toEqual({ t: 'relayMismatch', failedUid: uid });
+    const paired = await establish(config);
+    expect(paired.session.onRelayClosed()).toBe(true);
+    expect(paired.events.some(e => e.t === 'relayMismatch')).toBe(false);
   });
 
   it('never retries a node mismatch on an untrusted response', () => {

@@ -122,6 +122,47 @@ it('consumes protection bits on both 200 and exact 304 and distinguishes a cold 
     expect($this->pool->summary()['active'])->toBe(1)->and($this->pool->summary()['probe_degraded'])->toBeFalse();
 });
 
+it('discovers only acknowledged published endpoints with an independent ETag and zero database writes', function () {
+    config(['cache.default' => 'database']);
+    $this->getJson('/api/relay-candidates')->assertOk()->assertJsonCount(0, 'nodes');
+    $version = $this->pool->published()['version'];
+    $ack = [
+        'X-IDesk-Relay-Applied-Version' => (string) $version, 'X-IDesk-Relay-Probe-Version' => (string) $version,
+        'X-IDesk-Relay-Probe-Result' => '1',
+    ];
+    $this->getJson($this->url, $this->hbbs + $ack)->assertOk()->assertJsonPath('relay_runtime.nodes.0.web_ready', true);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $response = $this->getJson('/api/relay-candidates')->assertOk()->assertJsonPath('pool_version', $version)
+        ->assertJsonCount(1, 'nodes')->assertJsonPath('nodes.0.uid', $this->node->node_uid)
+        ->assertJsonPath('nodes.0.ws_url', $this->node->ws_url);
+    expect(array_keys($response->json('nodes.0')))->toEqualCanonicalizing([
+        'uid', 'host', 'port', 'native_enabled', 'native_ws_enabled', 'group', 'ws_url',
+    ]);
+    $etag = $response->headers->get('ETag');
+    $this->getJson('/api/relay-candidates', ['If-None-Match' => $etag])->assertStatus(304)->assertHeader('ETag', $etag);
+    $writes = collect(DB::getQueryLog())->filter(fn ($q) => preg_match('/^\s*(insert|update|replace|delete|merge)\b/i', $q['query']));
+    DB::disableQueryLog();
+    expect($writes->all())->toBeEmpty()
+        ->and($this->pool->candidates(true)['nodes'][0]['relay_server'])->toBe('b.example:21117');
+    $this->getJson($this->url, ['X-IDesk-Relay-Probe-Result' => '0'] + $this->hbbs + $ack)->assertOk();
+    $this->getJson('/api/relay-candidates', ['If-None-Match' => $etag])->assertOk()->assertJsonCount(0, 'nodes');
+});
+
+it('caps discovery after filtering failed and waiting nodes', function () {
+    for ($i = 0; $i < 18; $i++) {
+        $this->manager->createLegacy(['name' => 'edge'.$i, 'advertise_host' => 'edge'.$i.'.example', 'sort_order' => 1]);
+    }
+    $version = (string) $this->pool->published()['version'];
+    $this->getJson($this->url, $this->hbbs + [
+        'X-IDesk-Relay-Applied-Version' => $version, 'X-IDesk-Relay-Probe-Version' => $version,
+        'X-IDesk-Relay-Probe-Result' => '?0'.str_repeat('1', 17),
+    ])->assertOk();
+    $this->getJson('/api/relay-candidates')->assertOk()->assertJsonCount(16, 'nodes')
+        ->assertJsonPath('nodes.0.host', 'edge2.example')->assertJsonPath('nodes.15.host', 'edge17.example');
+    expect($this->pool->candidates(true)['nodes'])->toHaveCount(1);
+});
+
 it('blocks a failed WSS endpoint without ejecting the reachable native node', function () {
     $this->manager->setWeb($this->node);
     $this->mock(RelayWssProbe::class)->shouldReceive('status')->andReturn('down');
@@ -131,7 +172,9 @@ it('blocks a failed WSS endpoint without ejecting the reachable native node', fu
         'X-IDesk-Relay-Probe-Result' => '1',
     ])->assertOk()->assertJsonPath('relay_runtime.web_blocked', true)
         ->assertJsonPath('relay_pool.nodes.0.native_enabled', true);
-    expect($this->pool->webRoute()['ws_relay_url'])->toBeNull()
+    expect($this->pool->candidates(true)['nodes'])->toBeEmpty()
+        ->and($this->pool->candidates()['nodes'][0]['ws_url'])->toBeNull()
+        ->and($this->pool->webRoute()['ws_relay_url'])->toBeNull()
         ->and($this->pool->summary()['status'])->toBe('healthy')
         ->and($this->pool->summary()['web_available'])->toBeFalse();
 });

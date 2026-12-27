@@ -117,6 +117,7 @@ class RelayPool
             $rows[] = [
                 'uid' => $uid, 'load_band' => $state['load_band'] ?? 'unknown',
                 'weight' => $state['weight'] ?? 100,
+                'web_ready' => (bool) $node?->ws_url && ($state['wss'] ?? null) !== 'down',
             ];
         }
 
@@ -172,6 +173,52 @@ class RelayPool
         } catch (\Throwable) {
             // A missing ACK is unknown. Continue serving the static access policy.
         }
+    }
+
+    /** No service addresses, tokens or probe overrides leave the control plane. */
+    public function candidates(bool $browser = false): array
+    {
+        return DB::transaction(function () use ($browser) {
+            $empty = ['pool_version' => 0, 'nodes' => []];
+            if (! $this->managed() || $this->pendingRestore() || ServerLink::status()['legacy_hbbs']) {
+                return $empty;
+            }
+
+            $pool = $this->published();
+            $probes = $this->probes($pool['version'])['probes'] ?? [];
+            $result = ['pool_version' => $pool['version'], 'nodes' => []];
+            if (! $probes) {
+                return $result;
+            }
+
+            $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
+            $probe = app(RelayWssProbe::class);
+            $epoch = Setting::get('relay_runtime_epoch', '0');
+            foreach ($pool['nodes'] as $row) {
+                $uid = $row['uid'];
+                $node = $nodes->get($uid);
+                if (($probes[$uid] ?? null) !== '1' || ! $node) {
+                    continue;
+                }
+                $ws = $node->ws_url && RelayNodeValidation::validUrl($node->ws_url, 'wss')
+                    && $probe->status($node, $epoch) !== 'down' ? $node->ws_url : null;
+                if ($browser && ! $ws) {
+                    continue;
+                }
+                $result['nodes'][] = $browser
+                    ? ['uid' => $uid, 'relay_server' => $node->endpoint(), 'ws_url' => $ws]
+                    : [
+                        'uid' => $uid, 'host' => $row['host'], 'port' => $row['port'],
+                        'native_enabled' => $row['native_enabled'], 'native_ws_enabled' => $row['native_ws_enabled'],
+                        'group' => $row['group'], 'ws_url' => $ws,
+                    ];
+                if (count($result['nodes']) === 16) {
+                    break;
+                }
+            }
+
+            return $result;
+        });
     }
 
     public function summary(): array

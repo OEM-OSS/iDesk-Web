@@ -46,6 +46,30 @@ describe('web client admission', () => {
     vi.useRealTimers();
   });
 
+  it.each(['regular', 'guest'])('excludes failed nodes on the %s page and bounds retries independently of ping', async (kind) => {
+    const cfg = kind === 'guest' ? share() : page();
+    const tickets = new PageTickets(cfg, vi.fn());
+    const worker = { postMessage: vi.fn() } as unknown as Worker;
+    const fail = vi.fn();
+    const retry = new RelayAttempt().onMismatch(tickets, () => true, fail);
+    const rows = [1, 2, 3].map(i => ({
+      uid: 'cee7621d-a32a-48c5-9614-ca21af0679b' + i, relay_server: 'edge' + i,
+      ws_url: 'wss://bridge.example/' + i,
+    }));
+    request.mockImplementation(async () => Response.json({
+      signal_token: 'fresh', relay_candidate_version: 8, relay_candidates: rows, ws_relay_url: null,
+    }));
+    await retry(worker, rows[0].uid);
+    await retry(worker, rows[1].uid);
+    await retry(worker, rows[2].uid);
+    expect(fail).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      ticket: expect.objectContaining({ excludedRelays: [rows[0].uid, rows[1].uid] }),
+    }));
+    tickets.dispose();
+  });
+
   it.each(['regular', 'guest'])('refreshes the %s route once per connection, even across worker replacement', async (kind) => {
     const cfg = kind === 'guest' ? share() : page();
     const tickets = new PageTickets(cfg, vi.fn());

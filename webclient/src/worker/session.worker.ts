@@ -188,13 +188,15 @@ export class WorkerHost {
   private probe: SupportedDecoding | null = null;
   private connectStarted = false;
   private awaitingRelay?: SessionConfig;
+  private pairTimer?: ReturnType<typeof setTimeout>;
+  private pairBudget?: ReturnType<typeof setTimeout>;
   private tornDown = false;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   // RustDesk 1.5 WebRTC
   private transport: 'relay' | 'webrtc' = 'relay';
   private rtcActive = false;
   private rtcOfferWaiter: ((offer: WebRtcOffer | undefined) => void) | null = null;
-  private readonly reassembler = new Reassembler();
+  private reassembler = new Reassembler();
   private rtcBuffered = 0;
   /** Bytes posted to the page for the channel, and bytes it has taken so far. */
   private rtcPosted = 0;
@@ -241,7 +243,8 @@ export class WorkerHost {
         const previous = this.awaitingRelay;
         if (!previous || this.tornDown) return;
         this.awaitingRelay = undefined;
-        void this.negotiate({ ...previous, ...cmd.ticket });
+        const { relayCandidates, relayCandidateVersion, relaySamples, relaySamplesAt, excludedRelays, ...base } = previous;
+        void this.negotiate({ ...base, ...cmd.ticket });
         return;
       }
       case 'auth2fa':
@@ -554,6 +557,18 @@ export class WorkerHost {
         return;
       }
       this.ws1 = ws1;
+      this.transport = 'relay';
+      this.relayClosedByUs = false;
+      this.reassembler = new Reassembler();
+      this.rtcPosted = this.rtcTaken = this.rtcBuffered = 0;
+      if (config.relayCandidates?.length && this.pairBudget === undefined) {
+        // One deadline for all attempts, including ticket refresh and new signaling.
+        this.pairBudget = setTimeout(() => {
+          if (this.tornDown) return;
+          this.deps.post({ t: 'state', state: 'error', detail: tl('relay_unavailable') });
+          this.teardown();
+        }, CONNECT_TIMEOUT_MS);
+      }
 
       const addressBook = config.addressBook;
       const session = this.deps.createSession(config, {
@@ -574,6 +589,7 @@ export class WorkerHost {
           this.transport = t;
         },
         closeRelay: () => {
+          this.finishPairing();
           this.relayClosedByUs = true;
           const w2 = this.ws2;
           this.ws2 = null;
@@ -587,8 +603,12 @@ export class WorkerHost {
           if (ev.t === 'relayMismatch') {
             // Session checked the signed peer and compared the TCP address
             // before accepting an answer. Discard stale ID and RTC events.
-            if (this.ws1 !== ws1 || this.tornDown) return;
+            if (this.session !== session || this.tornDown) return;
             this.clearConnectTimer();
+            clearTimeout(this.pairTimer);
+            const abandoned = this.ws2;
+            this.ws2 = null;
+            abandoned?.close();
             this.awaitingRelay = config;
             this.session = null;
             this.ws1 = null;
@@ -644,9 +664,18 @@ export class WorkerHost {
         onVideo: (vf) => this.video?.pushFrame(vf),
         onAudioFormat: (sampleRate, channels) => this.audio?.setFormat(sampleRate, channels),
         onAudioFrame: (d) => this.audio?.pushFrame(d),
-        openRelay: () => {
+        openRelay: (_address, mappedUrl) => {
           // The TCP address from signaling is never a dial target.
-          void this.openRelay(config.wsRelayUrl);
+          if (mappedUrl && (config.relayCandidates?.length ?? 0) > 1) {
+            this.pairTimer = setTimeout(() => {
+              if (this.session !== session || this.tornDown || this.relayClosedByUs) return;
+              const socket = this.ws2;
+              this.ws2 = null;
+              socket?.close();
+              this.onRelayLost();
+            }, 5500);
+          }
+          void this.openRelay(mappedUrl ?? config.wsRelayUrl);
         },
         closeAll: () => this.teardown(),
         onCursor: (c) => {
@@ -705,10 +734,17 @@ export class WorkerHost {
     }
   }
 
+  private finishPairing(): void {
+    clearTimeout(this.pairTimer);
+    clearTimeout(this.pairBudget);
+    this.pairBudget = undefined;
+  }
+
   private async openRelay(url: string): Promise<void> {
+    const owner = this.session;
     try {
       const ws2 = await this.deps.openWs(url);
-      if (this.tornDown || this.relayClosedByUs) {
+      if (this.tornDown || this.relayClosedByUs || this.session !== owner) {
         ws2.close();
         return;
       }
@@ -716,15 +752,18 @@ export class WorkerHost {
       // onRelayBytes decrypts synchronously before its first await, so
       // fire-and-forget preserves cipher order across frames.
       ws2.onMessage((b) => {
-        void this.session?.onRelayBytes(b);
+        if (this.ws2 !== ws2 || this.session !== owner) return;
+        this.finishPairing();
+        void owner?.onRelayBytes(b);
       });
       ws2.onClose(() => {
         if (this.ws2 !== ws2) return;
         this.ws2 = null;
         this.onRelayLost();
       });
-      this.session?.relayOpened();
+      if (this.ws2 === ws2 && this.session === owner) owner?.relayOpened();
     } catch (e) {
+      if (this.session !== owner) return;
       const failed = this.ws2;
       this.ws2 = null;
       failed?.close();
@@ -876,6 +915,7 @@ export class WorkerHost {
     // An opening handshake can fail after WebRTC wins, or while it is
     // still racing. The session tracks whether the other path is viable.
     if (this.tornDown || this.relayClosedByUs) return;
+    clearTimeout(this.pairTimer);
     if (this.session?.onRelayClosed?.() === false) return;
     const st = this.session?.currentState;
     if (st !== 'closed' && st !== 'error') {
@@ -955,6 +995,7 @@ export class WorkerHost {
     if (this.tornDown) return;
     this.tornDown = true;
     this.awaitingRelay = undefined;
+    this.finishPairing();
     this.clearConnectTimer();
     this.closeRtc();
     this.rtcOfferWaiter?.(undefined);

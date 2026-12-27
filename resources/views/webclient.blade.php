@@ -46,6 +46,8 @@
             relayNodeUid: @json($relayRoute['relay_node_uid']),
             relayServer: @json($relayRoute['relay_server']),
             relayPoolVersion: @json($relayRoute['relay_pool_version']),
+            relayCandidates: @json($relayRoute['relay_candidates']),
+            relayCandidateVersion: @json($relayRoute['relay_candidate_version']),
             myId: @json($myId),
             myName: @json($myName),
             signalToken: @json($signalToken ?? ''),

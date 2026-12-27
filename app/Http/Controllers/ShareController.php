@@ -87,6 +87,8 @@ class ShareController extends Controller
                 'relayNodeUid' => $relay['relay_node_uid'],
                 'relayServer' => $relay['relay_server'],
                 'relayPoolVersion' => $relay['relay_pool_version'],
+                'relayCandidates' => $relay['relay_candidates'],
+                'relayCandidateVersion' => $relay['relay_candidate_version'],
                 'myId' => 'share-'.$share->id,
                 // Shown in the device's accept window.
                 'myName' => Str::limit($share->label, 60, '').' (share link)',

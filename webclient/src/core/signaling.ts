@@ -14,6 +14,7 @@ export function buildPunchHoleRequest(o: {
   connType?: ConnType;
   /** Console-signed ticket; lets the ID server admit this client in approved-only mode. */
   token?: string;
+  relayHints?: Uint8Array;
   /** RustDesk 1.5 WebRTC offer envelope (core/webrtc.ts). */
   webrtcOffer?: string;
 }): Uint8Array {
@@ -28,6 +29,7 @@ export function buildPunchHoleRequest(o: {
         force_relay: true,
         version: o.version,
         token: o.token ?? '',
+        relay_hints: o.relayHints,
         webrtc_sdp_offer: o.webrtcOffer ?? '',
       }),
     },
@@ -37,7 +39,7 @@ export function buildPunchHoleRequest(o: {
 export type RendezvousFailure = 'ID_NOT_EXIST' | 'OFFLINE' | 'LICENSE_MISMATCH' | 'LICENSE_OVERUSE' | 'OTHER';
 
 export type RendezvousParsed =
-  | { kind: 'relayResponse'; uuid: string; relayServer: string; pk?: Uint8Array; webrtcAnswer: string }
+  | { kind: 'relayResponse'; uuid: string; relayServer: string; relayUid?: string; pk?: Uint8Array; webrtcAnswer: string }
   | { kind: 'iceCandidate'; sessionKey: string; candidate: string }
   | { kind: 'punchHoleResponse'; failure?: RendezvousFailure; message?: string }
   | { kind: 'onlineResponse'; states: Uint8Array }
@@ -67,6 +69,7 @@ export function parseRendezvous(bytes: Uint8Array): RendezvousParsed {
         kind: 'relayResponse',
         uuid: rr.uuid,
         relayServer: rr.relay_server,
+        ...(rr.relay_uid ? { relayUid: rr.relay_uid } : {}),
         pk: rr.union?.$case === 'pk' ? rr.union.pk : undefined,
         webrtcAnswer: rr.webrtc_sdp_answer,
       };

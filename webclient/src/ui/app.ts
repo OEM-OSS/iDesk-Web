@@ -2828,7 +2828,7 @@ export class RdApp {
     const offscreen = canvas.transferControlToOffscreen();
     const worker = new Worker(this.workerUrl, { type: 'module' });
     this.worker = worker;
-    this.rtc = webRtcFor(worker, () => void retryRelay(worker));
+    this.rtc = webRtcFor(worker, (uid) => void retryRelay(worker, uid));
     worker.onmessage = (e: MessageEvent<UiWorkerEvent>) => {
       if (this.worker !== worker) return;
       if (!isRtcEvent(this.rtc, e.data)) this.onEvent(e.data);

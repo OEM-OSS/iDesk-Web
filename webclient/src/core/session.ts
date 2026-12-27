@@ -32,6 +32,7 @@ import { PlainChannel, StreamCipher, decodeB64 } from './crypto';
 import { buildPublicKeyMessage, verifyPeerSignedId, verifyServerRelayPk } from './handshake';
 import { buildLoginRequest, computeLoginH1, loginHashFromH1 } from './auth';
 import { buildPunchHoleRequest, parseRendezvous } from './signaling';
+import { mappedRelay, routeHints } from './relay-routing';
 import { buildRequestRelay, normalizeRelayServer } from './relay';
 import {
   CANDIDATE_RESEND_MS,
@@ -81,7 +82,7 @@ export interface SessionSinks {
   onVideo(frame: VideoFrame): void;
   onAudioFormat(sampleRate: number, channels: number): void;
   onAudioFrame(data: Uint8Array): void;
-  openRelay(relayServer: string): void;
+  openRelay(relayServer: string, mappedUrl?: string): void;
   closeAll(): void;
   onCursor?(cursor: CursorData): void;
   onCursorId?(id: bigint): void;
@@ -225,6 +226,8 @@ export class Session {
   private heldRtcFrame: Uint8Array | undefined;
   private raceTimer: ReturnType<typeof setTimeout> | undefined;
   private relayGone = false;
+  private selectedUid?: string;
+  private receivedRelayFrame = false;
 
   constructor(config: SessionConfig, sinks: SessionSinks) {
     this.config = config;
@@ -273,6 +276,7 @@ export class Session {
         version: CLIENT_VERSION,
         connType: this.connType,
         token: this.config.signalToken,
+        relayHints: routeHints(this.config),
         webrtcOffer: offer?.endpoint,
       }),
     );
@@ -301,20 +305,23 @@ export class Session {
           return;
         }
         if (this.uuid !== '') return; // a retried request's second reply
-        if (this.config.relayServer != null) {
-          const expected = normalizeRelayServer(this.config.relayServer);
-          if (!expected || expected !== normalizeRelayServer(parsed.relayServer)) {
-            // Abandon both paths before accepting the answer or exposing the UUID.
-            this.state = 'closed';
-            this.endRace();
-            this.sinks.emit({ t: 'relayMismatch' });
-            return;
-          }
+        const selected = mappedRelay(this.config, parsed.relayServer, parsed.relayUid);
+        const expected = normalizeRelayServer(this.config.relayServer ?? '');
+        const mismatch = this.config.relayCandidates?.length
+          ? !selected
+          : this.config.relayServer != null && (!expected || expected !== normalizeRelayServer(parsed.relayServer));
+        if (mismatch) {
+          // Abandon both paths before accepting the answer or exposing the UUID.
+          this.state = 'closed';
+          this.endRace();
+          this.sinks.emit({ t: 'relayMismatch' });
+          return;
         }
+        this.selectedUid = selected?.uid;
         this.uuid = parsed.uuid;
         this.applyAnswer(parsed.webrtcAnswer);
         this.setState('relay');
-        this.sinks.openRelay(parsed.relayServer);
+        this.sinks.openRelay(parsed.relayServer, selected?.ws_url);
         return;
       }
       case 'iceCandidate':
@@ -355,6 +362,7 @@ export class Session {
   async onRelayBytes(b: Uint8Array): Promise<void> {
     if (this.state === 'error' || this.state === 'closed') return;
     if (this.relayGone) return;
+    this.receivedRelayFrame = true;
     if (this.transport === 'webrtc') {
       if (!this.cipher) this.holdRelay(b);
       return;
@@ -496,7 +504,7 @@ export class Session {
     this.endRace();
     this.heldTurnAt = 0;
     if (this.relayGone) {
-      this.fail(tl('connection_lost_relay'));
+      if (!this.retryPair()) this.fail(tl('connection_lost_relay'));
       return;
     }
     if (this.heldRelayFrame) this.commitRelay();
@@ -512,6 +520,20 @@ export class Session {
       if (this.heldTurnAt) this.commitWebRtc('webrtc-turn');
       return false;
     }
+    return !this.retryPair();
+  }
+
+  /** No re-pairing after data, authentication or an explicit disconnect. */
+  private retryPair(): boolean {
+    const uid = this.selectedUid;
+    if (!uid || this.receivedRelayFrame || this.cipher || this.transport
+      || (this.state !== 'relay' && this.state !== 'handshake')
+      || !this.config.relayCandidates?.some(row => row.uid !== uid && !this.config.excludedRelays?.includes(row.uid))) {
+      return false;
+    }
+    this.state = 'closed';
+    this.endRace();
+    this.sinks.emit({ t: 'relayMismatch', failedUid: uid });
     return true;
   }
 

@@ -40,6 +40,7 @@ describe('parseRendezvous', () => {
         relay_response: {
           socket_addr: new Uint8Array(),
           uuid: 'uuid-1',
+          relay_uid: 'cee7621d-a32a-48c5-9614-ca21af0679ba',
           webrtc_sdp_answer: '',
           relay_server: 'relay.example.com:21117',
           union: { $case: 'pk', pk },
@@ -56,6 +57,7 @@ describe('parseRendezvous', () => {
       kind: 'relayResponse',
       uuid: 'uuid-1',
       relayServer: 'relay.example.com:21117',
+      relayUid: 'cee7621d-a32a-48c5-9614-ca21af0679ba',
       pk,
       webrtcAnswer: '',
     });
@@ -68,6 +70,7 @@ describe('parseRendezvous', () => {
         relay_response: {
           socket_addr: new Uint8Array(),
           uuid: 'uuid-2',
+          relay_uid: '',
           webrtc_sdp_answer: '',
           relay_server: '',
           union: undefined,

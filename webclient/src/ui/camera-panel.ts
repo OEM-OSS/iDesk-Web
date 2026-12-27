@@ -68,7 +68,7 @@ export class CameraPanel {
 
     const offscreen = this.canvas.transferControlToOffscreen();
     this.worker = new Worker(this.deps.workerUrl, { type: 'module' });
-    this.rtc = webRtcFor(this.worker, () => void retryRelay(worker));
+    this.rtc = webRtcFor(this.worker, (uid) => void retryRelay(worker, uid));
     this.worker.onmessage = (event: MessageEvent<CameraWorkerEvent>) => {
       if (this.worker !== worker) return;
       if (!isRtcEvent(this.rtc, event.data)) this.onEvent(event.data);

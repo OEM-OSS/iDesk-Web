@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\ClientAuthController;
 use App\Http\Controllers\Api\ClientOidcController;
 use App\Http\Controllers\Api\GroupTabController;
 use App\Http\Controllers\Api\ServerLinkController;
+use App\Http\Controllers\Api\RelayCandidateController;
 use App\Http\Controllers\Api\RelayNodeController;
 use App\Http\Controllers\Api\RelayHeartbeatController;
 use App\Http\Middleware\VerifyRelayHeartbeat;
@@ -107,6 +108,8 @@ Route::middleware('auth:client')->group(function () {
 | reports LAN addresses, hbbr reports the sessions it relays.
 | Bearer = IDESK_SERVER_SECRET. Spec: docs/server-link.md.
 */
+Route::get('/relay-candidates', RelayCandidateController::class);
+
 // Separate read-only authentication, no default database-backed throttle.
 Route::post('/relay-node/heartbeat', RelayHeartbeatController::class)->middleware(VerifyRelayHeartbeat::class);
 Route::prefix('relay-node')->middleware(VerifyRelayNode::class)->group(function () {

@@ -347,7 +347,7 @@ export class TerminalPanel {
     this.resize();
     this.worker = new Worker(this.deps.workerUrl, { type: 'module' });
     this.setConnectionControlsVisible(false);
-    this.rtc = webRtcFor(this.worker, () => void retryRelay(worker));
+    this.rtc = webRtcFor(this.worker, (uid) => void retryRelay(worker, uid));
     this.worker.onmessage = (event: MessageEvent<SessionEvent>) => {
       if (this.worker !== worker) return;
       if (!isRtcEvent(this.rtc, event.data)) this.onEvent(event.data);

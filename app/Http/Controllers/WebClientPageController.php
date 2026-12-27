@@ -72,12 +72,18 @@ class WebClientPageController extends Controller
     /** Only an unmanaged installation may fall back to the legacy bridge. */
     public static function relayRoute(Request $request): array
     {
-        return app(RelayPool::class)->webRoute() ?? [
+        $pool = app(RelayPool::class);
+        $candidates = $pool->candidates(true);
+
+        return [
+            'relay_candidates' => $candidates['nodes'],
+            'relay_candidate_version' => $candidates['pool_version'],
+        ] + ($pool->webRoute() ?? [
             'ws_relay_url' => self::wsUrls($request)[1],
             'relay_node_uid' => null,
             'relay_server' => null,
             'relay_pool_version' => null,
-        ];
+        ]);
     }
 
     /**

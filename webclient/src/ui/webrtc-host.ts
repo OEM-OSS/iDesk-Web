@@ -236,13 +236,13 @@ export type WorkerRtc = Pick<WebRtcHost, 'handle' | 'close'>;
 
 /** Each negotiation gets its own peer connection, even in the same worker.
  * Ignore late offers and candidates from the abandoned connection. */
-export function webRtcFor(worker: Worker, retryRelay: () => void): WorkerRtc {
+export function webRtcFor(worker: Worker, retryRelay: (failedUid?: string) => void): WorkerRtc {
   let host: WebRtcHost | undefined;
   return {
     handle(ev) {
       if (ev.t === 'relayMismatch') {
         this.close();
-        retryRelay();
+        retryRelay(ev.failedUid);
         return true;
       }
       if (ev.t === 'rtcOffer') {

@@ -67,6 +67,8 @@
                     relayNodeUid: c.relayNodeUid,
                     relayServer: c.relayServer,
                     relayPoolVersion: c.relayPoolVersion,
+                    relayCandidates: c.relayCandidates,
+                    relayCandidateVersion: c.relayCandidateVersion,
                     myId: c.myId,
                     myName: c.myName,
                     signalToken: c.signalToken || '',

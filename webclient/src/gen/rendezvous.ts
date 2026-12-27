@@ -27,6 +27,7 @@ export enum NatType {
 export interface RegisterPeer {
   id: string;
   serial: number;
+  relay_hints: Uint8Array;
 }
 
 export interface RegisterPeerResponse {
@@ -47,6 +48,7 @@ export interface PunchHoleRequest {
   switch_code: string;
   /** RustDesk 1.5 WebRTC: "webrtc://" + base64 JSON {type, sdp, ice_policy}. */
   webrtc_sdp_offer: string;
+  relay_hints: Uint8Array;
 }
 
 export interface ControlPermissions {
@@ -118,6 +120,7 @@ export interface RegisterPk {
 export interface RegisterPkResponse {
   result: RegisterPkResponse_Result;
   keep_alive: number;
+  relay_reporting: boolean;
 }
 
 export enum RegisterPkResponse_Result {
@@ -169,6 +172,7 @@ export interface RequestRelay {
   control_permissions?: ControlPermissions | undefined;
   controlled_context?: ControlledContext | undefined;
   switch_code: string;
+  relay_hints: Uint8Array;
 }
 
 export interface RelayResponse {
@@ -182,6 +186,7 @@ export interface RelayResponse {
   socket_addr_v6: Uint8Array;
   upnp_port: number;
   webrtc_sdp_answer: string;
+  relay_uid: string;
 }
 
 /**
@@ -299,7 +304,7 @@ export interface RendezvousMessage {
 }
 
 function createBaseRegisterPeer(): RegisterPeer {
-  return { id: "", serial: 0 };
+  return { id: "", serial: 0, relay_hints: new Uint8Array(0) };
 }
 
 export const RegisterPeer: MessageFns<RegisterPeer> = {
@@ -309,6 +314,9 @@ export const RegisterPeer: MessageFns<RegisterPeer> = {
     }
     if (message.serial !== 0) {
       writer.uint32(16).int32(message.serial);
+    }
+    if (message.relay_hints.length !== 0) {
+      writer.uint32(802).bytes(message.relay_hints);
     }
     return writer;
   },
@@ -336,6 +344,14 @@ export const RegisterPeer: MessageFns<RegisterPeer> = {
           message.serial = reader.int32();
           continue;
         }
+        case 100: {
+          if (tag !== 802) {
+            break;
+          }
+
+          message.relay_hints = reader.bytes();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -352,6 +368,7 @@ export const RegisterPeer: MessageFns<RegisterPeer> = {
     const message = createBaseRegisterPeer();
     message.id = object.id ?? "";
     message.serial = object.serial ?? 0;
+    message.relay_hints = object.relay_hints ?? new Uint8Array(0);
     return message;
   },
 };
@@ -416,6 +433,7 @@ function createBasePunchHoleRequest(): PunchHoleRequest {
     socket_addr_v6: new Uint8Array(0),
     switch_code: "",
     webrtc_sdp_offer: "",
+    relay_hints: new Uint8Array(0),
   };
 }
 
@@ -456,6 +474,9 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
     }
     if (message.webrtc_sdp_offer !== "") {
       writer.uint32(98).string(message.webrtc_sdp_offer);
+    }
+    if (message.relay_hints.length !== 0) {
+      writer.uint32(802).bytes(message.relay_hints);
     }
     return writer;
   },
@@ -563,6 +584,14 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
           message.webrtc_sdp_offer = reader.string();
           continue;
         }
+        case 100: {
+          if (tag !== 802) {
+            break;
+          }
+
+          message.relay_hints = reader.bytes();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -589,6 +618,7 @@ export const PunchHoleRequest: MessageFns<PunchHoleRequest> = {
     message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
     message.switch_code = object.switch_code ?? "";
     message.webrtc_sdp_offer = object.webrtc_sdp_offer ?? "";
+    message.relay_hints = object.relay_hints ?? new Uint8Array(0);
     return message;
   },
 };
@@ -1184,7 +1214,7 @@ export const RegisterPk: MessageFns<RegisterPk> = {
 };
 
 function createBaseRegisterPkResponse(): RegisterPkResponse {
-  return { result: 0, keep_alive: 0 };
+  return { result: 0, keep_alive: 0, relay_reporting: false };
 }
 
 export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
@@ -1194,6 +1224,9 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
     }
     if (message.keep_alive !== 0) {
       writer.uint32(16).int32(message.keep_alive);
+    }
+    if (message.relay_reporting === true) {
+      writer.uint32(800).bool(message.relay_reporting);
     }
     return writer;
   },
@@ -1221,6 +1254,14 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
           message.keep_alive = reader.int32();
           continue;
         }
+        case 100: {
+          if (tag !== 800) {
+            break;
+          }
+
+          message.relay_reporting = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1237,6 +1278,7 @@ export const RegisterPkResponse: MessageFns<RegisterPkResponse> = {
     const message = createBaseRegisterPkResponse();
     message.result = object.result ?? 0;
     message.keep_alive = object.keep_alive ?? 0;
+    message.relay_reporting = object.relay_reporting ?? false;
     return message;
   },
 };
@@ -1516,6 +1558,7 @@ function createBaseRequestRelay(): RequestRelay {
     control_permissions: undefined,
     controlled_context: undefined,
     switch_code: "",
+    relay_hints: new Uint8Array(0),
   };
 }
 
@@ -1553,6 +1596,9 @@ export const RequestRelay: MessageFns<RequestRelay> = {
     }
     if (message.switch_code !== "") {
       writer.uint32(90).string(message.switch_code);
+    }
+    if (message.relay_hints.length !== 0) {
+      writer.uint32(802).bytes(message.relay_hints);
     }
     return writer;
   },
@@ -1652,6 +1698,14 @@ export const RequestRelay: MessageFns<RequestRelay> = {
           message.switch_code = reader.string();
           continue;
         }
+        case 100: {
+          if (tag !== 802) {
+            break;
+          }
+
+          message.relay_hints = reader.bytes();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1681,6 +1735,7 @@ export const RequestRelay: MessageFns<RequestRelay> = {
       ? ControlledContext.fromPartial(object.controlled_context)
       : undefined;
     message.switch_code = object.switch_code ?? "";
+    message.relay_hints = object.relay_hints ?? new Uint8Array(0);
     return message;
   },
 };
@@ -1697,6 +1752,7 @@ function createBaseRelayResponse(): RelayResponse {
     socket_addr_v6: new Uint8Array(0),
     upnp_port: 0,
     webrtc_sdp_answer: "",
+    relay_uid: "",
   };
 }
 
@@ -1736,6 +1792,9 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     }
     if (message.webrtc_sdp_answer !== "") {
       writer.uint32(98).string(message.webrtc_sdp_answer);
+    }
+    if (message.relay_uid !== "") {
+      writer.uint32(802).string(message.relay_uid);
     }
     return writer;
   },
@@ -1835,6 +1894,14 @@ export const RelayResponse: MessageFns<RelayResponse> = {
           message.webrtc_sdp_answer = reader.string();
           continue;
         }
+        case 100: {
+          if (tag !== 802) {
+            break;
+          }
+
+          message.relay_uid = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1872,6 +1939,7 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     message.socket_addr_v6 = object.socket_addr_v6 ?? new Uint8Array(0);
     message.upnp_port = object.upnp_port ?? 0;
     message.webrtc_sdp_answer = object.webrtc_sdp_answer ?? "";
+    message.relay_uid = object.relay_uid ?? "";
     return message;
   },
 };
