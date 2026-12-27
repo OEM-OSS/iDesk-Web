@@ -8,6 +8,7 @@ use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Tag;
+use App\Services\BookGrants;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -93,6 +94,7 @@ class AddressBooksController extends AdminApiController
 
     public function destroy(AddressBook $addressBook): JsonResponse
     {
+        $addressBook->assertCanDelete($this->token(request())->user);
         $guid = $addressBook->guid;
         $addressBook->entries()->delete();
         $addressBook->tags()->delete();
@@ -122,6 +124,7 @@ class AddressBooksController extends AdminApiController
     public function storePeer(Request $request, AddressBook $addressBook): JsonResponse
     {
         $addOnly = (bool) $request->attributes->get('api_token_add_only');
+        abort_unless($addressBook->canAttach($this->token($request)->user), 403);
         $data = $this->validatePeer($request);
         $password = $this->passwordUpdate($request, $addressBook, $data);
         $data['address_book_id'] = $addressBook->id;
@@ -143,6 +146,12 @@ class AddressBooksController extends AdminApiController
 
         $data = $this->validatePeer($request, true);
         $password = $this->passwordUpdate($request, $addressBook, $data);
+        if (isset($data['rustdesk_id']) && trim($data['rustdesk_id']) !== $peer->rustdesk_id) {
+            abort_unless($addressBook->canAttach($this->token($request)->user), 403);
+            if ($peer->password_enc !== null || $peer->hash !== null) {
+                return $this->fail('Remove the saved credential before changing the peer ID.', 409);
+            }
+        }
         $had = $peer->password_enc !== null;
         $peer->update($data + $password);
 
@@ -160,7 +169,7 @@ class AddressBooksController extends AdminApiController
     {
         abort_unless($peer->address_book_id === $addressBook->id, 404);
         $rid = $peer->rustdesk_id;
-        $peer->delete();
+        $addressBook->removeEntries($this->token(request())->user, [$peer->id]);
 
         ConsoleAudit::record('address-book.peer-delete', 'Deleted peer '.$rid.' (API)', 'address_book', $addressBook->guid);
 
@@ -258,16 +267,8 @@ class AddressBooksController extends AdminApiController
                 AddressBookRule::PERM_READ_WRITE,
                 AddressBookRule::PERM_FULL,
             ])],
-        ]);
-        $data['address_book_id'] = $addressBook->id;
-        if ($data['subject_type'] === 'everyone') {
-            $data['subject_id'] = null;
-        }
-        AddressBookRule::validateSubject($this->token($request)->user, $data['subject_type'], $data['subject_id'] ?? null);
-
-        $rule = AddressBookRule::create($data);
-
-        ConsoleAudit::record('address-book.rule-add', 'Added AB rule (API)', 'address_book', $addressBook->guid);
+        ] + array_fill_keys(AddressBookRule::CAPABILITIES, ['sometimes', 'boolean']));
+        $rule = BookGrants::save($this->token($request)->user, $addressBook, $data);
 
         return $this->created($this->serializeRule($rule), 'Rule added.');
     }
@@ -285,26 +286,15 @@ class AddressBooksController extends AdminApiController
                 AddressBookRule::PERM_READ_WRITE,
                 AddressBookRule::PERM_FULL,
             ])],
-        ]);
-        $type = $data['subject_type'] ?? $rule->subject_type;
-        if ($type === 'everyone') {
-            $data['subject_id'] = null;
-        }
-        $subjectId = array_key_exists('subject_id', $data) ? $data['subject_id'] : $rule->subject_id;
-        AddressBookRule::validateSubject($actor, $type, $subjectId);
-        $rule->update($data);
-
-        ConsoleAudit::record('address-book.rule-update', 'Updated AB rule (API)', 'address_book', $addressBook->guid);
+        ] + array_fill_keys(AddressBookRule::CAPABILITIES, ['sometimes', 'boolean']));
+        $rule = BookGrants::save($actor, $addressBook, $data, $rule->id);
 
         return $this->ok($this->serializeRule($rule), 'Rule updated.');
     }
 
     public function destroyRule(Request $request, AddressBook $addressBook, AddressBookRule $rule): JsonResponse
     {
-        abort_unless($addressBook->rules()->visibleTo($this->token($request)->user)->whereKey($rule->id)->exists(), 404);
-        $rule->delete();
-
-        ConsoleAudit::record('address-book.rule-delete', 'Deleted AB rule (API)', 'address_book', $addressBook->guid);
+        BookGrants::remove($this->token($request)->user, $addressBook, $rule->id);
 
         return $this->ok(null, 'Rule deleted.');
     }
@@ -330,6 +320,11 @@ class AddressBooksController extends AdminApiController
         if ($password !== '' && $book->is_personal) {
             throw ValidationException::withMessages(['password' => 'Passwords can be set only in shared address books.']);
         }
+
+        if ($book->is_personal) {
+            return [];
+        }
+        $book->assertCredentialManager($this->token($request)->user);
 
         return ['password_enc' => $password === '' ? null : Crypt::encryptString($password)];
     }
@@ -374,6 +369,7 @@ class AddressBooksController extends AdminApiController
         return [
             'id' => $e->id,
             'rustdesk_id' => $e->rustdesk_id,
+            'device_id' => $e->device_id,
             'alias' => $e->alias,
             'note' => $e->note,
             'hostname' => $e->hostname,
@@ -395,6 +391,6 @@ class AddressBooksController extends AdminApiController
             'subject_type' => $r->subject_type,
             'subject_id' => $r->subject_id,
             'permission' => (int) $r->permission,
-        ];
+        ] + $r->capabilities();
     }
 }

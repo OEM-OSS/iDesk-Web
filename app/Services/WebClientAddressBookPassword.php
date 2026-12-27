@@ -4,24 +4,9 @@ namespace App\Services;
 
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
-use App\Models\AddressBookRule;
 use App\Models\User;
 
-/**
- * Lets the web client sign in with a password kept in an address book, the
- * way the RustDesk desktop client does for a book it can read.
- *
- * The browser is never handed the stored password. It sends the salt the
- * device announced in its login challenge, and gets back h1 =
- * SHA256(password || salt): the value the device itself checks, and what the
- * web client already keeps for "Save password". h1 is bound to that device's
- * salt, so it is useless against any other device sharing the password.
- *
- * Who may use an entry is exactly who may read it through the client API
- * (/api/ab/peers): read access to a shared book, or the owner of a personal
- * book. That route already returns the plaintext to a desktop client, so this
- * hands out nothing a user could not already obtain.
- */
+/** Prefer a permitted explicit credential, then a book default, then the user's own entry. */
 class WebClientAddressBookPassword
 {
     public static function enabled(): bool
@@ -37,11 +22,11 @@ class WebClientAddressBookPassword
      * books, the oldest entry wins, so the choice is stable; an entry's own
      * password wins over a book's default password. Entries with nothing
      * usable (blank or undecryptable password, malformed hash) are skipped,
-     * so a non-null result always yields an h1.
+     * so the page can fall back to a manual login.
      */
-    public static function entryFor(User $user, string $peerId): ?AddressBookEntry
+    public static function entryFor(User $user, string $peerId, ?string $guid = null): ?AddressBookEntry
     {
-        if ($peerId === '') {
+        if ($peerId === '' || ! $user->is_active || $user->isSsoPending() || ! $user->consoleAllows('address_book')) {
             return null;
         }
 
@@ -54,13 +39,15 @@ class WebClientAddressBookPassword
             ->where(fn ($q) => $q->whereNotNull('password_enc')
                 ->orWhere(fn ($q) => $q->whereNotNull('hash')->where('hash', '!=', ''))
                 ->orWhereHas('addressBook', fn ($q) => $q->whereNotNull('default_password_enc')))
-            ->with('addressBook.rules')
+            ->when($guid !== null, fn ($q) => $q->whereHas('addressBook', fn ($b) => $b->where('guid', $guid)))
+            ->with(['addressBook.rules', 'device'])
             ->orderBy('id')
             ->get();
 
         foreach ($entries as $entry) {
             $book = $entry->addressBook;
-            if (! $book instanceof AddressBook) {
+            if (! $book instanceof AddressBook || $entry->rustdesk_id !== $peerId
+                || ($guid !== null && ($book->guid !== $guid || $book->is_personal))) {
                 continue;
             }
 
@@ -69,6 +56,7 @@ class WebClientAddressBookPassword
                 // remembered credential, not something to share (admins
                 // included, even for an orphaned book).
                 if ($personal === null && (int) $book->owner_user_id === (int) $user->id
+                    && (! $entry->device_linked || BookAccess::validTarget($entry, $peerId))
                     && self::personalHashBytes($entry) !== null) {
                     $personal = $entry;
                 }
@@ -80,7 +68,8 @@ class WebClientAddressBookPassword
                 ? []
                 : array_map('intval', $user->groups()->pluck('user_groups.id')->all());
 
-            if ($book->permissionFor($user, $groupIds) < AddressBookRule::PERM_READ) {
+            $rights = $book->rightsFor($user, $groupIds);
+            if (! $rights['can_connect'] || ! $rights['can_use_credential'] || ! BookAccess::validTarget($entry, $peerId)) {
                 continue;
             }
 
@@ -96,30 +85,6 @@ class WebClientAddressBookPassword
         }
 
         return $byDefault ?? $personal;
-    }
-
-    /**
-     * h1 as lowercase hex for this entry and the device's salt, or null when
-     * the entry holds nothing usable (blank or undecryptable password, or a
-     * personal hash that is not a 32-byte SHA-256).
-     */
-    public static function h1Hex(AddressBookEntry $entry, string $salt): ?string
-    {
-        $book = $entry->addressBook;
-        if (! $book) {
-            return null;
-        }
-        if ($book->is_personal) {
-            // The desktop client stores h1 itself, base64-encoded: the salt is
-            // the device's own and was already applied when it was saved.
-            $bytes = self::personalHashBytes($entry);
-
-            return $bytes === null ? null : bin2hex($bytes);
-        }
-
-        $password = $entry->sharedPassword($book)['password'] ?? null;
-
-        return $password === null ? null : hash('sha256', $password.$salt);
     }
 
     private static function personalHashBytes(AddressBookEntry $entry): ?string

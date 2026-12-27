@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RdApp } from './app';
-import { addressBookReady, buildSessionConfig, type RdGlobalConfig } from './common';
+import { addressBookReady, buildSessionConfig, peerStorageKey, type RdGlobalConfig } from './common';
 
 const g: RdGlobalConfig = {
   peerId: '123 456 789',
@@ -32,7 +32,10 @@ describe('address-book session config', () => {
       return app.startSession.mock.calls.at(-1)[0];
     };
     expect(connect('123 456 789').addressBook).toBeDefined();
-    app.connectedWithAddressBook = true;
+    app.onEvent({ t: 'bookSignIn' });
+    expect(app.connectedWithAddressBook).toBe(true);
+    expect(app.pendingHashHex).toBeUndefined();
+    expect(app.sessionHashHex).toBeUndefined();
     app.onEvent({ t: 'loginError', message: 'wrong password' });
     const prompt = app.el.passwordInput.placeholder;
     app.hydrateSavedPassword('123456789');
@@ -40,6 +43,18 @@ describe('address-book session config', () => {
     expect(connect('123456789').addressBook).toBeUndefined();
     expect(connect('987 654 321').addressBook).toBeDefined();
     expect(connect('123 456 789').addressBook).toBeUndefined();
+  });
+
+  it('isolates a shared launch from personal storage and every other target', () => {
+    const scoped = {
+      ...g, serverKeyB64: 'k'.repeat(43), ticketRefresh: { url: '/ticket', csrfToken: 't', book: 'fleet' },
+      addressBook: { ...g.addressBook!, book: 'fleet' },
+    };
+    expect(buildSessionConfig(scoped, '123456789', '').addressBook?.book).toBe('fleet');
+    expect(buildSessionConfig(scoped, '987654321', '').addressBook).toBeUndefined();
+    expect(peerStorageKey('rdpw', scoped, '123456789')).toBeNull();
+    const login = { ...g, serverKeyB64: 'k'.repeat(43), accountUid: 'first' };
+    expect(peerStorageKey('rdpw', login, '1')).not.toEqual(peerStorageKey('rdpw', { ...login, accountUid: 'second' }, '1'));
   });
 
   it('asks the address book only for a password nobody gave', () => {

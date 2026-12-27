@@ -9,6 +9,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 #[Fillable(['name', 'note'])]
 class UserGroup extends Model
 {
+    protected static function booted(): void
+    {
+        static::deleted(fn (self $group) => AddressBookRule::where('subject_type', 'group')
+            ->where('subject_id', $group->id)->delete());
+    }
+
     public function users(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'user_group_user');
@@ -56,14 +62,16 @@ class UserGroup extends Model
     public static function grantableIds(User $actor, array $ids, ?ApiToken $token = null): array
     {
         $ids = array_values(array_unique(array_map('intval', $ids)));
-        if ($ids === [] || $actor->is_admin) {
+        if ($ids === [] || ($actor->is_admin && ($token === null || $token->allows('address_book', 'rw')))) {
             return $ids;
         }
 
-        $folders = $actor->accessibleDeviceGroupIds();
-        $ids = self::whereIn('id', $ids)->get()
-            ->filter(fn (self $group) => array_diff($group->grantedDeviceGroupIds(), $folders) === [])
-            ->values()->modelKeys();
+        if (! $actor->is_admin) {
+            $folders = $actor->accessibleDeviceGroupIds();
+            $ids = self::whereIn('id', $ids)->get()
+                ->filter(fn (self $group) => array_diff($group->grantedDeviceGroupIds(), $folders) === [])
+                ->values()->modelKeys();
+        }
         if ($ids === []) {
             return [];
         }
@@ -82,10 +90,12 @@ class UserGroup extends Model
             && ($token === null || $token->allows('address_book', 'rw'));
         $memberships = $canManage ? $actor->userGroupIds() : [];
         foreach ($books as $book) {
-            if ($canManage && $book->permissionFor($actor, $memberships) >= AddressBookRule::PERM_FULL) {
-                continue;
+            $rights = $book->rightsFor($actor, $memberships);
+            foreach ($book->rules->where('subject_type', 'group') as $grant) {
+                if (! $canManage || ! $grant->within($rights)) {
+                    $ids = array_diff($ids, [$grant->subject_id]);
+                }
             }
-            $ids = array_diff($ids, $book->rules->where('subject_type', 'group')->pluck('subject_id')->all());
         }
 
         return array_values($ids);

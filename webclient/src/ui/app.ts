@@ -3394,11 +3394,13 @@ export class RdApp {
         else if (ev.state === 'failed') this.toast(tl('elevation_failed') + (ev.detail ? `: ${ev.detail}` : ''));
         else this.toast(tl('elevation_approved_waiting_for_elevated'), true);
         break;
+      case 'bookSignIn':
+        this.connectedWithAddressBook = true;
+        this.pendingHashHex = this.sessionHashHex = undefined;
+        if (this.reconnectConfig) this.reconnectConfig.savedHashHex = undefined;
+        break;
       case 'credentials':
-        // An address-book credential is the console's, for this session only:
-        // never offered to "Save password".
-        if (ev.fromAddressBook) this.connectedWithAddressBook = true;
-        else this.pendingHashHex = ev.hashHex; // persisted only once the session streams
+        this.pendingHashHex = ev.hashHex; // persisted only once the session streams
         this.sessionHashHex = ev.hashHex; // in-memory: reused by the file panel
         if (this.reconnectConfig) this.reconnectConfig.savedHashHex = ev.hashHex;
         break;

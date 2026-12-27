@@ -106,11 +106,13 @@ export class PageTickets {
   private post(url: string, keepalive = false): Promise<Response> {
     const share = this.cfg.share;
     const csrf = share ? share.csrfToken : this.cfg.ticketRefresh!.csrfToken;
+    const book = this.cfg.ticketRefresh?.book;
+    const scope = book ? { book, id: (this.cfg.peerId ?? '').replace(/\s+/g, '') } : {};
     return fetch(url, {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
       redirect: 'manual', keepalive, signal: keepalive ? undefined : this.controller?.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
-      body: JSON.stringify(share ? { token: share.token, session: share.session } : { my_id: this.cfg.myId }),
+      body: JSON.stringify(share ? { token: share.token, session: share.session } : { my_id: this.cfg.myId, ...scope }),
     });
   }
 

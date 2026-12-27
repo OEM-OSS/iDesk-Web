@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ConsoleAudit;
+use App\Services\BookAccess;
 use App\Services\WebClientAddressBookPassword;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,29 +28,22 @@ class WebClientPasswordController extends Controller
 
         $data = $request->validate([
             'id' => ['required', 'string', 'max:100'],
-            // RustDesk salts are short printable strings; bound it anyway.
-            'salt' => ['required', 'string', 'max:128', 'regex:/^[\x21-\x7E]+$/'],
+            'book' => ['sometimes', 'uuid'],
+            'salt' => BookAccess::CHALLENGE_RULES,
+            'challenge' => BookAccess::CHALLENGE_RULES,
         ]);
 
-        $user = $request->user();
+        $user = $request->user()->fresh();
+        abort_unless($user?->is_active && ! $user->isSsoPending(), 403);
         $peerId = (string) preg_replace('/\s+/', '', $data['id']);
 
-        $entry = WebClientAddressBookPassword::entryFor($user, $peerId);
-        $h1 = $entry ? WebClientAddressBookPassword::h1Hex($entry, $data['salt']) : null;
-
-        if ($h1 === null) {
+        $entry = WebClientAddressBookPassword::entryFor($user, $peerId, $data['book'] ?? null);
+        $proof = $entry ? BookAccess::answer($user, $entry, $data['salt'], $data['challenge'], 'web') : null;
+        if ($proof === null) {
             return $this->noStore(response()->json(['error' => 'No address book password for this device'], 404));
         }
 
-        $book = $entry->addressBook;
-        ConsoleAudit::record(
-            'address-book.password-use',
-            'Password for '.$peerId.' from address book "'.$book->name.'" handed to the web client',
-            'device',
-            $peerId,
-        );
-
-        return $this->noStore(response()->json(['hash' => $h1]));
+        return $this->noStore(response()->json(['proof' => $proof]));
     }
 
     private function noStore(JsonResponse $response): JsonResponse

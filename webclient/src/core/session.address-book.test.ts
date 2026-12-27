@@ -7,7 +7,7 @@ import { Session, type SessionSinks } from './session';
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-function harness(config: Partial<SessionConfig>, addressBookHash?: (salt: string) => Promise<string | null>) {
+function harness(config: Partial<SessionConfig>, addressBookProof?: (salt: string, challenge: string) => Promise<string | null>) {
   const sent: Uint8Array[] = [];
   const events: SessionEvent[] = [];
   const sinks: SessionSinks = {
@@ -20,7 +20,7 @@ function harness(config: Partial<SessionConfig>, addressBookHash?: (salt: string
     onAudioFrame: () => {},
     openRelay: () => {},
     closeAll: () => {},
-    ...(addressBookHash ? { addressBookHash } : {}),
+    ...(addressBookProof ? { addressBookProof } : {}),
   };
   const session = new Session(
     {
@@ -54,27 +54,31 @@ describe('address-book sign-in', () => {
     await sodiumReady();
   });
 
-  it('logs in with the h1 the console derives from the salt', async () => {
+  it('answers each challenge anew without offering any credentials for storage', async () => {
     const h1 = await computeLoginH1('escrowed-pw', 'device-salt');
     const asked: string[] = [];
-    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, async (salt) => {
-      asked.push(salt);
-      return hex(h1);
+    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, async (salt, challenge) => {
+      asked.push(salt, challenge);
+      return hex(await loginHashFromH1(h1, challenge));
     });
 
     await h.challenge('device-salt', 'chal-1');
 
-    expect(asked).toEqual(['device-salt']);
+    expect(asked).toEqual(['device-salt', 'chal-1']);
     expect(h.loginPassword()).toEqual(await loginHashFromH1(h1, 'chal-1'));
-    expect(h.events).toContainEqual({ t: 'credentials', hashHex: hex(h1), fromAddressBook: true });
+    expect(h.events).toContainEqual({ t: 'bookSignIn' });
+    await h.challenge('device-salt', 'next');
+    expect(asked).toEqual(['device-salt', 'chal-1', 'device-salt', 'next']);
+    expect(h.events.some((e) => e.t === 'credentials')).toBe(false);
+    expect(h.loginPassword()).toEqual(await loginHashFromH1(h1, 'next'));
   });
 
-  it('agrees with the console on h1 for a fixed vector (raw digests, hex only on the wire)', async () => {
+  it('agrees with the console on the final response for a fixed vector (raw digests, hex only on the wire)', async () => {
     // Same vector as tests/Feature/WebClientAddressBookPasswordTest.php.
     const h1Hex = 'a3359ea34ba87a32d2701ea1eec9b1873ba1f634c2880715e1ad40a37dbe182a';
     expect(hex(await computeLoginH1('Escrowed-Pa55', 'Zx8pQ2'))).toBe(h1Hex);
 
-    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, async () => h1Hex);
+    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, async () => 'd650dada78a542a115d1fdb8094819d8fecfa0b79f78e58e057ee67aee88a2ec');
     await h.challenge('Zx8pQ2', 'chal-2');
     // What a typed password produces for the same device and challenge.
     expect(h.loginPassword()).toEqual(

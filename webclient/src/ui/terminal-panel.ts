@@ -106,8 +106,8 @@ export type TerminalPageHooks = {
   /** Logged in; the terminal is opening. */
   onLive(): void;
   onTwoFactor(wrong: boolean): void;
-  /** fromAddressBook: the console's credential for this connection only, never to be saved. */
-  onCredentials(hashHex: string, fromAddressBook?: boolean): void;
+  onBookSignIn?(): void;
+  onCredentials(hashHex: string): void;
   /** The device refused the login. The connection is closed. */
   onLoginError(message: string): void;
   /** The connection ended, with the reason; byUser for the Disconnect button. */
@@ -404,8 +404,11 @@ export class TerminalPanel {
       case 'peerInfo':
         this.peerUnsupported = !event.terminalSupported;
         break;
+      case 'bookSignIn':
+        page?.onBookSignIn?.();
+        break;
       case 'credentials':
-        page?.onCredentials(event.hashHex, event.fromAddressBook);
+        page?.onCredentials(event.hashHex);
         break;
       case 'twoFactor':
         if (page) page.onTwoFactor(event.wrong);

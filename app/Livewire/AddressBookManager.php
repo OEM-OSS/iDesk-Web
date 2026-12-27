@@ -8,8 +8,10 @@ use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Tag;
+use App\Services\BookGrants;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -55,6 +57,12 @@ class AddressBookManager extends Component
 
     public string $entryNote = '';
 
+    public string $entryPassword = '';
+
+    public bool $entryPasswordClear = false;
+
+    public bool $entryPasswordSet = false;
+
     /** Filters the entry list. Matches the machine name, not just the ID (#5). */
     public string $entrySearch = '';
 
@@ -67,6 +75,35 @@ class AddressBookManager extends Component
     public ?int $ruleSubjectId = null;
 
     public int $rulePermission = AddressBookRule::PERM_READ;
+
+    #[Locked]
+    public ?int $editingRuleId = null;
+
+    public array $ruleCapabilities = [];
+
+    // Only freshly entered text can survive a partial form update. Never
+    // hydrate a form from stored credentials or echo input in a snapshot.
+    #[Locked]
+    public ?string $pendingPassword = null;
+
+    public function hydrate(): void
+    {
+        if ($this->pendingPassword !== null) {
+            $field = $this->modal === 'entry' ? 'entryPassword' : 'bookPassword';
+            $this->{$field} = Crypt::decryptString($this->pendingPassword);
+            $this->pendingPassword = null;
+        }
+    }
+
+    public function dehydrate(): void
+    {
+        $value = $this->modal === 'entry' ? $this->entryPassword : $this->bookPassword;
+        $this->pendingPassword = $value !== '' && mb_strlen($value) <= 255 && $this->getErrorBag()->isEmpty()
+            && in_array($this->modal, ['entry', 'newBook', 'renameBook'], true)
+            ? Crypt::encryptString($value) : null;
+        $this->bookPassword = '';
+        $this->entryPassword = '';
+    }
 
     public function mount(): void
     {
@@ -166,6 +203,7 @@ class AddressBookManager extends Component
 
     public function closeModal(): void
     {
+        $this->reset('entryPassword', 'bookPassword', 'entryPasswordClear', 'bookPasswordClear', 'editingRuleId');
         $this->modal = null;
         $this->resetValidation();
     }
@@ -203,7 +241,8 @@ class AddressBookManager extends Component
 
     public function openAddEntry(): void
     {
-        $this->reset('entryId', 'entryRustdeskId', 'entryAlias', 'entryNote', 'entryTagIds');
+        $this->reset('entryId', 'entryRustdeskId', 'entryAlias', 'entryNote', 'entryTagIds',
+            'entryPassword', 'entryPasswordSet', 'entryPasswordClear');
         $this->resetValidation();
         $this->modal = 'entry';
     }
@@ -216,6 +255,8 @@ class AddressBookManager extends Component
         }
 
         $entry = $book->entries()->findOrFail($id);
+        $this->reset('entryPassword', 'entryPasswordClear');
+        $this->entryPasswordSet = $entry->password_enc !== null;
         $this->entryId = $entry->id;
         $this->entryRustdeskId = $entry->rustdesk_id;
         $this->entryAlias = (string) $entry->alias;
@@ -232,9 +273,30 @@ class AddressBookManager extends Component
             return;
         }
 
+        abort_unless($book->rightsFor(auth()->user())['can_delegate'], 403);
+        $this->editingRuleId = null;
+        $this->ruleCapabilities = (new AddressBookRule)->capabilities();
         $this->ruleSubjectType = 'everyone';
         $this->ruleSubjectId = null;
         $this->rulePermission = AddressBookRule::PERM_READ;
+        $this->resetValidation();
+        $this->modal = 'addRule';
+    }
+
+    public function editRule(int $id): void
+    {
+        $book = $this->authorizeBook(AddressBookRule::PERM_FULL);
+        if (! $book || $book->is_personal) {
+            return;
+        }
+        $rights = $book->rightsFor(auth()->user());
+        $rule = $book->rules()->visibleTo(auth()->user())->findOrFail($id);
+        abort_unless($rule->within($rights), 403);
+        $this->editingRuleId = $rule->id;
+        $this->ruleSubjectType = $rule->subject_type;
+        $this->ruleSubjectId = $rule->subject_id;
+        $this->rulePermission = $rule->permission;
+        $this->ruleCapabilities = $rule->capabilities();
         $this->resetValidation();
         $this->modal = 'addRule';
     }
@@ -285,11 +347,14 @@ class AddressBookManager extends Component
             'bookPassword' => 'nullable|string|max:255',
         ], [], ['bookName' => 'name', 'bookNote' => 'note', 'bookPassword' => 'default password']);
 
+        if ($this->bookPassword !== '' || $this->bookPasswordClear) {
+            $book->assertCredentialManager(auth()->user());
+        }
         $oldName = $book->name;
         $had = $book->default_password_enc !== null;
         $password = match (true) {
-            $this->bookPassword !== '' => ['default_password_enc' => Crypt::encryptString($this->bookPassword)],
             $this->bookPasswordClear => ['default_password_enc' => null],
+            $this->bookPassword !== '' => ['default_password_enc' => Crypt::encryptString($this->bookPassword)],
             default => [],
         };
         $book->update([
@@ -320,6 +385,7 @@ class AddressBookManager extends Component
             return;
         }
 
+        $book->assertCanDelete(auth()->user());
         $bookName = $book->name;
         $book->entries()->delete();
         $book->tags()->delete();
@@ -396,6 +462,13 @@ class AddressBookManager extends Component
             return;
         }
 
+        $secret = [];
+        if ($this->entryPassword !== '' || $this->entryPasswordClear) {
+            $book->assertCredentialManager(auth()->user());
+            $this->validate(['entryPassword' => 'nullable|string|max:255']);
+            $secret['password_enc'] = $this->entryPasswordClear || $this->entryPassword === ''
+                ? null : Crypt::encryptString($this->entryPassword);
+        }
         $validTagIds = $book->tags()->pluck('id')->all();
         $tagIds = array_values(array_intersect(array_map('intval', $this->entryTagIds), $validTagIds));
 
@@ -409,7 +482,7 @@ class AddressBookManager extends Component
                 'alias' => $this->entryAlias !== '' ? trim($this->entryAlias) : null,
                 'note' => AddressBookEntry::cleanNote($this->entryNote),
                 'tag_ids' => $tagIds,
-            ]);
+            ] + $secret);
 
             ConsoleAudit::record('address-book.peer-update', 'Updated peer '.$entry->rustdesk_id.' in address book '.$book->name, 'address-book', $book->name);
         } else {
@@ -422,16 +495,21 @@ class AddressBookManager extends Component
                 'entryNote' => 'nullable|string|max:'.AddressBookEntry::NOTE_MAX,
             ]);
 
+            abort_unless($book->canAttach(auth()->user()), 403);
             $entry = $book->entries()->create([
                 'rustdesk_id' => trim($this->entryRustdeskId),
                 'alias' => $this->entryAlias !== '' ? trim($this->entryAlias) : null,
                 'note' => AddressBookEntry::cleanNote($this->entryNote),
                 'tag_ids' => $tagIds,
-            ]);
+            ] + $secret);
 
             ConsoleAudit::record('address-book.peer-add', 'Added peer '.$entry->rustdesk_id.' to address book '.$book->name, 'address-book', $book->name);
         }
 
+        if ($secret !== []) {
+            ConsoleAudit::record('address-book.credential-update', 'Changed credential for entry '.$entry->id.' in book '.$book->id,
+                'address_book', $book->guid);
+        }
         $this->closeModal();
     }
 
@@ -443,7 +521,7 @@ class AddressBookManager extends Component
         }
 
         $entry = AddressBookEntry::where('address_book_id', $book->id)->findOrFail($id);
-        $entry->delete();
+        $book->removeEntries(auth()->user(), [$entry->id]);
 
         ConsoleAudit::record('address-book.peer-delete', 'Removed peer '.$entry->rustdesk_id.' from address book '.$book->name, 'address-book', $book->name);
     }
@@ -462,6 +540,8 @@ class AddressBookManager extends Component
         $rules = [
             'ruleSubjectType' => 'required|in:everyone,user,group',
             'rulePermission' => 'required|integer|in:1,2,3',
+            'ruleCapabilities' => 'array',
+            'ruleCapabilities.*' => 'boolean',
         ];
         if ($this->ruleSubjectType !== 'everyone') {
             $rules['ruleSubjectId'] = 'required|integer';
@@ -473,16 +553,12 @@ class AddressBookManager extends Component
             'rulePermission' => 'permission',
         ]);
 
-        AddressBookRule::validateSubject(auth()->user(), $this->ruleSubjectType, $this->ruleSubjectId, 'ruleSubjectId');
-
-        AddressBookRule::create([
-            'address_book_id' => $book->id,
+        BookGrants::save(auth()->user(), $book, [
             'subject_type' => $this->ruleSubjectType,
-            'subject_id' => $this->ruleSubjectType === 'everyone' ? null : $this->ruleSubjectId,
+            'subject_id' => $this->ruleSubjectId,
             'permission' => $this->rulePermission,
-        ]);
-
-        ConsoleAudit::record('address-book.rule-add', 'Added sharing rule to address book '.$book->name, 'address-book', $book->name);
+        ] + array_intersect_key($this->ruleCapabilities, array_flip(AddressBookRule::CAPABILITIES)),
+            $this->editingRuleId, 'ruleSubjectId');
 
         $this->closeModal();
     }
@@ -498,10 +574,7 @@ class AddressBookManager extends Component
             return;
         }
 
-        $rule = $book->rules()->visibleTo(auth()->user())->findOrFail($id);
-        $rule->update(['permission' => $permission]);
-
-        ConsoleAudit::record('address-book.rule-update', 'Updated sharing rule on address book '.$this->book()?->name, 'address-book', $this->book()?->name);
+        BookGrants::save(auth()->user(), $book, ['permission' => $permission], $id);
     }
 
     public function deleteRule(int $id): void
@@ -511,9 +584,7 @@ class AddressBookManager extends Component
             return;
         }
 
-        $book->rules()->visibleTo(auth()->user())->findOrFail($id)->delete();
-
-        ConsoleAudit::record('address-book.rule-delete', 'Removed sharing rule from address book '.$this->book()?->name, 'address-book', $this->book()?->name);
+        BookGrants::remove(auth()->user(), $book, $id);
     }
 
     /* ---------------------------------------------------------------------
@@ -637,8 +708,9 @@ class AddressBookManager extends Component
                 ->paginate(15)
             : null;
 
-        $share = $book && ! $book->is_personal && $permission >= AddressBookRule::PERM_FULL;
         $actor = auth()->user();
+        $rights = $book?->rightsFor($actor) ?? [];
+        $share = $book && ! $book->is_personal && $permission >= AddressBookRule::PERM_FULL && $rights['can_delegate'];
 
         return view('livewire.address-book-manager', [
             'books' => $books,
@@ -646,8 +718,22 @@ class AddressBookManager extends Component
             'sharedCount' => $sharedBooks->count(),
             'book' => $book,
             'permission' => $permission,
+            'canAttach' => $permission >= AddressBookRule::PERM_READ_WRITE
+                && ($book->is_personal || $book->default_password_enc === null || $rights['can_manage_credential']),
             'canWriteEntries' => $permission >= AddressBookRule::PERM_READ_WRITE,
             'canManage' => $permission >= AddressBookRule::PERM_FULL,
+            'canDelegate' => $share,
+            'canConnect' => $rights['can_connect'] ?? false,
+            'canDeleteBook' => $book && ($actor->is_admin || (int) $book->owner_user_id === (int) $actor->id),
+            'canManageSecret' => $permission >= AddressBookRule::PERM_READ_WRITE && ($rights['can_manage_credential'] ?? false),
+            'grantRights' => $rights,
+            'abilityLabels' => [
+                'can_view' => __('address_books.can_view'),
+                'can_connect' => __('address_books.can_connect'),
+                'can_use_credential' => __('address_books.can_use_credential'),
+                'can_manage_credential' => __('address_books.can_manage_credential'),
+                'can_delegate' => __('address_books.can_delegate'),
+            ],
             'tags' => $tags,
             'tagMap' => $tags->keyBy('id'),
             'entries' => $entries,

@@ -206,10 +206,12 @@ export class TerminalApp {
       onProgress: (state, detail) => this.onProgress(state, detail),
       onLive: () => this.onLive(),
       onTwoFactor: (wrong) => this.onTwoFactor(wrong),
-      onCredentials: (hashHex, fromAddressBook) => {
-        // An address-book credential is never offered to "Save password".
-        if (fromAddressBook) this.connectedWithAddressBook = true;
-        else this.pendingHashHex = hashHex;
+      onBookSignIn: () => {
+        this.connectedWithAddressBook = true;
+        this.pendingHashHex = undefined;
+      },
+      onCredentials: (hashHex) => {
+        this.pendingHashHex = hashHex;
       },
       onLoginError: (message) => this.onLoginError(message),
       onEnded: (message, byUser) => this.onEnded(message, byUser),

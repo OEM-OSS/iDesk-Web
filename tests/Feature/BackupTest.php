@@ -271,6 +271,53 @@ it('restores every data table and stages the server files', function () {
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
 });
 
+it('restores device links and per-book rights without reviving a native grant', function (bool $legacy) {
+    $user = User::factory()->create();
+    $member = User::factory()->create();
+    $device = \App\Models\Device::create(['rustdesk_id' => '654321', 'uuid' => 'backup-peer']);
+    \App\Models\Device::create(['rustdesk_id' => '123456', 'uuid' => 'backup-caller']);
+    $token = ClientToken::issue($member, ['id' => '123456', 'uuid' => 'backup-caller']);
+    $book = AddressBook::create(['name' => 'Restored group', 'owner_user_id' => $user->id]);
+    $entry = $book->entries()->create(['rustdesk_id' => '654321', 'password_enc' => Crypt::encryptString('server-side')]);
+    $rule = $book->rules()->create(['subject_type' => 'user', 'subject_id' => $member->id, 'permission' => 3,
+        'can_connect' => true, 'can_use_credential' => true, 'can_delegate' => true, 'can_manage_credential' => true]);
+    $headers = ['Authorization' => 'Bearer '.$token->token];
+    $grant = $this->postJson('/api/ab/connect', ['id' => '654321', 'guid' => $book->guid], $headers)
+        ->assertOk()->json('grant');
+    $service = app(BackupService::class);
+    $backup = $service->create();
+    expect($backup['manifest']['tables'])->not->toHaveKey('client_tokens')
+        ->and($backup['manifest']['tables'])->not->toHaveKey('cache');
+    $tar = new PharData($backup['path']);
+    foreach (['address_book_entries' => ['device_id', 'device_linked'],
+        'address_book_rules' => \App\Models\AddressBookRule::CAPABILITIES] as $table => $fields) {
+        $path = 'db/'.$table.'.ndjson.gz';
+        $contents = gzdecode($tar[$path]->getContent());
+        expect($contents)->not->toContain($grant)->not->toContain('server-side');
+        if ($legacy) {
+            $row = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
+            $old = array_diff_key($row, array_flip($fields));
+            $tar->addFromString($path, gzencode(json_encode($old, JSON_THROW_ON_ERROR)."\n"));
+        }
+    }
+    unset($tar);
+    $entry->delete();
+    $rule->delete();
+    $service->restore($backup['path']);
+    $restored = $rule->newQuery()->findOrFail($rule->id);
+    expect($restored->can_view)->toBeTrue()
+        ->and($restored->can_connect)->toBe(! $legacy)
+        ->and($restored->can_use_credential)->toBe(! $legacy)
+        ->and($restored->can_manage_credential)->toBe(! $legacy)
+        ->and($restored->can_delegate)->toBe(! $legacy)
+        ->and($book->entries()->sole()->device_id)->toBe($device->id)
+        ->and(Crypt::decryptString($book->entries()->sole()->password_enc))->toBe('server-side')
+        ->and(ClientToken::count())->toBe(0);
+    Auth::forgetGuards();
+    $this->postJson('/api/ab/credential', ['id' => '654321', 'grant' => $grant,
+        'salt' => 's', 'challenge' => 'c'], $headers)->assertUnauthorized();
+})->with([true, false]);
+
 it('assigns a fresh personal identity to an older archive without an account UID', function () {
     $user = User::factory()->create();
     $service = app(BackupService::class);

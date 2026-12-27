@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'staff_changes' => 'Handover and offboarding',
+    'staff_target' => 'Review access for :user',
+    'staff_successor' => 'New owner',
+    'staff_no_transfer' => 'Keep current ownership',
+    'staff_transfer_help' => 'The new owner receives all devices, including those in the recycle bin, and shared address books. Personal books and other memberships stay separate.',
+    'staff_revoke' => 'Disable this account and revoke access',
+    'staff_revoke_help' => 'Ends client and browser logins, revokes API tokens and links, and removes roles, group memberships and individual sharing rules. Existing remote sessions may still be open.',
+    'staff_confirm' => 'Apply the selected ownership and access changes?',
+    'staff_apply' => 'Apply changes',
+    'staff_changed' => 'Transferred :devices devices and :books shared books.',
+    'staff_revoked' => 'The account has been disabled and its access revoked.',
+    'staff_rotate' => 'Review :count books. Change passwords on the devices first, then replace the corresponding defaults and overrides in each book.',
+    'invalid_successor' => 'Select another active, approved user as the new owner or choose to revoke access.',
     '2fa_enabled' => '2FA enabled',
     'add_user' => 'Add User',
     'admin' => 'Admin',

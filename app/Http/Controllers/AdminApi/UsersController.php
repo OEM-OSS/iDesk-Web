@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AdminApi;
 use App\Models\ConsoleAudit;
 use App\Models\User;
 use App\Services\DeviceOwnership;
+use App\Services\StaffHandover;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -102,6 +103,27 @@ class UsersController extends AdminApiController
         ConsoleAudit::record('user.force-logout', 'Forced logout of '.$user->username.' (API)', 'user', $user->username);
 
         return $this->ok(null, 'User logged out everywhere.');
+    }
+
+    public function handover(Request $request, User $user): JsonResponse
+    {
+        return $this->transition($request, $user, false);
+    }
+
+    public function offboard(Request $request, User $user): JsonResponse
+    {
+        return $this->transition($request, $user, true);
+    }
+
+    private function transition(Request $request, User $user, bool $offboard): JsonResponse
+    {
+        $token = $this->token($request);
+        abort_unless($token->user->is_admin && $token->allows('device', 'rw')
+            && $token->allows('address_book', 'rw') && (! $offboard || $token->allows('group', 'rw')), 403);
+        $data = $request->validate(['successor_id' => [$offboard ? 'nullable' : 'required', 'integer', 'min:1']]);
+        $to = isset($data['successor_id']) ? (int) $data['successor_id'] : null;
+
+        return $this->ok(StaffHandover::run($token->user, $user->id, $to, $offboard));
     }
 
     /** DELETE /api/v1/users/{user}. */

@@ -47,6 +47,20 @@ describe('web client admission', () => {
     vi.useRealTimers();
   });
 
+  it('rechecks the book and device on ticket refresh and stops on revocation', async () => {
+    const cfg = page();
+    cfg.ticketRefresh!.book = 'fleet';
+    cfg.peerId = '123 456 789';
+    const ended = vi.fn();
+    const tickets = new PageTickets(cfg, ended);
+    request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await tickets.admit()).toBeNull();
+    expect(JSON.parse(request.mock.calls[0]![1]!.body as string)).toEqual({ my_id: 'web-7', book: 'fleet', id: '123456789' });
+    expect(ended).toHaveBeenCalledOnce();
+    expect(await tickets.refresh()).toBeNull();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it.each(['regular', 'guest'])('excludes failed nodes on the %s page and bounds retries independently of ping', async (kind) => {
     const cfg = kind === 'guest' ? share() : page();
     const tickets = new PageTickets(cfg, vi.fn());

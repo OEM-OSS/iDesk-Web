@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AddressBook;
 use App\Models\AddressBookEntry;
 use App\Models\AddressBookRule;
+use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Tag;
 use App\Models\User;
@@ -58,7 +59,9 @@ class AddressBookController extends Controller
                 'owner' => $row['book']->owner?->username ?? '',
                 'note' => (string) $row['book']->note,
                 'rule' => $row['rule'],
-            ])->all(),
+                'authorization_version' => 1,
+                'can_attach' => ! $row['book']->default_password_enc || $row['rights']['can_manage_credential'],
+            ] + $row['rights'])->all(),
         ]);
     }
 
@@ -104,8 +107,8 @@ class AddressBookController extends Controller
             return $book;
         }
 
-        $id = (string) $request->input('id', '');
-        if ($id === '') {
+        $id = trim(DeviceId::fromInput($request->input('id')));
+        if ($id === '' || strlen($id) > 255) {
             return response()->json(['error' => 'id is required']);
         }
 
@@ -124,6 +127,12 @@ class AddressBookController extends Controller
                 ->where('rustdesk_id', $id)->value('alias') ?? '');
         }
 
+        abort_unless($book->canAttach($request->user()), 403);
+        $setPassword = ! $book->is_personal && $request->filled('password');
+        if ($setPassword) {
+            $book->assertCredentialManager($request->user());
+            $request->validate(['password' => ['string', 'max:255']]);
+        }
         $book->entries()->create([
             'rustdesk_id' => $id,
             'alias' => $alias,
@@ -132,11 +141,15 @@ class AddressBookController extends Controller
             'hostname' => (string) $request->input('hostname', ''),
             'platform' => (string) $request->input('platform', ''),
             'hash' => $book->is_personal ? (string) $request->input('hash', '') : null,
-            'password_enc' => ! $book->is_personal && $request->filled('password')
+            'password_enc' => $setPassword
                 ? Crypt::encryptString((string) $request->input('password'))
                 : null,
             'tag_ids' => $this->tagNamesToIds($book, (array) $request->input('tags', [])),
         ]);
+
+        if ($setPassword) {
+            $this->auditCredential($request, $book, $id);
+        }
 
         return response('', 200);
     }
@@ -170,12 +183,17 @@ class AddressBookController extends Controller
             $updates['hash'] = (string) $request->input('hash');
         }
         if ($request->has('password') && ! $book->is_personal) {
+            $book->assertCredentialManager($request->user());
+            $request->validate(['password' => ['nullable', 'string', 'max:255']]);
             // As in the admin API, clearing the override restores the book default.
             $password = (string) $request->input('password');
             $updates['password_enc'] = $password === '' ? null : Crypt::encryptString($password);
         }
 
         $entry->update($updates);
+        if (array_key_exists('password_enc', $updates)) {
+            $this->auditCredential($request, $book, $entry->rustdesk_id);
+        }
 
         return response('', 200);
     }
@@ -190,7 +208,8 @@ class AddressBookController extends Controller
 
         $ids = array_filter(array_map('strval', (array) $request->json()->all()));
         if ($ids !== []) {
-            $book->entries()->whereIn('rustdesk_id', $ids)->delete();
+            $rows = $book->entries()->whereIn('rustdesk_id', $ids)->pluck('id')->all();
+            $book->removeEntries($request->user(), $rows);
         }
 
         return response('', 200);
@@ -469,7 +488,9 @@ class AddressBookController extends Controller
             ->with(['owner', 'rules'])
             ->get()
             ->map(function (AddressBook $book) use ($user, $groupIds) {
-                return ['book' => $book, 'rule' => $this->ruleFor($book, $user, $groupIds)];
+                $rights = $book->rightsFor($user, $groupIds);
+
+                return ['book' => $book, 'rule' => $rights['permission'], 'rights' => $rights];
             })
             ->filter(fn (array $row) => $row['rule'] > 0)
             ->sortBy(fn (array $row) => $row['book']->name)
@@ -495,7 +516,8 @@ class AddressBookController extends Controller
             return response()->json(['error' => 'Address book not found']);
         }
 
-        if ($this->ruleFor($book, $request->user()) < $required) {
+        if (($book->is_personal && (int) $book->owner_user_id !== (int) $request->user()->id)
+            || $this->ruleFor($book, $request->user()) < $required) {
             return response()->json(['error' => 'Permission denied']);
         }
 
@@ -536,10 +558,17 @@ class AddressBookController extends Controller
 
         if ($book->is_personal) {
             $peer['hash'] = (string) $e->hash;
-        } elseif (($credential = $e->sharedPassword($book)) !== null) {
-            $peer['password'] = $credential['password'];
+        } else {
+            // A display marker only. Never return a reusable secret, including to the owner.
+            $peer['has_credential'] = $e->password_enc !== null || $book->default_password_enc !== null;
         }
 
         return $peer;
+    }
+
+    private function auditCredential(Request $request, AddressBook $book, string $id): void
+    {
+        ConsoleAudit::record('address-book.credential-update', 'Changed credential for entry '.$id.' in book '.$book->id,
+            'address_book', $book->guid, $request->user());
     }
 }

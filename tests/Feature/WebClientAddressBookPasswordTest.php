@@ -3,6 +3,7 @@
 use App\Models\AddressBook;
 use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
+use App\Models\Device;
 use App\Models\User;
 use App\Models\UserGroup;
 use Illuminate\Encryption\Encrypter;
@@ -45,31 +46,41 @@ function askPassword(User $user, array $body = []): TestResponse
     return test()->actingAs($user)->postJson('/webclient/address-book-password', $body + [
         'id' => AB_PEER,
         'salt' => AB_SALT,
+        'challenge' => 'chal-2',
     ]);
 }
 
 beforeEach(function () {
     $this->owner = abUser(admin: true);
+    Device::create(['rustdesk_id' => AB_PEER, 'uuid' => 'registered-peer']);
 });
 
-it('returns h1 for the device salt, never the password', function () {
+function abProof(string $password, string $salt = AB_SALT): string
+{
+    return hash('sha256', hash('sha256', $password.$salt, true).'chal-2');
+}
+
+it('answers a challenge without returning the password or a reusable hash', function () {
     escrowBook($this->owner);
 
     $response = askPassword($this->owner)
         ->assertOk()
-        ->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.AB_SALT)]);
+        ->assertExactJson(['proof' => abProof(AB_PASSWORD)]);
 
-    expect($response->getContent())->not->toContain(AB_PASSWORD);
+    expect($response->getContent())->not->toContain(AB_PASSWORD)
+        ->and($response->getContent())->not->toContain(hash('sha256', AB_PASSWORD.AB_SALT));
+    $response->assertJsonMissingPath('hash');
+    askPassword($this->owner, ['challenge' => 'other'])->assertOk()->assertJsonMissing(['proof' => $response->json('proof')]);
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 });
 
 // Fixed vector shared with webclient/src/core/session.address-book.test.ts: the
-// console's h1 and the web client's computeLoginH1() must agree byte for byte.
-it('matches the web client h1 for a fixed vector', function () {
+// The final login bytes match the result of typing the password directly.
+it('matches the web client response for a fixed vector', function () {
     escrowBook($this->owner);
 
     askPassword($this->owner)->assertOk()
-        ->assertExactJson(['hash' => 'a3359ea34ba87a32d2701ea1eec9b1873ba1f634c2880715e1ad40a37dbe182a']);
+        ->assertExactJson(['proof' => 'd650dada78a542a115d1fdb8094819d8fecfa0b79f78e58e057ee67aee88a2ec']);
 });
 
 it('gives a different hash for a different salt', function () {
@@ -77,17 +88,18 @@ it('gives a different hash for a different salt', function () {
 
     askPassword($this->owner, ['salt' => 'OtherSalt'])
         ->assertOk()
-        ->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.'OtherSalt')]);
+        ->assertExactJson(['proof' => abProof(AB_PASSWORD, 'OtherSalt')]);
 });
 
-it('serves a user with read access through a group rule', function () {
+it('serves a user with explicit credential access through a group rule', function () {
     $book = escrowBook($this->owner);
     $member = abUser();
     $group = UserGroup::create(['name' => 'Technicians']);
     $member->groups()->attach($group->id);
-    $book->rules()->create(['subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ]);
+    $book->rules()->create(['subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+        'can_connect' => true, 'can_use_credential' => true]);
 
-    askPassword($member)->assertOk()->assertJsonPath('hash', hash('sha256', AB_PASSWORD.AB_SALT));
+    askPassword($member)->assertOk()->assertJsonPath('proof', abProof(AB_PASSWORD));
 });
 
 it('refuses a user without access to the book', function () {
@@ -105,7 +117,7 @@ it('uses the owner\'s own personal-book hash', function () {
         'hash' => base64_encode($h1),
     ]);
 
-    askPassword($user)->assertOk()->assertExactJson(['hash' => bin2hex($h1)]);
+    askPassword($user)->assertOk()->assertExactJson(['proof' => hash('sha256', $h1.'chal-2')]);
 });
 
 it('never hands out another user\'s personal-book hash, even to an admin', function () {
@@ -121,23 +133,25 @@ it('never hands out another user\'s personal-book hash, even to an admin', funct
 it('prefers a shared escrowed password over a personal hash', function () {
     $user = abUser();
     $book = escrowBook($this->owner);
-    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ,
+        'can_connect' => true, 'can_use_credential' => true]);
     AddressBook::personalFor($user)->entries()->create([
         'rustdesk_id' => AB_PEER,
         'hash' => base64_encode(random_bytes(32)),
     ]);
 
-    askPassword($user)->assertOk()->assertJsonPath('hash', hash('sha256', AB_PASSWORD.AB_SALT));
+    askPassword($user)->assertOk()->assertJsonPath('proof', abProof(AB_PASSWORD));
 });
 
 it('skips a blank shared password for the user\'s own personal hash', function () {
     $user = abUser();
     $book = escrowBook($this->owner, password: '');
-    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ,
+        'can_connect' => true, 'can_use_credential' => true]);
     $h1 = hash('sha256', 'personal-pw'.AB_SALT, true);
     AddressBook::personalFor($user)->entries()->create(['rustdesk_id' => AB_PEER, 'hash' => base64_encode($h1)]);
 
-    askPassword($user)->assertOk()->assertExactJson(['hash' => bin2hex($h1)]);
+    askPassword($user)->assertOk()->assertExactJson(['proof' => hash('sha256', $h1.'chal-2')]);
 });
 
 it('skips an undecryptable shared password for the next shared book', function () {
@@ -146,7 +160,7 @@ it('skips an undecryptable shared password for the next shared book', function (
     $stale->entries()->update(['password_enc' => (new Encrypter(random_bytes(32), 'AES-256-CBC'))->encryptString('old')]);
     escrowBook($this->owner, name: 'Current');
 
-    askPassword($this->owner)->assertOk()->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.AB_SALT)]);
+    askPassword($this->owner)->assertOk()->assertExactJson(['proof' => abProof(AB_PASSWORD)]);
     expect(ConsoleAudit::where('action', 'address-book.password-use')->sole()->summary)->toContain('Current');
 });
 
@@ -188,8 +202,10 @@ it('is not reachable signed out or with GET', function () {
         ->assertMethodNotAllowed();
 });
 
-it('validates the salt', function () {
+it('validates the salt and challenge', function () {
     escrowBook($this->owner);
+    askPassword($this->owner, ['challenge' => ''])->assertUnprocessable();
+    askPassword($this->owner, ['challenge' => str_repeat('x', 129)])->assertUnprocessable();
 
     askPassword($this->owner, ['salt' => ''])->assertUnprocessable();
     askPassword($this->owner, ['salt' => str_repeat('a', 129)])->assertUnprocessable();
@@ -231,9 +247,10 @@ function defaultPasswordBook(User $owner, string $default, string $name = 'Site'
 it('uses the book\'s default password for an entry without its own', function () {
     $user = abUser();
     $book = defaultPasswordBook($this->owner, 'Book-Default-1');
-    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $user->id, 'permission' => AddressBookRule::PERM_READ,
+        'can_connect' => true, 'can_use_credential' => true]);
 
-    askPassword($user)->assertOk()->assertExactJson(['hash' => hash('sha256', 'Book-Default-1'.AB_SALT)]);
+    askPassword($user)->assertOk()->assertExactJson(['proof' => abProof('Book-Default-1')]);
     $this->actingAs($user)->get('/webclient?id='.AB_PEER)->assertOk()->assertSee('"available":true', false);
     expect(ConsoleAudit::where('action', 'address-book.password-use')->sole()->summary)->toContain('Site');
 });
@@ -248,10 +265,11 @@ it('uses a legacy empty override as a default only for authorized readers', func
     $book = defaultPasswordBook($this->owner, 'Book-Default-1');
     $book->entries()->update(['password_enc' => Crypt::encryptString('')]);
     $reader = abUser();
-    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $reader->id, 'permission' => AddressBookRule::PERM_READ]);
+    $book->rules()->create(['subject_type' => 'user', 'subject_id' => $reader->id, 'permission' => AddressBookRule::PERM_READ,
+        'can_connect' => true, 'can_use_credential' => true]);
 
     askPassword(abUser())->assertNotFound()->assertJsonMissingPath('hash');
-    askPassword($reader)->assertOk()->assertExactJson(['hash' => hash('sha256', 'Book-Default-1'.AB_SALT)]);
+    askPassword($reader)->assertOk()->assertExactJson(['proof' => abProof('Book-Default-1')]);
     expect(ConsoleAudit::where('action', 'address-book.password-use')->sole()->user_id)->toBe($reader->id);
 });
 
@@ -269,14 +287,14 @@ it('ranks a legacy empty override below a later explicit password', function () 
     $book->entries()->update(['password_enc' => Crypt::encryptString('')]);
     escrowBook($this->owner);
 
-    askPassword($this->owner)->assertOk()->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.AB_SALT)]);
+    askPassword($this->owner)->assertOk()->assertExactJson(['proof' => abProof(AB_PASSWORD)]);
 });
 
 it('prefers an entry\'s own password over an older book\'s default', function () {
     defaultPasswordBook($this->owner, 'Book-Default-1');
     escrowBook($this->owner);
 
-    askPassword($this->owner)->assertOk()->assertExactJson(['hash' => hash('sha256', AB_PASSWORD.AB_SALT)]);
+    askPassword($this->owner)->assertOk()->assertExactJson(['proof' => abProof(AB_PASSWORD)]);
 });
 
 it('prefers a book\'s default password over a personal hash', function () {
@@ -286,5 +304,5 @@ it('prefers a book\'s default password over a personal hash', function () {
         'hash' => base64_encode(random_bytes(32)),
     ]);
 
-    askPassword($this->owner)->assertOk()->assertExactJson(['hash' => hash('sha256', 'Book-Default-1'.AB_SALT)]);
+    askPassword($this->owner)->assertOk()->assertExactJson(['proof' => abProof('Book-Default-1')]);
 });

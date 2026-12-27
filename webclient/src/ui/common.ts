@@ -15,7 +15,8 @@ export type RdGlobalConfig = RelayRoute & {
   /** Console-signed ticket for the ID server, empty when the server link is off. */
   signalToken?: string;
   /** Same-origin console endpoint checked before opening each new connection. */
-  ticketRefresh?: { url: string; csrfToken: string };
+  accountUid?: string;
+  ticketRefresh?: { url: string; csrfToken: string; book?: string | null };
   /** Console version, injected per request — see OVERLAY_VERSION. */
   version?: string;
   workerUrl?: string;
@@ -30,7 +31,7 @@ export type RdGlobalConfig = RelayRoute & {
    * the console has it off. `available`: the page's own device has an entry,
    * so the page may connect without asking.
    */
-  addressBook?: { url: string; csrfToken: string; available: boolean } | null;
+  addressBook?: { url: string; csrfToken: string; available: boolean; book?: string | null } | null;
 };
 
 export type ShareInfo = {
@@ -146,7 +147,7 @@ export function cursorCss(pngDataUrl: string, hotx: number, hoty: number): strin
   return `url("${pngDataUrl}") ${x} ${y}, auto`;
 }
 
-type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share'>;
+type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share' | 'accountUid' | 'ticketRefresh'>;
 
 // A saved login hash or persistent terminal belongs to one signed-in viewer on
 // one server. Old device-only keys have no owner, so never fall back to them.
@@ -155,15 +156,16 @@ export function peerStorageKey(
   cfg: StorageIdentity | undefined,
   peerId: string,
 ): string | null {
-  if (!cfg || cfg.share || !/^web-[1-9][0-9]*$/.test(cfg.myId) || !peerId) return null;
+  if (!cfg || cfg.share || cfg.ticketRefresh?.book || !/^web-[1-9][0-9]*$/.test(cfg.myId) || !peerId) return null;
   const serverKey = cfg.serverKeyB64?.trim().replace(/=$/, '');
   if (!serverKey || !/^[A-Za-z0-9+/]{43}$/.test(serverKey)) return null;
-  return `idesk.${kind}.v1.${cfg.myId}.${serverKey}.${peerId}`;
+  const owner = cfg.accountUid ? `v2.${cfg.accountUid}` : `v1.${cfg.myId}`;
+  return `idesk.${kind}.${owner}.${serverKey}.${peerId}`;
 }
 
 /** The page's device has an address-book password the user may sign in with. */
 export function addressBookReady(g: RdGlobalConfig | undefined, peerId: string): boolean {
-  return !!g?.addressBook?.available && !!peerId && normalizePeerId(g.peerId ?? '') === peerId;
+  return !g?.share && !!g?.addressBook?.available && !!peerId && normalizePeerId(g.peerId ?? '') === peerId;
 }
 
 export function loadSavedHash(cfg: StorageIdentity | undefined, peerId: string): string | null {
@@ -220,8 +222,10 @@ export function buildSessionConfig(
   // the page's own device when the console already said it has no entry, so
   // that login goes straight to the empty password, as before.
   const knownEmpty = !!g.addressBook && !g.addressBook.available && normalizePeerId(g.peerId ?? '') === peerId;
-  const addressBook = useAddressBook && !password && !savedHashHex && g.addressBook && !knownEmpty
-    ? { url: g.addressBook.url, csrfToken: g.addressBook.csrfToken }
+  const book = g.addressBook?.book;
+  const sameTarget = !book || normalizePeerId(g.peerId ?? '') === peerId;
+  const addressBook = useAddressBook && !g.share && sameTarget && !password && !savedHashHex && g.addressBook && !knownEmpty
+    ? { url: g.addressBook.url, csrfToken: g.addressBook.csrfToken, ...(book ? { book } : {}) }
     : undefined;
   return {
     peerId,

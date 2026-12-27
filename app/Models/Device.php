@@ -81,9 +81,18 @@ class Device extends Model
      */
     protected static function booted(): void
     {
-        static::created(fn (Device $device) => Strategy::syncResolvedFor($device));
+        static::created(function (Device $device) {
+            Strategy::syncResolvedFor($device);
+            AddressBookEntry::registerDevice($device);
+        });
 
         static::updated(function (Device $device) {
+            $previous = (string) $device->getOriginal('uuid');
+            if ($device->wasChanged('rustdesk_id') || ($device->wasChanged('uuid') && $previous !== ''
+                && ! \App\Support\DeviceUuid::matches($previous, (string) $device->uuid))) {
+                AddressBookEntry::where('device_id', $device->id)->update(['device_id' => null, 'device_linked' => true]);
+                AddressBookEntry::registerDevice($device);
+            }
             if ($device->wasChanged(['user_id', 'device_group_id'])) {
                 Strategy::syncResolvedFor($device);
             }

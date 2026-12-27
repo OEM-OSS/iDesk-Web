@@ -6,6 +6,21 @@
         $isSuperAdmin = auth()->user()?->is_admin;
     @endphp
 
+    @if ($isSuperAdmin && $staffResult !== null)
+        <div class="alert alert-success" role="status">
+            {{ __('users.staff_changed', ['devices' => $staffResult['devices'], 'books' => $staffResult['books']]) }}
+            @if ($staffResult['offboarded'])
+                {{ __('users.staff_revoked') }}
+            @endif
+            @if ($rotateBooks->isNotEmpty())
+                <div class="mt-2">{{ __('users.staff_rotate', ['count' => $rotateBooks->count()]) }}</div>
+                @foreach ($rotateBooks as $affectedBook)
+                    <a class="alert-link me-3" href="{{ route('address-books', ['selectedBookId' => $affectedBook->id]) }}">{{ $affectedBook->name }}</a>
+                @endforeach
+            @endif
+        </div>
+    @endif
+
     <div class="card">
 
             {{-- Toolbar --}}
@@ -107,6 +122,9 @@
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="edit({{ $user->id }})">{{ __('common.edit') }}</a>
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
+                                @if ($isSuperAdmin && $user->id !== auth()->id())
+                                    <button type="button" class="btn btn-sm btn-link me-2 p-0" wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
+                                @endif
                                 @if ($user->id === auth()->id())
                                     <span class="text-muted me-2" title="{{ __('users.you_cannot_disable_your_own') }}" style="cursor:not-allowed;">
                                         {{ $user->is_active ? __('users.disable') : __('users.enable') }}
@@ -197,6 +215,9 @@
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}" wire:click="edit({{ $user->id }})"><i class="ri-pencil-line"></i></a>
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
+                                @if ($isSuperAdmin && $user->id !== auth()->id())
+                                    <button type="button" class="btn btn-sm btn-link me-2 p-0" wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
+                                @endif
                                 @unless ($user->id === auth()->id())
                                     @if ($user->isSsoPending())
                                         <a href="javascript:void(0);" class="rd-iconbtn text-success" title="{{ __('users.approve') }}"
@@ -243,6 +264,40 @@
                 {{ $users->links() }}
             </div>
     </div>
+
+    @if ($isSuperAdmin && $staff)
+        <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="staff-title">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <form class="modal-content" wire:submit="applyHandover" wire:confirm="{{ __('users.staff_confirm') }}">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="staff-title">{{ __('users.staff_target', ['user' => $staff->username]) }}</h5>
+                        <button type="button" class="btn-close" wire:click="closeHandover" aria-label="{{ __('common.close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <label class="form-label" for="staff-owner">{{ __('users.staff_successor') }}</label>
+                        <select class="form-select @error('successor_id') is-invalid @enderror" id="staff-owner" wire:model="successor_id">
+                            <option value="">{{ __('users.staff_no_transfer') }}</option>
+                            @foreach ($successors as $next)
+                                <option value="{{ $next->id }}">{{ $next->username }}</option>
+                            @endforeach
+                        </select>
+                        @error('successor_id') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                        <div class="form-text">{{ __('users.staff_transfer_help') }}</div>
+                        <div class="form-check mt-4">
+                            <input class="form-check-input" id="staff-revoke" type="checkbox" wire:model="offboard">
+                            <label class="form-check-label text-danger fw-semibold" for="staff-revoke">{{ __('users.staff_revoke') }}</label>
+                        </div>
+                        <div class="form-text">{{ __('users.staff_revoke_help') }}</div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light" wire:click="closeHandover">{{ __('common.cancel') }}</button>
+                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled">{{ __('users.staff_apply') }}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <div class="modal-backdrop fade show"></div>
+    @endif
 
     {{-- Create / Edit modal (plain Bootstrap markup, toggled by Livewire) --}}
     @if ($showModal)

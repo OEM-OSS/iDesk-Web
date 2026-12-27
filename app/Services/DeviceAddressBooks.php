@@ -41,7 +41,8 @@ class DeviceAddressBooks
             ->orderByDesc('is_personal')
             ->orderBy('name')
             ->get()
-            ->filter(fn (AddressBook $b) => $b->permissionFor($user, $groupIds) >= AddressBookRule::PERM_READ_WRITE)
+            ->filter(fn (AddressBook $b) => $b->permissionFor($user, $groupIds) >= AddressBookRule::PERM_READ_WRITE
+                && $b->canAttach($user, $groupIds))
             ->values();
     }
 
@@ -113,8 +114,15 @@ class DeviceAddressBooks
                 continue;
             }
 
-            AddressBookEntry::whereIn('id', $entries->pluck('id'))->delete();
-            $count = $entries->count();
+            $deleting = AddressBookEntry::whereIn('id', $entries->pluck('id'));
+            if (! $book->is_personal && ! $book->rightsFor($actor, $groupIds)['can_manage_credential']) {
+                $deleting->whereNull('password_enc');
+            }
+            $count = $deleting->delete();
+            $result['kept'] += $entries->count() - $count;
+            if ($count === 0) {
+                continue;
+            }
             $result['removed'] += $count;
             $result['books']++;
 

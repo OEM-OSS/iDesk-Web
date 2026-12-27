@@ -305,7 +305,8 @@ class DeviceDetail extends Component
         $book = AddressBook::with('rules')->findOrFail($bookId);
         abort_unless(DeviceAddressBooks::canWrite(auth()->user(), $book), 403);
 
-        $removed = $book->entries()->where('rustdesk_id', $device->rustdesk_id)->delete();
+        $ids = $book->entries()->where('rustdesk_id', $device->rustdesk_id)->pluck('id')->all();
+        $removed = $book->removeEntries(auth()->user(), $ids);
         if ($removed > 0) {
             ConsoleAudit::record(
                 'address-book.peer-delete',

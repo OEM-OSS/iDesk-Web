@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'staff_changes' => '交接与离职',
+    'staff_target' => '处理 :user 的资产与权限',
+    'staff_successor' => '接任负责人',
+    'staff_no_transfer' => '暂不移交，保留现有归属',
+    'staff_transfer_help' => '选定接任人后，名下所有设备（含回收站）和共享地址簿将整体移交。个人簿与其他成员关系保持独立。',
+    'staff_revoke' => '停用此账号并撤销访问',
+    'staff_revoke_help' => '注销客户端和网页登录，撤销管理令牌、分享链接、角色、团队成员关系和个人共享规则。已建立的远控会话可能仍在运行。',
+    'staff_confirm' => '确认执行所选的归属与访问权限变更吗？',
+    'staff_apply' => '确认执行',
+    'staff_changed' => '已移交 :devices 台设备和 :books 本共享地址簿。',
+    'staff_revoked' => '账号已停用，相关访问已撤销。',
+    'staff_rotate' => '请检查以下 :count 本地址簿。先在被控设备上修改密码，再同步更新簿内默认密码和条目密码。',
+    'invalid_successor' => '请选择另一位已启用、已获批的接任人，或勾选停用并撤销访问。',
     '2fa_enabled' => '已启用 2FA',
     'add_user' => '添加用户',
     'admin' => '管理员',

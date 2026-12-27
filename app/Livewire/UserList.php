@@ -3,14 +3,17 @@
 namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
+use App\Models\AddressBook;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DeviceOwnership;
+use App\Services\StaffHandover;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -72,6 +75,16 @@ class UserList extends Component
     public array $assignDeviceIds = [];
 
     /** The Users screen needs "View"; every mutator below re-checks "Manage". */
+    #[Locked]
+    public ?int $staffId = null;
+
+    public ?int $successor_id = null;
+
+    public bool $offboard = false;
+
+    #[Locked]
+    public ?array $staffResult = null;
+
     public function mount(): void
     {
         $this->authorizeConsole('user', 'r');
@@ -365,6 +378,27 @@ class UserList extends Component
         $user->revokeAllAccess();
     }
 
+    public function openHandover(int $id): void
+    {
+        abort_unless(auth()->user()?->is_admin && $id !== auth()->id(), 403);
+        $this->closeHandover();
+        $this->staffResult = null;
+        $this->staffId = User::findOrFail($id)->id;
+    }
+
+    public function closeHandover(): void
+    {
+        $this->reset('staffId', 'successor_id', 'offboard');
+        $this->resetValidation();
+    }
+
+    public function applyHandover(): void
+    {
+        abort_unless(auth()->user()?->is_admin && $this->staffId !== null, 403);
+        $this->staffResult = StaffHandover::run(auth()->user(), $this->staffId, $this->successor_id, $this->offboard);
+        $this->closeHandover();
+    }
+
     public function deleteUser(int $id): void
     {
         $this->authorizeConsole('user', 'rw');
@@ -497,7 +531,16 @@ class UserList extends Component
                 ->get(['id', 'rustdesk_id', 'alias', 'hostname', 'user_id']);
         }
 
+        $admin = (bool) auth()->user()?->is_admin;
+        $staff = $admin && $this->staffId ? User::find($this->staffId) : null;
+        $rotate = $admin ? ($this->staffResult['rotate_book_ids'] ?? []) : [];
+
         return view('livewire.user-list', [
+            'staff' => $staff,
+            'successors' => $staff ? User::query()->where('id', '!=', $staff->id)->where('is_active', true)
+                ->where(fn ($q) => $q->whereNull('oidc_status')->orWhere('oidc_status', '!=', 'pending'))
+                ->orderBy('username')->get(['id', 'username']) : collect(),
+            'rotateBooks' => $rotate ? AddressBook::whereIntegerInRaw('id', $rotate)->orderBy('name')->get(['id', 'name']) : collect(),
             'users' => $users,
             'roles' => Role::orderBy('name')->get(),
             // The pickers offer only what save() would actually accept from this

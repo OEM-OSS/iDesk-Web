@@ -144,14 +144,15 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=7 \
+php artisan migrate:rollback --force --step=8 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
     --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
     --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
     --path=database/migrations/2026_12_27_000002_create_relay_node_credentials_table.php \
     --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php \
     --path=database/migrations/2026_12_28_000001_add_relay_health_settings.php \
-    --path=database/migrations/2026_12_28_000002_add_account_uid_to_users.php
+    --path=database/migrations/2026_12_28_000002_add_account_uid_to_users.php \
+    --path=database/migrations/2026_12_28_000003_link_address_books_and_add_capabilities.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');
@@ -159,6 +160,8 @@ $db->exec("DELETE FROM settings WHERE key LIKE 'relay_%'");
 if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name IN ('browser_session_version','account_uid')")->fetchColumn()
     || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='pending_server_restores'")->fetchColumn()
     || $db->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='relay_nodes'")->fetchColumn()
+    || $db->query("SELECT COUNT(*) FROM pragma_table_info('address_book_rules') WHERE name LIKE 'can_%'")->fetchColumn()
+    || $db->query("SELECT COUNT(*) FROM pragma_table_info('address_book_entries') WHERE name IN ('device_id','device_linked')")->fetchColumn()
     || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
     throw new RuntimeException('Unexpected pre-upgrade fixture.');
 }
@@ -179,6 +182,8 @@ $service = app(App\Services\Backups\BackupService::class);
 // change its selected columns to rowid and invalidate the next read.
 $users = static fn () => Illuminate\Support\Facades\DB::table('users');
 if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version') || ! $users()->value('account_uid')
+    || ! Illuminate\Support\Facades\Schema::hasColumns('address_book_rules', ['can_view','can_connect','can_use_credential','can_manage_credential','can_delegate'])
+    || ! Illuminate\Support\Facades\Schema::hasColumns('address_book_entries', ['device_id','device_linked'])
     || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
     throw new RuntimeException('Upgrade did not preserve the account and initialize its identity.');
 }

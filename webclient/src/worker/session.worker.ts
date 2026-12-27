@@ -35,7 +35,7 @@ import { VideoPipeline, mseH264Available, probeSupportedDecoding, type EncodedCa
 import { ForwardingVideoPipeline } from '../media/mse-video';
 import { cursorToDataUrl, decodeClipboardText, initZstd, zstdDecode } from '../input/clipboard-cursor';
 import { decodeTerminalOutput } from './terminal-output';
-import { fetchAddressBookHash } from './address-book';
+import { fetchAddressBookProof } from './address-book';
 import { setCatalog, tl } from '../i18n';
 
 // Decoded audio is outside the frozen SessionEvent union: the main thread
@@ -160,7 +160,7 @@ export interface WorkerDeps {
   cursorToPng?(c: CursorData): Promise<{ pngDataUrl: string; hotx: number; hoty: number }>;
   decodeClipboard?(c: Clipboard): string | null;
   /** Address-book sign-in: h1 hex for the device's salt, or null. */
-  fetchAddressBookHash?(signIn: AddressBookSignIn, peerId: string, salt: string): Promise<string | null>;
+  fetchAddressBookProof?(signIn: AddressBookSignIn, peerId: string, salt: string, challenge: string): Promise<string | null>;
 }
 
 function errMsg(e: unknown): string {
@@ -224,7 +224,7 @@ export class WorkerHost {
       },
       cursorToPng: (c) => cursorToDataUrl(c),
       decodeClipboard: (c) => decodeClipboardText(c),
-      fetchAddressBookHash: (signIn, peerId, salt) => fetchAddressBookHash(signIn, peerId, salt),
+      fetchAddressBookProof: (signIn, peerId, salt, challenge) => fetchAddressBookProof(signIn, peerId, salt, challenge),
       ...deps,
     };
   }
@@ -577,7 +577,7 @@ export class WorkerHost {
       const session = this.deps.createSession(config, {
         sendSignaling: (b) => this.ws1?.send(b),
         ...(addressBook
-          ? { addressBookHash: (salt: string) => this.deps.fetchAddressBookHash(addressBook, config.peerId, salt) }
+          ? { addressBookProof: (salt: string, challenge: string) => this.deps.fetchAddressBookProof(addressBook, config.peerId, salt, challenge) }
           : {}),
         sendRelay: (b) => {
           if (this.transport === 'webrtc') this.sendRtc(b);

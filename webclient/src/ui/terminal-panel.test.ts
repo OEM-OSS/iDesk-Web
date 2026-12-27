@@ -46,6 +46,7 @@ describe('terminal page mode (own login)', () => {
       onLive: vi.fn(),
       onTwoFactor: vi.fn(),
       onCredentials: vi.fn(),
+      onBookSignIn: vi.fn(),
       onLoginError: vi.fn(),
       onEnded: vi.fn(),
     } satisfies TerminalPageHooks;
@@ -121,13 +122,14 @@ describe('terminal page mode (own login)', () => {
   it('passes the password hash on so the page can save it', () => {
     const { panel, hooks } = pagePanel();
     panel.onEvent({ t: 'credentials', hashHex: 'ab'.repeat(32) });
-    expect(hooks.onCredentials).toHaveBeenCalledWith('ab'.repeat(32), undefined);
+    expect(hooks.onCredentials).toHaveBeenCalledWith('ab'.repeat(32));
   });
 
-  it('marks an address-book hash so the page does not save it', () => {
+  it('signals book use without a hash that a terminal could save', () => {
     const { panel, hooks } = pagePanel();
-    panel.onEvent({ t: 'credentials', hashHex: 'cd'.repeat(32), fromAddressBook: true });
-    expect(hooks.onCredentials).toHaveBeenCalledWith('cd'.repeat(32), true);
+    panel.onEvent({ t: 'bookSignIn' });
+    expect(hooks.onBookSignIn).toHaveBeenCalledOnce();
+    expect(hooks.onCredentials).not.toHaveBeenCalled();
   });
 
   it('refuses a device without the terminal feature instead of opening one', () => {

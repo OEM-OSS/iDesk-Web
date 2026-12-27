@@ -115,7 +115,7 @@ class AddressBook extends Model
      *   0 = no access
      *   PERM_READ (1)       = view only
      *   PERM_READ_WRITE (2) = manage entries (peers)
-     *   PERM_FULL (3)       = manage entries + tags + rules
+     *   PERM_FULL (3)       = manage entries + tags (rules need can_delegate)
      *
      * Owners (and admins) always have full control; personal books are private
      * to their owner. Callers evaluating many books may pass the user's group
@@ -125,43 +125,100 @@ class AddressBook extends Model
      */
     public function permissionFor(User $user, ?array $groupIds = null): int
     {
+        return $this->rightsFor($user, $groupIds)['permission'];
+    }
+
+    /** Evaluate all independent sources. No numeric tier implies credential access. */
+    public function rightsFor(User $user, ?array $groupIds = null): array
+    {
+        $none = ['permission' => 0] + array_fill_keys(AddressBookRule::CAPABILITIES, false);
+        if ($user->is_active === false || $user->isSsoPending()) {
+            return $none;
+        }
+        $owner = (int) $this->owner_user_id === (int) $user->id;
         if ($this->is_personal) {
-            if ($this->owner_user_id === $user->id) {
-                return AddressBookRule::PERM_FULL;
+            if (! $owner && (! $user->is_admin || ! $this->isOrphaned())) {
+                return $none;
             }
 
-            // An orphaned book — its owner was deleted before the cleanup in
-            // User::booted existed — has no privacy left to protect and, without
-            // this, no permission check anywhere can reach it. It stayed listed
-            // as "unknown" and could never be removed by anyone. Admins only:
-            // a live user's personal book remains private to them.
-            return $user->is_admin && $this->isOrphaned() ? AddressBookRule::PERM_FULL : 0;
+            // An orphan may be cleaned up, never signed into by the administrator.
+            return [
+                'permission' => AddressBookRule::PERM_FULL,
+                'can_view' => true,
+                'can_connect' => $owner,
+                'can_use_credential' => $owner,
+            ] + $none;
+        }
+        if ($owner || $user->is_admin) {
+            return ['permission' => AddressBookRule::PERM_FULL] + array_fill_keys(AddressBookRule::CAPABILITIES, true);
         }
 
-        if ($this->owner_user_id === $user->id || $user->is_admin) {
-            return AddressBookRule::PERM_FULL;
+        $groups = array_map('intval', $groupIds ?? $user->userGroupIds());
+        $rights = $none;
+        foreach ($this->rules as $rule) {
+            if (! $rule->can_view || ! in_array($rule->permission, [1, 2, 3], true)) {
+                continue;
+            }
+            $applies = match ($rule->subject_type) {
+                'everyone' => true,
+                'user' => (int) $rule->subject_id === (int) $user->id,
+                'group' => in_array((int) $rule->subject_id, $groups, true),
+                default => false,
+            };
+            if (! $applies) {
+                continue;
+            }
+            $rights['permission'] = max($rights['permission'], $rule->permission);
+            $rights['can_view'] = true;
+            $rights['can_connect'] = $rights['can_connect'] || $rule->can_connect;
+            $rights['can_use_credential'] = $rights['can_use_credential']
+                || ($rule->can_connect && $rule->can_use_credential);
+            $rights['can_manage_credential'] = $rights['can_manage_credential']
+                || ($rule->permission >= AddressBookRule::PERM_READ_WRITE && $rule->can_manage_credential);
+            $rights['can_delegate'] = $rights['can_delegate']
+                || ($rule->permission === AddressBookRule::PERM_FULL && $rule->can_delegate);
         }
 
-        $groupIds = array_map(
-            'intval',
-            $groupIds ?? $user->groups()->pluck('user_groups.id')->all(),
-        );
+        return $rights;
+    }
 
-        return (int) $this->rules
-            ->filter(function (AddressBookRule $rule) use ($user, $groupIds) {
-                return match ($rule->subject_type) {
-                    'everyone' => true,
-                    'user' => (int) $rule->subject_id === $user->id,
-                    'group' => in_array((int) $rule->subject_id, $groupIds, true),
-                    default => false,
-                };
-            })
-            ->max('permission');
+    /** Adding a target to a book with a default also assigns that credential. */
+    public function canAttach(User $user, ?array $groupIds = null): bool
+    {
+        return $this->is_personal || $this->default_password_enc === null
+            || $this->rightsFor($user, $groupIds)['can_manage_credential'];
+    }
+
+    /** Recheck the credential at DELETE time in case another editor just set it. */
+    public function removeEntries(User $user, array $ids): int
+    {
+        $entries = $this->entries()->whereIn('id', $ids);
+        if (! $this->is_personal && ! $this->rightsFor($user)['can_manage_credential']) {
+            abort_if((clone $entries)->whereNotNull('password_enc')->exists(), 403);
+            $entries->whereNull('password_enc');
+        }
+
+        return $entries->delete();
+    }
+
+    public function assertCredentialManager(User $user): void
+    {
+        abort_unless(! $this->is_personal && $this->rightsFor($user)['can_manage_credential'], 403);
+    }
+
+    public function assertCanDelete(User $user): void
+    {
+        if (! $this->is_personal) {
+            abort_unless($user->is_admin || (int) $this->owner_user_id === (int) $user->id, 403);
+        }
     }
 
     /** List only books with at least read access under permissionFor(). */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
+        if ($user->is_active === false || $user->isSsoPending()) {
+            return $query->whereRaw('1 = 0');
+        }
         if ($user->is_admin) {
             // A disabled account still owns its private book. Only a missing
             // owner makes the book available to an admin for cleanup.
@@ -178,7 +235,8 @@ class AddressBook extends Model
                 ->orWhere(fn (Builder $q) => $q
                     ->where('is_personal', false)
                     ->whereHas('rules', fn (Builder $r) => $r
-                        ->where('permission', '>=', AddressBookRule::PERM_READ)
+                        ->where('can_view', true)
+                        ->whereBetween('permission', [AddressBookRule::PERM_READ, AddressBookRule::PERM_FULL])
                         ->where(fn (Builder $subjects) => $subjects
                             ->where('subject_type', 'everyone')
                             ->orWhere(fn ($r) => $r->where('subject_type', 'user')->where('subject_id', $user->id))

@@ -49,10 +49,12 @@
             relayCandidates: @json($relayRoute['relay_candidates']),
             relayCandidateVersion: @json($relayRoute['relay_candidate_version']),
             myId: @json($myId),
+            accountUid: @json($accountUid ?? null),
             myName: @json($myName),
             signalToken: @json($signalToken ?? ''),
             ticketRefresh: {
                 url: @json(route('webclient.ticket', [], false)),
+                book: @json($bookGuid ?? null),
                 csrfToken: @json(csrf_token()),
             },
             webrtc: @json($webrtc ?? null),

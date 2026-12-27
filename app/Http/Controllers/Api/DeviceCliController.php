@@ -184,6 +184,9 @@ class DeviceCliController extends Controller
             if (! $book) {
                 return $this->message('Address book outside your scope.', 403);
             }
+            if ($request->filled('address_book_password')) {
+                $book->assertCredentialManager($actor);
+            }
         }
 
         // Match/upsert the device on the posting client's identity. `rustdesk_id`
@@ -287,6 +290,7 @@ class DeviceCliController extends Controller
             'rustdesk_id' => $device->rustdesk_id,
         ]);
 
+        abort_unless($entry->exists || $book->canAttach($request->attributes->get('api_token')->user), 403);
         $entry->hostname = $device->hostname;
         $entry->platform = $device->clientPlatform();
         $entry->username = $device->username;

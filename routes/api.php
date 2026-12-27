@@ -7,6 +7,7 @@ use App\Http\Controllers\AdminApi\DevicesController;
 use App\Http\Controllers\AdminApi\UserGroupsController;
 use App\Http\Controllers\AdminApi\UsersController;
 use App\Http\Controllers\Api\AddressBookController;
+use App\Http\Controllers\Api\BookConnectionController;
 use App\Http\Controllers\Api\AuditController;
 use App\Http\Controllers\Api\ClientAuthController;
 use App\Http\Controllers\Api\ClientOidcController;
@@ -81,6 +82,8 @@ Route::middleware('auth:client')->group(function () {
     Route::post('/ab/personal', [AddressBookController::class, 'personal']);
     Route::post('/ab/settings', [AddressBookController::class, 'settings']);
     Route::post('/ab/shared/profiles', [AddressBookController::class, 'sharedProfiles']);
+    Route::post('/ab/connect', [BookConnectionController::class, 'connect'])->middleware('throttle:60,1,book-connect');
+    Route::post('/ab/credential', [BookConnectionController::class, 'credential'])->middleware('throttle:60,1,book-credential');
     Route::post('/ab/peers', [AddressBookController::class, 'peers']);
     Route::post('/ab/tags/{guid}', [AddressBookController::class, 'tags']);
     Route::post('/ab/peer/add/{guid}', [AddressBookController::class, 'peerAdd']);
@@ -146,6 +149,8 @@ Route::middleware(['auth:api-token', 'throttle:120,1,admin-api'])
         Route::post('/users/{user}/enable', [UsersController::class, 'enable'])->middleware('api-token-can:user,rw');
         Route::post('/users/{user}/disable', [UsersController::class, 'disable'])->middleware('api-token-can:user,rw');
         Route::post('/users/{user}/force-logout', [UsersController::class, 'forceLogout'])->middleware('api-token-can:user,rw');
+        Route::post('/users/{user}/handover', [UsersController::class, 'handover'])->middleware('api-token-can:user,rw');
+        Route::post('/users/{user}/offboard', [UsersController::class, 'offboard'])->middleware('api-token-can:user,rw');
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])->middleware('api-token-can:user,rw');
 
         // Devices ------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 namespace App\Services\Backups;
 
+use App\Models\AddressBookEntry;
 use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
@@ -1141,6 +1142,7 @@ class BackupService
                         }
                     }
                     app(RelayNodeMigration::class)->restore(isset($sources['relay_nodes']), $oldVersion);
+                    AddressBookEntry::reconcileDevices();
                     User::revokeRestoredBrowserSessions();
                     $staged?->record();
                 });

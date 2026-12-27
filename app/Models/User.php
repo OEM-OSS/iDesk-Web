@@ -135,6 +135,7 @@ class User extends Authenticatable
         // rules, not ownership, so they keep working for everyone they were
         // shared with, and an admin can still manage them.
         static::deleting(function (User $user) {
+            AddressBookRule::where('subject_type', 'user')->where('subject_id', $user->id)->delete();
             AddressBook::where('owner_user_id', $user->id)
                 ->where('is_personal', true)
                 ->get()

@@ -779,7 +779,7 @@ it('does not leak an alias from a device the user cannot see', function () {
     expect(AddressBook::personalFor($user)->entries()->sole()->alias)->toBe('');
 });
 
-it('sends a shared book default password for entries without their own (#162)', function () {
+it('lists shared credential availability without passwords even for the owner (#162)', function () {
     $user = apiUser();
     $headers = bearerFor($user);
     $book = AddressBook::create([
@@ -791,8 +791,14 @@ it('sends a shared book default password for entries without their own (#162)', 
 
     $data = collect($this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)->assertOk()->json('data'))->keyBy('id');
 
-    expect($data['111']['password'])->toBe('shop-default')
-        ->and($data['222']['password'])->toBe('own')
+    expect($data['111']['has_credential'])->toBeTrue()
+        ->and($data['222']['has_credential'])->toBeTrue()
+        ->and($data['111'])->not->toHaveKey('password')
+        ->and($data['222'])->not->toHaveKey('password')
+        ->and($data['111'])->not->toHaveKey('hash')
+        ->and($data['222'])->not->toHaveKey('hash')
+        ->and($book->entries()->first()->sharedPassword($book)['password'])->toBe('shop-default')
+        ->and($book->entries()->orderByDesc('id')->first()->sharedPassword($book)['password'])->toBe('own')
         ->and($book->toArray())->not->toHaveKey('default_password_enc');
 });
 
@@ -813,7 +819,9 @@ it('preserves an omitted shared password and restores inheritance when explicitl
 
         $this->putJson($url, ['id' => '111', 'password' => $empty], $headers)->assertOk()->assertContent('');
         expect($peer->fresh()->password_enc)->toBeNull();
-        $this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)->assertJsonPath('data.0.password', 'default');
+        expect($peer->fresh()->sharedPassword($book)['password'])->toBe('default');
+        $this->postJson("/api/ab/peers?ab={$book->guid}", [], $headers)
+            ->assertJsonMissingPath('data.0.password')->assertJsonPath('data.0.has_credential', true);
     }
 });
 
@@ -830,6 +838,8 @@ it('inherits only a successfully decrypted legacy empty override without rewriti
     $book->entries()->create(['rustdesk_id' => '222', 'password_enc' => 'damaged']);
 
     $this->postJson("/api/ab/peers?ab={$book->guid}", [], bearerFor($reader))
-        ->assertOk()->assertJsonPath('data.0.password', 'fleet-default')->assertJsonMissingPath('data.1.password');
+        ->assertOk()->assertJsonMissingPath('data.0.password')->assertJsonMissingPath('data.1.password');
+    expect($peer->sharedPassword($book)['password'])->toBe('fleet-default')
+        ->and($book->entries()->where('rustdesk_id', '222')->first()->sharedPassword($book))->toBeNull();
     expect($peer->fresh()->password_enc)->toBe($blank);
 });

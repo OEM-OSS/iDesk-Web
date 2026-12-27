@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Services\BookAccess;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Services\WebClientAddressBookPassword;
@@ -32,6 +33,13 @@ class WebClientPageController extends Controller
         );
 
         $peerId = (string) $request->query('id', '');
+        $guid = $request->query('book');
+        $target = (string) preg_replace('/\s+/', '', $peerId);
+        if ($guid !== null) {
+            abort_unless($user->consoleAllows('address_book') && is_string($guid) && strlen($guid) <= 64, 403);
+            [$entry] = BookAccess::connection($user, $guid, $target);
+            BookAccess::record($user, $entry, 'web');
+        }
 
         // Address-book sign-in (WebClientAddressBookPassword): the page learns
         // only where to ask and whether this device has a usable entry, so it
@@ -39,7 +47,8 @@ class WebClientPageController extends Controller
         $addressBook = WebClientAddressBookPassword::enabled() ? [
             'url' => route('webclient.address-book-password', [], false),
             'csrfToken' => csrf_token(),
-            'available' => WebClientAddressBookPassword::entryFor($user, (string) preg_replace('/\s+/', '', $peerId)) !== null,
+            'available' => WebClientAddressBookPassword::entryFor($user, $target, $guid) !== null,
+            'book' => $guid,
         ] : null;
 
         return view('webclient', [
@@ -49,6 +58,7 @@ class WebClientPageController extends Controller
             'wsIdUrl' => $wsIdUrl,
             'relayRoute' => self::relayRoute($request),
             'myId' => 'web-'.$user->id,
+            'accountUid' => $user->account_uid,
             'myName' => $user->name ?: ($user->username ?? config('app.name', 'iDesk')),
             // Lets the ID server tell this page from an unknown device when
             // only approved devices may connect (docs/server-link.md).
@@ -56,6 +66,7 @@ class WebClientPageController extends Controller
             // RustDesk 1.5 WebRTC: null when the console has it off.
             'webrtc' => IceServers::forWebClient(),
             'addressBook' => $addressBook,
+            'bookGuid' => $guid,
         ]);
     }
 
@@ -64,6 +75,13 @@ class WebClientPageController extends Controller
     {
         $user = $request->user();
         abort_unless($user && $user->is_active && $request->input('my_id') === 'web-'.$user->id, 403);
+
+        if ($request->has('book')) {
+            $data = $request->validate(['book' => ['required', 'uuid'], 'id' => ['required', 'string', 'max:100']]);
+            $current = $user->fresh();
+            abort_unless($current?->consoleAllows('address_book'), 403);
+            BookAccess::connection($current, $data['book'], $data['id']);
+        }
 
         return response()->json(['signal_token' => ServerLink::webTicket($user)] + self::relayRoute($request))
             ->header('Cache-Control', 'no-store');

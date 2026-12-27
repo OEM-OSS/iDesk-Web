@@ -367,6 +367,10 @@ it('requires authority over every shared book when a delegate changes group memb
 
     $this->postJson($url, $body, $headers)->assertForbidden();
     $grant->update(['permission' => AddressBookRule::PERM_FULL]);
+    $this->postJson($url, $body, $headers)->assertForbidden();
+    $adminGroupOnly = apiHeaders(apiTokenPlain(['group' => 'rw']));
+    $this->postJson($url, $body, $adminGroupOnly)->assertForbidden();
+    $grant->update(['can_delegate' => true]);
     $this->postJson($url, $body, $limited)->assertForbidden();
     expect($member->userGroupIds())->toBe([]);
     $this->postJson($url, $body, $headers)->assertOk();

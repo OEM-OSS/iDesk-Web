@@ -10,11 +10,8 @@ import type { SupportedDecoding_PreferCodec } from '../gen/message';
 // LoginRequest so the peer starts the session with them (issue #92). Absent
 // fields leave the peer's own default in place.
 export type InitialSessionOptions = { imageQuality?:number; customImageQuality?:number; customFps?:number; preferCodec?:SupportedDecoding_PreferCodec; showRemoteCursor?:boolean; followRemoteCursor?:boolean; followRemoteWindow?:boolean; disableClipboard?:boolean; disableAudio?:boolean };
-// Sign-in with a password from an address book the user can read: on the
-// device's login challenge the worker POSTs the salt to `url` (same origin,
-// console session cookie + this CSRF token) and gets h1 back. Only set when
-// there is neither a typed password nor a saved/session hash.
-export type AddressBookSignIn = { url:string; csrfToken:string };
+// The console answers the login challenge. It never exports h1 to the worker.
+export type AddressBookSignIn = { url:string; csrfToken:string; book?:string };
 export type RelayCandidate = { uid: string; relay_server: string; ws_url: string };
 export type RelaySample = [uid: string, rttMs: number, reachable: boolean, ageMs: number];
 export type RelayRoute = {
@@ -66,9 +63,9 @@ export type SessionEvent =                       // worker -> main
   // Fallback video: raw H.264 Annex B forwarded for main-thread MSE playback.
   // Only emitted when WebCodecs is unavailable (insecure origin).
   | { t:'h264'; data:Uint8Array; key:boolean }
-  // h1 = SHA256(pw||salt); UI may persist for "save password". fromAddressBook:
-  // it came from the console for this session only and must never be persisted.
-  | { t:'credentials'; hashHex:string; fromAddressBook?:boolean }
+  // Only an explicitly typed password can produce a reusable hash.
+  | { t:'credentials'; hashHex:string }
+  | { t:'bookSignIn' }
   | { t:'loginError'; message:string }
   // The device wants its 2FA code; wrong=true after a code it refused. The connection stays open for the answer.
   | { t:'twoFactor'; wrong:boolean }

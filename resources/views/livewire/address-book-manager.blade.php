@@ -127,11 +127,13 @@
                                     <button type="button" class="btn btn-sm btn-light" wire:click="openRenameBook">
                                         <i class="ri-pencil-line me-1"></i>{{ __('common.edit') }}
                                     </button>
-                                    <button type="button" class="btn btn-sm btn-outline-danger"
-                                            wire:click="deleteBook"
-                                            wire:confirm="{{ __('address_books.delete_address_book_name_this', ['name' => $book->name]) }}">
-                                        <i class="ri-delete-bin-line me-1"></i>{{ __('common.delete') }}
-                                    </button>
+                                    @if ($canDeleteBook)
+                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                wire:click="deleteBook"
+                                                wire:confirm="{{ __('address_books.delete_address_book_name_this', ['name' => $book->name]) }}">
+                                            <i class="ri-delete-bin-line me-1"></i>{{ __('common.delete') }}
+                                        </button>
+                                    @endif
                                 </div>
                             @elseif ($book->is_personal && $book->isOrphaned() && $canManage)
                                 {{-- The whole reason this book is reachable at all. Without a
@@ -191,7 +193,7 @@
                                            wire:model.live.debounce.300ms="entrySearch">
                                 </div>
                             </div>
-                            @if ($canWriteEntries)
+                            @if ($canAttach)
                                 <div class="rd-toolbar-actions">
                                     <button type="button" class="btn btn-primary" wire:click="openAddEntry">
                                         <i class="ri-add-line"></i>{{ __('address_books.add_entry') }}
@@ -220,13 +222,13 @@
                                             <div class="rd-cell">
                                                 <x-platform-icon :platform="$entry->platform ?: 'unknown'" size="fs-20"/>
                                                 <div class="min-width-0">
-                                                    @if ($entry->canBeControlled())
-                                                        <a href="{{ \App\Support\ClientLink::to($entry->rustdesk_id) }}"
+                                                    @if ($entry->canBeControlled() && $canConnect && ($book->is_personal || config('idesk.native_webclient')))
+                                                        <a href="{{ $book->is_personal ? \App\Support\ClientLink::to($entry->rustdesk_id) : route('webclient', ['id' => $entry->rustdesk_id, 'book' => $book->guid]) }}"
                                                            class="rd-cell-title text-truncate"
                                                            title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
                                                     @else
                                                         <span class="rd-cell-title text-truncate"
-                                                              title="{{ __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>
+                                                              title="{{ $entry->canBeControlled() ? '' : __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>
                                                     @endif
                                                     <span class="rd-cell-sub">
                                                         {{ $entry->rustdesk_id }}@if ($entry->platform) · {{ ucfirst($entry->platform) }}@endif
@@ -253,9 +255,11 @@
                                         <td class="text-end rd-rowact">
                                             @if ($canWriteEntries)
                                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="openEditEntry({{ $entry->id }})">{{ __('common.edit') }}</a>
-                                                <a href="javascript:void(0);" class="text-danger"
-                                                   wire:click="deleteEntry({{ $entry->id }})"
-                                                   wire:confirm="{{ __('address_books.remove_id_from_this_address', ['id' => $entry->rustdesk_id]) }}">{{ __('address_books.remove') }}</a>
+                                                @if ($book->is_personal || $canManageSecret || $entry->password_enc === null)
+                                                    <a href="javascript:void(0);" class="text-danger"
+                                                       wire:click="deleteEntry({{ $entry->id }})"
+                                                       wire:confirm="{{ __('address_books.remove_id_from_this_address', ['id' => $entry->rustdesk_id]) }}">{{ __('address_books.remove') }}</a>
+                                                @endif
                                             @else
                                                 <span class="text-muted">—</span>
                                             @endif
@@ -268,7 +272,7 @@
                                                 <div class="rd-empty-icon"><i class="ri-contacts-book-2-line"></i></div>
                                                 <p class="rd-empty-title">{{ __('address_books.no_entries_in_this_address') }}</p>
                                                 <p class="rd-empty-text">{{ __('address_books.entries_are_machines_user_keeps') }}</p>
-                                                @if ($canWriteEntries)
+                                                @if ($canAttach)
                                                     <button type="button" class="btn btn-sm btn-outline-light" wire:click="openAddEntry">{{ __('address_books.add_entry') }}</button>
                                                 @endif
                                             </div>
@@ -287,12 +291,12 @@
                                             <div class="d-flex align-items-center gap-2 min-width-0">
                                                 <x-platform-icon :platform="$entry->platform ?: 'unknown'" size="fs-22"/>
                                                 <div class="min-width-0">
-                                                    @if ($entry->canBeControlled())
-                                                        <a href="{{ \App\Support\ClientLink::to($entry->rustdesk_id) }}" class="rd-mini-title text-truncate"
+                                                    @if ($entry->canBeControlled() && $canConnect && ($book->is_personal || config('idesk.native_webclient')))
+                                                        <a href="{{ $book->is_personal ? \App\Support\ClientLink::to($entry->rustdesk_id) : route('webclient', ['id' => $entry->rustdesk_id, 'book' => $book->guid]) }}" class="rd-mini-title text-truncate"
                                                            title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</a>
                                                     @else
                                                         <span class="rd-mini-title text-truncate"
-                                                              title="{{ __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>
+                                                              title="{{ $entry->canBeControlled() ? '' : __('devices.ios_cannot_be_controlled') }}">{{ $entry->hostname ?: $entry->rustdesk_id }}</span>
                                                     @endif
                                                     <span class="rd-mini-sub text-truncate">
                                                         {{ $entry->rustdesk_id }}@if ($entry->alias) · {{ $entry->alias }}@endif
@@ -302,9 +306,11 @@
                                             @if ($canWriteEntries)
                                                 <div class="rd-mini-acts">
                                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}" wire:click="openEditEntry({{ $entry->id }})"><i class="ri-pencil-line"></i></a>
-                                                    <a href="javascript:void(0);" class="rd-iconbtn text-danger" title="{{ __('address_books.remove') }}"
-                                                       wire:click="deleteEntry({{ $entry->id }})"
-                                                       wire:confirm="{{ __('address_books.remove_id_from_this_address', ['id' => $entry->rustdesk_id]) }}"><i class="ri-delete-bin-line"></i></a>
+                                                    @if ($book->is_personal || $canManageSecret || $entry->password_enc === null)
+                                                        <a href="javascript:void(0);" class="rd-iconbtn text-danger" title="{{ __('address_books.remove') }}"
+                                                           wire:click="deleteEntry({{ $entry->id }})"
+                                                           wire:confirm="{{ __('address_books.remove_id_from_this_address', ['id' => $entry->rustdesk_id]) }}"><i class="ri-delete-bin-line"></i></a>
+                                                    @endif
                                                 </div>
                                             @endif
                                         </div>
@@ -323,7 +329,7 @@
                                 <div class="rd-empty">
                                     <div class="rd-empty-icon"><i class="ri-contacts-book-2-line"></i></div>
                                     <p class="rd-empty-title">{{ __('address_books.no_entries_in_this_address') }}</p>
-                                    @if ($canWriteEntries)
+                                    @if ($canAttach)
                                         <button type="button" class="btn btn-sm btn-outline-light" wire:click="openAddEntry">{{ __('address_books.add_entry') }}</button>
                                     @endif
                                 </div>
@@ -338,8 +344,8 @@
                         @endif
                 </div>
 
-                {{-- Sharing rules (shared books, FULL control only) --}}
-                @if (! $book->is_personal && $canManage)
+                {{-- Delegation is an explicit permission, including for full editors. --}}
+                @if ($canDelegate)
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
                             <h4 class="header-title">{{ __('address_books.sharing_rules') }}</h4>
@@ -361,17 +367,20 @@
                                             <i class="ri-team-line me-1 text-muted"></i>{{ $userGroups->firstWhere('id', $rule->subject_id)?->name ?? 'group #'.$rule->subject_id }}
                                         @endif
                                     </span>
-                                    <select class="form-select form-select-sm w-auto"
-                                            wire:change="updateRulePermission({{ $rule->id }}, parseInt($event.target.value))">
-                                        @foreach ($permissionLabels as $value => $label)
-                                            <option value="{{ $value }}" @selected($rule->permission === $value)>{{ $label }}</option>
-                                        @endforeach
-                                    </select>
-                                    <button type="button" class="rd-iconbtn text-danger"
-                                            wire:click="deleteRule({{ $rule->id }})"
-                                            wire:confirm="{{ __('address_books.delete_this_sharing_rule') }}" title="{{ __('address_books.delete_rule') }}">
-                                        <i class="ri-delete-bin-line"></i>
-                                    </button>
+                                    <span class="badge text-bg-light">{{ $permissionLabels[$rule->permission] }}</span>
+                                    @foreach ($abilityLabels as $bit => $label)
+                                        @if ($rule->{$bit})
+                                            <span class="badge bg-primary-subtle text-primary-emphasis">{{ $label }}</span>
+                                        @endif
+                                    @endforeach
+                                    @if ($rule->within($grantRights))
+                                        <button type="button" class="btn btn-sm btn-light" wire:click="editRule({{ $rule->id }})">{{ __('common.edit') }}</button>
+                                        <button type="button" class="rd-iconbtn text-danger"
+                                                wire:click="deleteRule({{ $rule->id }})"
+                                                wire:confirm="{{ __('address_books.delete_this_sharing_rule') }}" title="{{ __('address_books.delete_rule') }}">
+                                            <i class="ri-delete-bin-line"></i>
+                                        </button>
+                                    @endif
                                 </div>
                             @empty
                                 <div class="rd-empty">
@@ -422,21 +431,23 @@
                                           wire:model="bookNote"></textarea>
                                 @error('bookNote') <div class="invalid-feedback">{{ $message }}</div> @enderror
                             </div>
-                            <div class="mt-3 mb-0">
-                                <label class="form-label" for="ab-book-password">{{ __('address_books.default_password') }} <span class="text-muted">{{ __('address_books.optional') }}</span></label>
-                                <input type="password" id="ab-book-password" class="form-control @error('bookPassword') is-invalid @enderror"
-                                       wire:model="bookPassword" autocomplete="new-password"
-                                       placeholder="{{ $bookPasswordSet ? __('address_books.default_password_set_placeholder') : '' }}"
-                                       @disabled($bookPasswordClear)>
-                                @error('bookPassword') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                                <div class="form-text">{{ __('address_books.default_password_help') }}</div>
-                                @if ($bookPasswordSet)
-                                    <div class="form-check mt-2">
-                                        <input class="form-check-input" type="checkbox" id="ab-book-password-clear" wire:model.live="bookPasswordClear">
-                                        <label class="form-check-label" for="ab-book-password-clear">{{ __('address_books.remove_default_password') }}</label>
-                                    </div>
-                                @endif
-                            </div>
+                            @if ($modal === 'newBook' || $canManageSecret)
+                                <div class="mt-3 mb-0">
+                                    <label class="form-label" for="ab-book-password">{{ __('address_books.default_password') }} <span class="text-muted">{{ __('address_books.optional') }}</span></label>
+                                    <input type="password" id="ab-book-password" class="form-control @error('bookPassword') is-invalid @enderror"
+                                           wire:model="bookPassword" autocomplete="new-password"
+                                           placeholder="{{ $bookPasswordSet ? __('address_books.default_password_set_placeholder') : '' }}"
+                                           @disabled($bookPasswordClear)>
+                                    @error('bookPassword') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    <div class="form-text">{{ __('address_books.default_password_help') }}</div>
+                                    @if ($bookPasswordSet)
+                                        <div class="form-check mt-2">
+                                            <input class="form-check-input" type="checkbox" id="ab-book-password-clear" wire:model="bookPasswordClear">
+                                            <label class="form-check-label" for="ab-book-password-clear">{{ __('address_books.remove_default_password') }}</label>
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-light" wire:click="closeModal">{{ __('common.cancel') }}</button>
@@ -511,6 +522,21 @@
                                           wire:model="entryNote"></textarea>
                                 @error('entryNote') <div class="invalid-feedback">{{ $message }}</div> @enderror
                             </div>
+                            @if ($book && ! $book->is_personal && $canManageSecret)
+                                <div class="mb-3">
+                                    <label class="form-label" for="ab-entry-password">{{ __('address_books.entry_password') }}</label>
+                                    <input type="password" id="ab-entry-password" autocomplete="new-password"
+                                           class="form-control @error('entryPassword') is-invalid @enderror" wire:model="entryPassword"
+                                           placeholder="{{ $entryPasswordSet ? __('address_books.default_password_set_placeholder') : '' }}">
+                                    @error('entryPassword') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    @if ($entryPasswordSet)
+                                        <div class="form-check mt-2">
+                                            <input class="form-check-input" type="checkbox" id="ab-clear-entry" wire:model="entryPasswordClear">
+                                            <label class="form-check-label" for="ab-clear-entry">{{ __('address_books.clear_override') }}</label>
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
                             <div class="mb-0">
                                 <label class="form-label d-block">{{ __('address_books.tags') }}</label>
                                 @forelse ($tags as $tag)
@@ -537,13 +563,13 @@
         </div>
     @endif
 
-    @if ($modal === 'addRule' && $book && ! $book->is_personal && $canManage)
+    @if ($modal === 'addRule' && $canDelegate)
         <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content">
                     <form wire:submit="addRule">
                         <div class="modal-header">
-                            <h5 class="modal-title">{{ __('address_books.add_sharing_rule') }}</h5>
+                            <h5 class="modal-title">{{ $editingRuleId ? __('common.edit') : __('address_books.add_sharing_rule') }}</h5>
                             <button type="button" class="btn-close" wire:click="closeModal" aria-label="{{ __('common.close') }}"></button>
                         </div>
                         <div class="modal-body">
@@ -592,10 +618,20 @@
                                 </select>
                                 @error('rulePermission') <div class="invalid-feedback">{{ $message }}</div> @enderror
                             </div>
+                            <div class="mt-3">
+                                @foreach ($abilityLabels as $bit => $label)
+                                    <div class="form-check">
+                                        <input id="ab-right-{{ $bit }}" type="checkbox" class="form-check-input"
+                                               wire:model="ruleCapabilities.{{ $bit }}" @disabled(! $grantRights[$bit])>
+                                        <label class="form-check-label" for="ab-right-{{ $bit }}">{{ $label }}</label>
+                                    </div>
+                                @endforeach
+                                <div class="form-text">{{ __('address_books.ability_help') }}</div>
+                            </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-light" wire:click="closeModal">{{ __('common.cancel') }}</button>
-                            <button type="submit" class="btn btn-primary">{{ __('address_books.add_rule') }}</button>
+                            <button type="submit" class="btn btn-primary">{{ $editingRuleId ? __('common.save') : __('address_books.add_rule') }}</button>
                         </div>
                     </form>
                 </div>

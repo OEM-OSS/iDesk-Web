@@ -6,19 +6,12 @@ const ADDRESS_BOOK_TIMEOUT_MS = 8000;
 /** A path on the console's own origin: no scheme, no host, no `//`. */
 const SAME_ORIGIN_PATH = /^\/(?!\/)[A-Za-z0-9._~\-/]*$/;
 
-/**
- * Ask the console for h1 = SHA256(password || salt) of an address-book entry
- * for this device (POST, same origin, session cookie + CSRF token). The
- * password itself never comes back, and nothing is cached or stored: the
- * caller uses the value for this login and the live session only.
- *
- * Resolves null on any failure (no entry, signed out, network, timeout), so
- * the login falls back to what it did before: an empty password.
- */
-export async function fetchAddressBookHash(
+/** Ask only this console for the current challenge response. Never reuse the result. */
+export async function fetchAddressBookProof(
   signIn: AddressBookSignIn,
   peerId: string,
   salt: string,
+  challenge: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string | null> {
   // The console hands the page this path; never send the session cookie,
@@ -39,12 +32,12 @@ export async function fetchAddressBookHash(
         'X-CSRF-TOKEN': signIn.csrfToken,
         'X-Requested-With': 'XMLHttpRequest',
       },
-      body: JSON.stringify({ id: peerId, salt }),
+      body: JSON.stringify({ id: peerId, salt, challenge, ...(signIn.book ? { book: signIn.book } : {}) }),
       signal: ctrl.signal,
     });
     if (!res.ok) return null;
-    const body = (await res.json()) as { hash?: unknown };
-    return typeof body.hash === 'string' && /^[0-9a-f]{64}$/i.test(body.hash) ? body.hash.toLowerCase() : null;
+    const body = (await res.json()) as { proof?: unknown };
+    return typeof body.proof === 'string' && /^[0-9a-f]{64}$/i.test(body.proof) ? body.proof.toLowerCase() : null;
   } catch {
     return null;
   } finally {

@@ -125,9 +125,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/webclient', [WebClientPageController::class, 'show'])->name('webclient');
     Route::post('/webclient/ticket', [WebClientPageController::class, 'ticket'])
         ->middleware('throttle:60,1,webclient-ticket')->name('webclient.ticket');
-    // Sign-in with a password from an address book the user can read: the
-    // session worker sends the device's salt and gets h1 back, never the
-    // password (WebClientAddressBookPassword). POST + CSRF + session only.
+    // One login challenge, with live credential access. POST + CSRF + session only.
     Route::post('/webclient/address-book-password', WebClientPasswordController::class)
         ->middleware('throttle:30,1,webclient-ab-password')->name('webclient.address-book-password');
 

@@ -113,10 +113,10 @@ class ApiTokenCan
             if ($folder !== null) {
                 return $folder instanceof DeviceGroup && in_array($folder->id, $actor->accessibleDeviceGroupIds(), true);
             }
-            $group = $request->route('userGroup');
-            if ($group !== null && $level === 'rw') {
-                return $group instanceof UserGroup && UserGroup::grantableIds($actor, [$group->id], $token) !== [];
-            }
+        }
+        $group = $request->route('userGroup');
+        if ($group !== null && $level === 'rw') {
+            return $group instanceof UserGroup && UserGroup::grantableIds($actor, [$group->id], $token) !== [];
         }
 
         return true;
