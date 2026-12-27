@@ -31,6 +31,31 @@ afterEach(function () {
     File::deleteDirectory($this->root);
 });
 
+it('derives a local WSS bridge only from HTTPS and keeps nonstandard ports', function (string $url, ?string $expected) {
+    config(['app.url' => $url, 'idesk.web_relay_server' => '', 'idesk.ws_relay_url' => '']);
+    $uid = app(RelayNodeBootstrap::class)->bootstrap();
+    $snapshot = json_decode(file_get_contents($this->local.'/node_snapshot.json'), true, flags: JSON_THROW_ON_ERROR);
+    expect(RelayNode::sole()->ws_url)->toBe($expected)
+        ->and($snapshot['config']['advertise']['ws_url'])->toBe($expected)
+        ->and(Setting::get(RelayPool::WEB))->toBe($expected === null ? null : $uid);
+})->with([
+    ['http://localhost', null],
+    ['http://192.168.1.8:8080', null],
+    ['https://desk.example.org', 'wss://desk.example.org/ws/relay'],
+    ['HTTPS://desk.example.org:443', 'wss://desk.example.org/ws/relay'],
+    ['https://desk.example.org:8443', 'wss://desk.example.org:8443/ws/relay'],
+]);
+
+it('drops a previously derived web default when the console moves to HTTP', function () {
+    $bootstrap = app(RelayNodeBootstrap::class);
+    $uid = $bootstrap->bootstrap();
+    expect(Setting::get(RelayPool::WEB))->toBe($uid);
+    config(['app.url' => 'http://desk.example.org:8080']);
+    expect($bootstrap->bootstrap())->toBe($uid)
+        ->and(RelayNode::sole()->ws_url)->toBeNull()
+        ->and(Setting::get(RelayPool::WEB))->toBeNull();
+});
+
 it('prepares a bound snapshot before HTTP is available and reuses it on restart', function () {
     file_put_contents($this->legacy.'/blacklist.txt', "192.0.2.4\n");
     file_put_contents($this->legacy.'/blocklist.txt', "192.0.2.5\n");

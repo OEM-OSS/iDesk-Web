@@ -124,10 +124,12 @@ class RelayPool
         $configured = RelayNode::count();
         $enabled = RelayNode::where('enabled', true)
             ->when(! config('idesk.embedded_hbbr'), fn ($q) => $q->where('kind', '!=', 'embedded'))->count();
+        $published = count($pool['nodes']);
         $active = count(array_filter($probes ?? [], fn ($v) => $v === '1'));
         $status = match (true) {
             ! $enabled => 'empty',
-            $active === $enabled => 'healthy',
+            $published === 0 => 'unknown',
+            $active === $published => 'healthy',
             $active > 0 => 'degraded',
             $probes === null || in_array('?', $probes, true) => 'unknown',
             default => 'unavailable',
@@ -136,7 +138,7 @@ class RelayPool
         return [
             'status' => $status, 'version' => $pool['version'], 'legacy_hbbs' => $legacy,
             'applied_version' => $probes === null ? null : $pool['version'],
-            'configured' => $configured, 'enabled' => $enabled, 'active' => $active,
+            'configured' => $configured, 'enabled' => $enabled, 'published' => $published, 'active' => $active,
             'probes' => $probes ?? [], 'web_node_uid' => Setting::get(self::WEB),
         ];
     }

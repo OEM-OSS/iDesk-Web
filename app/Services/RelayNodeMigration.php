@@ -198,6 +198,9 @@ class RelayNodeMigration
         } elseif ($node->ws_url === Setting::get('relay_local_bridge')) {
             $node->ws_url = $this->localBridge();
             Setting::put('relay_local_bridge', $node->ws_url);
+            if ($node->ws_url === null && Setting::get(RelayPool::WEB) === $node->node_uid) {
+                Setting::put(RelayPool::WEB, null);
+            }
         }
         if ($node->address_source === 'environment') {
             $node->advertise_host = $host;
@@ -225,10 +228,11 @@ class RelayNodeMigration
     private function localBridge(): ?string
     {
         $url = parse_url((string) config('app.url'));
-        if (empty($url['host'])) {
+        if (strtolower($url['scheme'] ?? '') !== 'https' || empty($url['host'])) {
             return null;
         }
-        $ws = 'wss://'.$url['host'].(isset($url['port']) ? ':'.$url['port'] : '').'/ws/relay';
+        $port = $url['port'] ?? 443;
+        $ws = 'wss://'.$url['host'].($port === 443 ? '' : ':'.$port).'/ws/relay';
 
         return RelayNodeValidation::validUrl($ws, 'wss') ? $ws : null;
     }

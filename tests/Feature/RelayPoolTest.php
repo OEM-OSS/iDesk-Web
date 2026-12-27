@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\TcpProbe;
 use App\Models\RelayNode;
 use App\Models\Setting;
 use App\Services\AdvertisedRelays;
@@ -69,6 +70,18 @@ it('keeps an external hbbs on its own static list until explicit takeover and fo
         ->and($this->pool->summary()['applied_version'])->toBeNull();
 });
 
+it('uses the legacy TCP checks after import until the external pool is managed', function (bool $reachable) {
+    config(['idesk.embedded_hbbs' => false, 'idesk.embedded_server' => false, 'idesk.relay_server' => 'b.example:30117']);
+    $this->migration->migrate();
+    expect($this->pool->migrated())->toBeTrue()->and($this->pool->managed())->toBeFalse();
+    $this->mock(TcpProbe::class)->shouldReceive('check')->twice()->with('b.example', 30117, 1.0)
+        ->andReturn(['ok' => $reachable, 'latency_ms' => 1, 'error' => null]);
+    $health = app(FleetDiagnostics::class);
+    expect($health->readiness())->toBe([
+        'ready' => $reachable, 'database' => true, 'id_server' => true, 'relay_server' => $reachable,
+    ])->and($health->report()['services']['relay_server']['ok'])->toBe($reachable);
+})->with([true, false]);
+
 it('keeps a damaged pool for review and never substitutes the environment silently', function () {
     config(['idesk.relay_server' => 'a.example']);
     Setting::put('relay_servers', '[{"address":"0.0.0.0"}]');
@@ -101,6 +114,38 @@ it('rejects non-routable declarations', function (string $address) {
     expect(fn () => RelayAddress::parse($address))->toThrow(InvalidArgumentException::class);
 })->with(['::', '[::]:21117', '0.0.0.0', 'example:0', 'a:65536', 'relay/path']);
 
+it('keeps a healthy published pool healthy with an additional unregistered node', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example']);
+    $manager->create(['name' => 'C', 'advertise_host' => 'c.example']);
+    $version = (string) $this->pool->published()['version'];
+    $this->getJson('/api/server/policy', $this->policyHeaders + [
+        'X-IDesk-Relay-Applied-Version' => $version, 'X-IDesk-Relay-Probe-Version' => $version,
+        'X-IDesk-Relay-Probe-Result' => '1',
+    ])->assertOk()->assertJsonCount(1, 'relay_pool.nodes');
+    $health = app(FleetDiagnostics::class);
+    expect($health->readiness()['relay_pool'])->toBe([
+        'configured' => 2, 'enabled' => 2, 'published' => 1, 'reachable' => 1, 'available' => true, 'status' => 'healthy',
+    ])->and(array_column($health->report()['services']['relay_server']['targets'], 'ok'))->toBe([true, null]);
+    $this->artisan('idesk:relay-servers')->expectsOutput('[idesk] relay pool healthy (1/1 reachable)')->assertSuccessful();
+});
+
+it('reports unknown with only pending nodes even after hbbs confirms the empty published list', function () {
+    $this->migration->migrate();
+    app(RelayNodeManager::class)->create(['name' => 'B', 'advertise_host' => 'b.example']);
+    $version = $this->pool->published()['version'];
+    $this->getJson('/api/server/policy', $this->policyHeaders + [
+        'X-IDesk-Relay-Applied-Version' => (string) $version,
+    ])->assertOk()->assertJsonPath('relay_pool.nodes', []);
+    $health = app(FleetDiagnostics::class);
+    $report = $health->report()['services']['relay_server'];
+    expect($this->pool->summary()['applied_version'])->toBe($version)
+        ->and($health->readiness()['relay_pool'])->toBe([
+            'configured' => 1, 'enabled' => 1, 'published' => 0, 'reachable' => 0, 'available' => false, 'status' => 'unknown',
+        ])->and($report['ok'])->toBeNull()->and($report['targets'][0]['ok'])->toBeNull();
+});
+
 it('uses an ordered full bitmap on 304, invalidates it on change and keeps health independent', function () {
     $this->migration->migrate();
     $health = app(FleetDiagnostics::class);
@@ -126,7 +171,7 @@ it('uses an ordered full bitmap on 304, invalidates it on change and keeps healt
     expect($this->pool->summary()['probes'])->toBe([$a->node_uid => '1', $b->node_uid => '0', $c->node_uid => '1'])
         ->and($this->pool->webRoute()['relay_server'])->toBe('a.example:21117')
         ->and($health->readiness()['relay_pool'])->toBe([
-            'configured' => 3, 'enabled' => 3, 'reachable' => 2, 'available' => true, 'status' => 'degraded',
+            'configured' => 3, 'enabled' => 3, 'published' => 3, 'reachable' => 2, 'available' => true, 'status' => 'degraded',
         ]);
     $this->getJson($url, ['X-IDesk-Relay-Probe-Result' => '000'] + $ack)->assertStatus(304);
     $ready = $health->readiness();

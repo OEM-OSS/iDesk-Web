@@ -19,7 +19,7 @@ class FleetDiagnostics
         $database = $this->databaseIsAvailable();
         $idServer = $database && $this->serviceIsAvailable('id_server');
         $pool = app(RelayPool::class);
-        if (! $database || $pool->migrated()) {
+        if (! $database || $pool->managed()) {
             $ready = $idServer && ServerLink::status()['ok'] !== false;
             $summary = $ready ? $pool->summary() : null;
             $reachable = $summary['active'] ?? 0;
@@ -31,6 +31,7 @@ class FleetDiagnostics
                 'relay_pool' => [
                     'configured' => $summary['configured'] ?? 0,
                     'enabled' => $summary['enabled'] ?? 0,
+                    'published' => $summary['published'] ?? 0,
                     'reachable' => $reachable, 'available' => $reachable > 0,
                     'status' => $summary['status'] ?? 'unknown',
                 ],
@@ -177,7 +178,11 @@ class FleetDiagnostics
             if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
                 continue;
             }
-            $ok = ($summary['probes'][$node->node_uid] ?? null) === '1';
+            $ok = match ($summary['probes'][$node->node_uid] ?? null) {
+                '1' => true,
+                '0' => false,
+                default => null,
+            };
             $targets[] = [
                 'port' => $node->probe_port ?? $node->advertise_port,
                 'host_label' => $this->hostLabel($node->advertise_host),
@@ -189,7 +194,8 @@ class FleetDiagnostics
 
         return [
             'configured' => $targets !== [], 'port' => $targets[0]['port'] ?? 21117,
-            'host_label' => $targets[0]['host_label'] ?? '', 'ok' => $summary['active'] > 0,
+            'host_label' => $targets[0]['host_label'] ?? '',
+            'ok' => $summary['status'] === 'unknown' ? null : $summary['active'] > 0,
             'latency_ms' => null, 'targets' => $targets,
         ];
     }

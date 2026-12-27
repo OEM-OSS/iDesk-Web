@@ -23,7 +23,7 @@ class ApplyRelayServers extends Command
         if ($pool->migrated()) {
             $summary = $pool->summary();
             $this->line(sprintf('[idesk] relay pool %s (%d/%d reachable)',
-                $summary['status'], $summary['active'], $summary['enabled']));
+                $summary['status'], $summary['active'], $summary['published']));
 
             return self::SUCCESS;
         }

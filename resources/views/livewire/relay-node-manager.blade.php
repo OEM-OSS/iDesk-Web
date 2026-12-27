@@ -48,7 +48,7 @@
                     <div>
                         <h5 class="mb-1">{{ __('relays.counts', ['enabled' => $summary['enabled'], 'configured' => $summary['configured']]) }}</h5>
                         @if ($managed)
-                            <div class="text-muted">{{ $status }} · {{ __('relays.active_count', ['count' => $summary['active']]) }}</div>
+                            <div class="text-muted">{{ $status }} · {{ __('relays.active_count', ['count' => $summary['active'], 'published' => $summary['published']]) }}</div>
                         @endif
                     </div>
                     <div class="d-flex flex-wrap gap-2">
