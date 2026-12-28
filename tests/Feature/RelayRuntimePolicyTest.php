@@ -12,6 +12,7 @@ use App\Services\RelayRuntime;
 use App\Services\RelayTraffic;
 use App\Services\RelayWssProbe;
 use App\Services\ServerLink;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -147,6 +148,25 @@ it('discovers only acknowledged published endpoints with an independent ETag and
         ->and($this->pool->candidates(true)['nodes'][0]['relay_server'])->toBe('b.example:21117');
     $this->getJson($this->url, ['X-IDesk-Relay-Probe-Result' => '0'] + $this->hbbs + $ack)->assertOk();
     $this->getJson('/api/relay-candidates', ['If-None-Match' => $etag])->assertOk()->assertJsonCount(0, 'nodes');
+});
+
+it('backs off public discovery when its limiter is unavailable and resumes after recovery', function () {
+    config(['cache.default' => 'database', 'cache.stores.relay_runtime' => ['driver' => 'missing-relay-driver']]);
+    app('cache')->forgetDriver('relay_runtime');
+    $this->getJson('/api/relay-candidates')->assertStatus(503)->assertDontSee('missing-relay-driver');
+
+    config(['cache.stores.relay_runtime' => ['driver' => 'array']]);
+    app('cache')->forgetDriver('relay_runtime');
+    $this->getJson('/api/relay-candidates')->assertOk()->assertJsonCount(0, 'nodes');
+});
+
+it('keeps the public discovery limit distinct from cache outages', function () {
+    $limiter = new RateLimiter(Cache::store('relay_runtime'));
+    $limiter->increment('relay:discovery:'.hash('sha256', '127.0.0.1'), 60, 599);
+
+    $this->getJson('/api/relay-candidates')->assertOk();
+    $this->getJson('/api/relay-candidates')->assertStatus(429)->assertHeader('Retry-After', '60')
+        ->assertExactJson(['error' => 'rate-limited']);
 });
 
 it('caps discovery after filtering failed and waiting nodes', function () {

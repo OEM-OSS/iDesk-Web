@@ -3691,3 +3691,59 @@ button.rd-sidebar-status:hover {
 .rd-about-notes {
     margin-top: 14px;
 }
+
+/* Relay monitor. The same node fragments serve the table and the phone list. */
+.rd-relay {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.rd-relay [x-cloak] { display: none !important; }
+.rd-relay .rd-chiprow { margin: 0; align-items: center; }
+.rd-relay .rd-chip { padding: 6px 10px; border-radius: var(--rd-radius-pill); }
+.rd-relay .rd-toolbar-actions { flex-wrap: wrap; }
+.rd-relay .rd-toolbar-actions > .btn:first-child { min-width: 36px; flex: none; padding: 0 9px; }
+.rd-relay .rd-toolbar .btn-link { min-width: auto; height: auto; }
+.rd-relay-stats .rd-stat-value { font-size: clamp(21px, 1.9vw, 28px); }
+.rd-relay-stats .rd-stat-value small { color: var(--rd-ink-muted); font-size: .62em; }
+.rd-relay-stats .rd-stat-foot { display: grid; gap: 3px; }
+.rd-relay-stats .rd-stat-foot strong { color: var(--rd-ink); }
+.rd-relay-status { color: var(--rd-tone); }
+.rd-relay-identity { align-items: flex-start; }
+.rd-relay-identity .rd-cell-sub { margin: 3px 0; }
+.rd-relay-identity .badge { white-space: normal; text-align: start; }
+.rd-relay-load { min-width: 7rem; }
+.rd-relay-load .rd-barlist-fill { min-width: 0; }
+.rd-relay .rd-mini .rd-barlist-track { background: var(--rd-surface-3); }
+.rd-relay .table .rd-relay-identity { min-width: 13rem; max-width: 28rem; }
+.rd-relay .table th { white-space: nowrap; }
+.rd-relay .table td:last-child { width: 1%; }
+.rd-relay .dropdown-menu { font-variant-numeric: normal; }
+.rd-relay-detail { scroll-margin-top: 6rem; }
+.rd-relay-trend { display: block; width: 100%; height: 8rem; color: var(--rd-tone); }
+.rd-relay-detail .rd-def dt { flex: none; max-width: 44%; }
+.rd-relay-detail .rd-def dd { min-width: 0; overflow-wrap: anywhere; }
+.rd-relay-code {
+    color: var(--rd-ink);
+    background: var(--rd-bg);
+    resize: vertical;
+    min-height: 10rem;
+    max-height: 45dvh;
+    white-space: pre;
+    overflow-wrap: normal;
+    line-height: 1.55;
+}
+@media (min-width: 375px) and (max-width: 1199.98px) {
+    .rd-stat-grid.rd-relay-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 575.98px) {
+    .rd-relay-stats { gap: 10px; margin-bottom: 12px; }
+    .rd-relay-stats > .card > .card-body { padding: 12px; }
+    .rd-relay-stats .rd-stat { gap: 8px; }
+    .rd-relay-stats .rd-stat-head { position: relative; }
+    .rd-relay-stats .rd-stat-label { padding-left: 29px; min-height: 24px; display: flex; align-items: center; }
+    .rd-relay-stats .rd-stat-icon { position: absolute; top: 0; width: 23px; height: 23px; font-size: 14px; }
+    .rd-relay-stats .rd-stat-value { margin-top: 6px; }
+    .rd-relay .rd-toolbar-actions > .btn { padding: 0 8px; min-width: max-content; }
+    .rd-relay .rd-chip { padding: 5px 9px; font-size: 12px; }
+    .rd-relay-deploy-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

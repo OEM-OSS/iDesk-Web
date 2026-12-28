@@ -32,7 +32,8 @@ beforeEach(function () {
 
 it('validates capacity independently of rate limits and requires a WSS endpoint for probes', function () {
     $ui = Livewire::actingAs($this->manager)->test(RelayNodeManager::class)
-        ->call('newNode')->set('form.name', 'East')->set('form.advertise_host', 'east.example.test')
+        ->call('newNode')->assertSeeHtml('id="relay-form-title"')
+        ->set('form.name', 'East')->set('form.advertise_host', 'east.example.test')
         ->set('form.capacity_mbps', 0)->set('form.capacity_pairs', -1)
         ->set('form.recover_pct', 80)->set('form.wss_probe_enabled', true)
         ->call('save')->assertHasErrors(['form.capacity_mbps', 'form.capacity_pairs', 'form.recover_pct', 'form.ws_url'])
@@ -48,11 +49,14 @@ it('validates capacity independently of rate limits and requires a WSS endpoint 
     $templates = $ui->viewData('templates');
     expect(array_keys($templates))->toBe(['bash', 'compose', 'panel', 'token']);
     foreach ($templates as $key => $text) {
-        $ui->assertSee(__('relays.tab_'.$key));
+        $ui->assertSee(__('relays.tab_'.$key))->assertSeeHtml('data-copy-target="relay-command-'.$key.'"')
+            ->assertSeeHtml('id="relay-command-'.$key.'"');
         expect($text)->not->toContain($token)->not->toContain($node->credential->token_hash)
             ->not->toContain('IDESK_NODE_TOKEN:')->not->toContain('IDESK_SERVER_SECRET');
     }
-    $ui->assertSee($token)->call('deployment', $node->id)->assertDontSee($token)
+    $ui->assertSee($token)->assertSeeHtml('data-copy-target="relay-issued-token"')
+        ->call('deployment', $node->id)->assertDontSee($token)->assertDontSeeHtml('id="relay-issued-token"')
+        ->assertSee($node->credential->token_prefix)->assertDontSee($node->credential->token_hash)
         ->call('edit', $node->id)->assertSet('form.capacity_pairs', 75)
         ->set('form.capacity_pairs', '')->set('form.wss_probe_enabled', false)
         ->call('save')->assertHasNoErrors();
@@ -106,9 +110,49 @@ it('gates scheduling and maintenance, records the operator and keeps audit entri
     $params = ['ids' => [$node->id]];
     Livewire::actingAs($viewer)->test(RelayNodeMonitor::class, $params)
         ->assertSeeHtml('document.hidden')->assertSeeHtml('clearInterval(this.timer)')
+        ->assertSeeHtml("querySelector('.dropdown-menu.show')")->assertDontSeeHtml('$parent.edit(')
         ->call('details', $node->id)->assertSee(__('relays.trend'))->assertDontSee('Private relay event')
+        ->assertSee(__('relays.detail_config'))->assertDontSee(__('relays.detail_events'))
+        ->assertDontSee(__('relays.capacity_capped'))
         ->call('details', $node->id + 1)->assertStatus(404);
     Livewire::actingAs($this->manager)->test(RelayNodeMonitor::class, $params)
+        ->assertSeeHtml('$parent.edit(')->assertSeeHtml('data-bs-toggle="dropdown"')
         ->call('details', $node->id)->assertSee('Private relay event')
+        ->assertSee(__('relays.detail_events'))
         ->call('details', $node->id)->assertDontSee('Private relay event');
+});
+
+it('refreshes monitor rows for same-second metadata and credential changes without exposing a secret', function () {
+    $this->freezeTime();
+    [$node, $token] = app(Nodes::class)->create(['name' => 'East', 'advertise_host' => 'east.example.test']);
+    $ui = Livewire::actingAs($this->manager)->test(RelayNodeManager::class)
+        ->assertSee('East')->assertDontSee($token);
+    $initial = $ui->viewData('monitorKey');
+    $ui->call('edit', $node->id)->set('form.region', 'East region')
+        ->call('save')->assertHasNoErrors()->assertSee('East region');
+    $edited = $ui->viewData('monitorKey');
+    expect($edited)->not->toBe($initial);
+    $ui->call('revoke', $node->id)->assertSee(__('relays.reauthorize'));
+    $revoked = $ui->viewData('monitorKey');
+    expect($revoked)->not->toBe($edited);
+    $ui->call('issue', $node->id)->assertSee(__('relays.token_once'))->assertDontSee($token);
+    expect($ui->viewData('monitorKey'))->not->toBe($revoked);
+    $rotated = $ui->viewData('issuedToken');
+    $ui->call('closePanel')->call('refreshNodes')->assertDontSee($rotated)
+        ->assertDontSee($node->fresh()->credential->token_hash)->assertSee(__('relays.pending'));
+});
+
+it('filters only the mounted page and keeps the log link separate from private audit details', function () {
+    [$idle] = app(Nodes::class)->create(['name' => 'Idle', 'advertise_host' => 'idle.example.test']);
+    [$drain] = app(Nodes::class)->create(['name' => 'Drain', 'advertise_host' => 'drain.example.test']);
+    [$off] = app(Nodes::class)->create(['name' => 'Off', 'advertise_host' => 'off.example.test']);
+    app(Nodes::class)->drain($drain, true);
+    app(Nodes::class)->enable($off, false);
+    $role = Role::create(['name' => 'Log reader', 'permissions' => Role::normalizePermissions(['setting' => 'r', 'audit' => 'r'])]);
+    $viewer = User::factory()->create(['role_id' => $role->id]);
+    $ui = Livewire::actingAs($viewer)->test(RelayNodeMonitor::class, ['ids' => [$idle->id, $drain->id]])
+        ->assertSee(route('logs.connections', ['relayNode' => $idle->id]))
+        ->assertDontSee('off.example.test')->assertDontSeeHtml('$parent.issue(')
+        ->call('details', $idle->id)->assertDontSee(__('relays.detail_events'));
+    expect($ui->viewData('counts')->sortKeys()->all())->toBe(['attention' => 1, 'draining' => 1]);
 });

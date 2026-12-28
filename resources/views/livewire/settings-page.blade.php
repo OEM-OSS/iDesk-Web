@@ -212,9 +212,11 @@
 
                     @if ($relayPool !== null)
                         <div class="card">
+                            <div class="card-header">
+                                <h5 class="card-title mb-0">{{ __('relays.title') }}</h5>
+                            </div>
                             <div class="card-body">
-                                <h5>{{ __('relays.title') }}</h5>
-                                <p>{{ __('relays.counts', ['enabled' => $relayPool['enabled'], 'configured' => $relayPool['configured']]) }}</p>
+                                <p class="text-muted fs-13 mb-3">{{ __('relays.counts', ['enabled' => $relayPool['enabled'], 'configured' => $relayPool['configured']]) }}</p>
                                 <a class="btn btn-outline-primary" href="{{ route('relay-nodes') }}">{{ __('relays.manage') }}</a>
                             </div>
                         </div>

@@ -367,10 +367,10 @@
                                             <i class="ri-team-line me-1 text-muted"></i>{{ $userGroups->firstWhere('id', $rule->subject_id)?->name ?? 'group #'.$rule->subject_id }}
                                         @endif
                                     </span>
-                                    <span class="badge text-bg-light">{{ $permissionLabels[$rule->permission] }}</span>
+                                    <span class="badge bg-secondary-subtle text-secondary">{{ $permissionLabels[$rule->permission] }}</span>
                                     @foreach ($abilityLabels as $bit => $label)
                                         @if ($rule->{$bit})
-                                            <span class="badge bg-primary-subtle text-primary-emphasis">{{ $label }}</span>
+                                            <span class="badge bg-primary-subtle text-primary">{{ $label }}</span>
                                         @endif
                                     @endforeach
                                     @if ($rule->within($grantRights))

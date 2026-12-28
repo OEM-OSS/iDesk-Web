@@ -35,12 +35,21 @@ class RelayNodeManager extends Component
 
     public bool $confirmed = false;
 
+    #[Locked]
+    public int $refreshSequence = 0;
+
     // Only the issuing response sees the full token. Never hydrate it into a Livewire snapshot.
     private ?string $issuedToken = null;
 
     public function mount(): void
     {
         $this->authorizeConsole('setting');
+    }
+
+    public function refreshNodes(): void
+    {
+        $this->authorizeConsole('setting');
+        $this->refreshSequence++;
     }
 
     public function migrate(): void
@@ -290,27 +299,42 @@ class RelayNodeManager extends Component
         $pool = app(RelayPool::class);
         $canManage = $this->consoleAllows('setting', 'rw');
         $deployment = $canManage && $this->deploymentId
-            ? RelayNode::with('credential:id,relay_node_id,generation')->where('kind', 'managed')->find($this->deploymentId)
+            ? RelayNode::with('credential:id,relay_node_id,generation,token_prefix,revoked_at')->where('kind', 'managed')->find($this->deploymentId)
             : null;
         $migrated = $pool->migrated();
         $managed = $pool->managed();
         $summary = $migrated ? $pool->summary() : null;
         $templates = $deployment ? app(RelayDeployment::class)->templates($deployment) : null;
 
+        $nodes = RelayNode::with('credential:id,relay_node_id,generation,revoked_at')
+            ->orderBy('sort_order')->orderBy('id')->paginate(20);
+
+        // Parent actions must invalidate the child even for edits in the same second.
+        // Keep telemetry and credential material out of the component key.
+        $monitorKey = 'relay-monitor-'.hash('sha256', json_encode([
+            $this->refreshSequence, $managed, $canManage, $this->consoleAllows('audit'), $this->consoleAllows('audit', 'rw'),
+            $summary['scheduling'] ?? false, $summary['legacy_hbbs'] ?? false,
+            $summary['version'] ?? null, $summary['applied_version'] ?? null,
+            $summary['probes'] ?? [], $summary['probe_degraded'] ?? false, $summary['web_node_uid'] ?? null,
+            $nodes->getCollection()->map(fn (RelayNode $node) => [
+                $node->only(['id', 'updated_at', 'enabled', 'draining', 'kind', 'config_version', 'applied_version',
+                    'name', 'region', 'relay_group', 'note', 'sort_order', 'capacity_mbps', 'capacity_pairs',
+                    'warn_pct', 'recover_pct', 'wss_probe_enabled']),
+                $node->credential?->generation, $node->credential?->revoked_at,
+            ]),
+        ], JSON_THROW_ON_ERROR));
+
         return view('livewire.relay-node-manager', [
             'canManage' => $canManage,
-            'canAudit' => $this->consoleAllows('audit'),
+            'monitorKey' => $monitorKey,
             'migrated' => $migrated,
             'managed' => $managed,
             'review' => filled(Setting::get('relay_migration_review')),
             'summary' => $summary,
-            'scheduling' => Setting::get('relay_capacity_scheduling', '0') === '1',
             'kinds' => ['legacy' => __('relays.legacy'), 'managed' => __('relays.managed'), 'embedded' => __('relays.embedded')],
             'fields' => $this->fields(),
             'publishCount' => $migrated && ! $managed ? count($pool->published()['nodes']) : null,
-            'nodes' => RelayNode::with('credential:id,relay_node_id,token_prefix,revoked_at')
-                ->orderBy('sort_order')->orderBy('id')->paginate(20),
-            'fingerprint' => Nodes::fingerprint(),
+            'nodes' => $nodes,
             'deployment' => $deployment,
             'command' => $templates['bash'] ?? null,
             'templates' => $templates,

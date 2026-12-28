@@ -123,7 +123,8 @@
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="edit({{ $user->id }})">{{ __('common.edit') }}</a>
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
-                                    <button type="button" class="btn btn-sm btn-link me-2 p-0" wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
+                                    <button type="button" class="rd-act me-2 border-0 bg-transparent p-0 fw-medium"
+                                            wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
                                 @endif
                                 @if ($user->id === auth()->id())
                                     <span class="text-muted me-2" title="{{ __('users.you_cannot_disable_your_own') }}" style="cursor:not-allowed;">
@@ -216,7 +217,10 @@
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}" wire:click="edit({{ $user->id }})"><i class="ri-pencil-line"></i></a>
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
-                                    <button type="button" class="btn btn-sm btn-link me-2 p-0" wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
+                                    <button type="button" class="rd-iconbtn" wire:click="openHandover({{ $user->id }})"
+                                            title="{{ __('users.staff_changes') }}" aria-label="{{ __('users.staff_changes') }}">
+                                        <i class="ri-user-shared-line" aria-hidden="true"></i>
+                                    </button>
                                 @endif
                                 @unless ($user->id === auth()->id())
                                     @if ($user->isSsoPending())
