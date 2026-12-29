@@ -303,6 +303,78 @@ it.each(['prompt', 'confirm'])('queues a transfer conflict while the %s owns the
   expect(dialog.hidden).toBe(true);
 });
 
+it('preserves the last known path separator when a display-only update omits the platform', () => {
+  const { panel } = browsing();
+  panel.el.remoteSub = {};
+  panel.onEvent({ t: 'peerInfo', platform: 'Windows', hostname: 'pc' });
+  panel.onEvent({ t: 'peerInfo', platform: '', hostname: '' });
+  expect(panel.peerPlatform).toBe('Windows');
+  expect(panel.sep).toBe('\\');
+});
+
+it.each(['conflict', 'confirm'])('teardown resolves the open %s and all orphaned conflicts', kind => {
+  const { panel } = browsing();
+  panel.worker = undefined;
+  panel.jobs = [];
+  panel.el.dialog = {
+    hidden: true, innerHTML: '', querySelector: () => ({ addEventListener: vi.fn() }), querySelectorAll: () => [],
+  };
+  const active = vi.fn();
+  const queued = vi.fn();
+  if (kind === 'confirm') panel.confirmDialog('delete', active);
+  else {
+    panel.conflicts.push({ jobId: 100, name: 'first', detail: '', resolve: active });
+    panel.pumpConflicts();
+  }
+  panel.conflicts.push({ jobId: 101, name: 'next', detail: '', resolve: queued });
+  panel.teardown();
+  panel.teardown();
+  if (kind === 'confirm') expect(active).not.toHaveBeenCalled();
+  else expect(active).toHaveBeenCalledWith({ action: 'cancel', applyAll: false });
+  expect(queued).toHaveBeenCalledOnce();
+  expect(queued).toHaveBeenCalledWith({ action: 'cancel', applyAll: false });
+  expect(panel.conflicts).toHaveLength(0);
+  expect(panel.openConflict).toBeUndefined();
+  expect(panel.finishDialog).toBeUndefined();
+  expect(panel.conflictOpen).toBe(false);
+  expect(panel.el.dialog.hidden).toBe(true);
+});
+
+it.each([0, 1, 3])('fails an upload when a two-byte slice returns %i bytes without sending an EOF', async length => {
+  const { panel } = browsing();
+  const file = { size: 2, lastModified: 1000, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(length) }) };
+  const upload = panel.uploadFiles([{ rel: 'changed', file }]);
+  const job = panel.jobs[0];
+  job.confirmWaiter({ skip: false, offsetBytes: 0 });
+  await upload;
+  expect(job).toMatchObject({ status: 'error', doneBytes: 0, uploadDoneSent: false });
+  expect(job.activeFileNum).toBeUndefined();
+  expect(panel.post.mock.calls.map(([cmd]: [{ c: string }]) => cmd.c)).toEqual(['ftReceive', 'ftDigest', 'ftError']);
+});
+
+it.each(['confirm', 'block', 'no active file', 'active after done'])('rejects a premature upload completion during %s', async phase => {
+  const { panel } = browsing();
+  const file = { size: 2, lastModified: 1000, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(2) }) };
+  const upload = panel.uploadFiles([{ rel: 'one', file }]);
+  const job = panel.jobs[0];
+  if (phase === 'block') {
+    job.confirmWaiter({ skip: false, offsetBytes: 0 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(job.sentWaiter).toBeTypeOf('function');
+  } else if (phase === 'no active file') job.activeFileNum = undefined;
+  else if (phase === 'active after done') job.uploadDoneSent = true;
+  panel.onEvent({ t: 'ftDone', id: job.id, fileNum: 1 });
+  await upload;
+  panel.onFtDone(job.id, 1);
+  expect(job.status).toBe('error');
+  expect(job.activeFileNum).toBeUndefined();
+  expect(job.confirmWaiter).toBeUndefined();
+  expect(job.sentWaiter).toBeUndefined();
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftCancel', id: job.id });
+});
+
 it('does not feed a previous file confirmation, digest or block acknowledgement to the next upload', async () => {
   const { panel } = browsing();
   const one = { size: 1, lastModified: 1000, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) };
@@ -332,6 +404,10 @@ it('does not feed a previous file confirmation, digest or block acknowledgement 
   await upload;
   expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftDone', id: job.id, fileNum: 2 });
   expect(job.doneBytes).toBe(1);
+  expect(job.uploadDoneSent).toBe(true);
+  panel.readRemote = vi.fn();
+  panel.onFtDone(job.id, 2);
+  expect(job.status).toBe('done');
 });
 
 it('resolves the current overwrite prompt exactly once even if an extra confirmation arrives', async () => {

@@ -62,6 +62,7 @@
     "upload_skipped_paths": "Unreadable entries · :count",
     "completed_skipped": "Received :size · skipped :count (:skipped)",
     "incomplete_download": "File data does not match the transfer manifest.",
+    "incomplete_upload": "Upload incomplete. The file changed or the receiver finished too early.",
     "remote_folder_changed": "The remote folder or connection changed. Select the files again.",
     "download_target_busy": "Another download uses the same destination path.",
     "invalid_file_list": "Invalid file name or transfer order.",

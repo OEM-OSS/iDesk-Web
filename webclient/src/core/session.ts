@@ -38,6 +38,7 @@ import {
   CANDIDATE_RESEND_MS,
   MAX_PENDING_REMOTE_CANDIDATES,
   RELAY_FALLBACK_DELAY_MS,
+  RTC_AFTER_RELAY_LOSS_MS,
   applicationMid,
   buildIceCandidate,
   candidateAddress,
@@ -225,6 +226,7 @@ export class Session {
   private heldSeq = 0;
   private heldRtcFrame: Uint8Array | undefined;
   private raceTimer: ReturnType<typeof setTimeout> | undefined;
+  private relayLossTimer: ReturnType<typeof setTimeout> | undefined;
   private relayGone = false;
   private selectedUid?: string;
   private receivedRelayFrame = false;
@@ -515,9 +517,18 @@ export class Session {
     this.relayGone = true;
     // A cached SignedId cannot make a closed socket usable again.
     this.heldRelayFrame = undefined;
-    if (this.transport === 'webrtc') return false;
-    if (this.transport === undefined && this.rtc && !this.rtc.done) {
-      if (this.heldTurnAt) this.commitWebRtc('webrtc-turn');
+    if (this.transport === 'webrtc' || (this.transport === undefined && this.rtc && !this.rtc.done)) {
+      // A blocked ICE path may never signal failure. Opening a data channel
+      // without proving the device identity must not renew this deadline.
+      if (!this.cipher && this.relayLossTimer === undefined && this.state !== 'closed' && this.state !== 'error') {
+        this.relayLossTimer = setTimeout(() => {
+          this.relayLossTimer = undefined;
+          if (this.cipher || this.state === 'error' || this.state === 'closed') return;
+          this.sinks.webrtcClose?.();
+          if (!this.retryPair(true)) this.fail(tl('connection_lost_relay'));
+        }, RTC_AFTER_RELAY_LOSS_MS);
+      }
+      if (this.transport === undefined && this.heldTurnAt) this.commitWebRtc('webrtc-turn');
       return false;
     }
     return !this.retryPair();
@@ -542,10 +553,13 @@ export class Session {
 
   private applyAnswer(endpoint: string): void {
     const rtc = this.rtc;
-    if (!rtc || rtc.answered) return;
+    if (!rtc || rtc.answered || rtc.done) return;
     let sdp = '';
     try {
-      if (endpoint) sdp = decodeEndpoint(endpoint).sdp;
+      if (endpoint) {
+        const decoded = decodeEndpoint(endpoint);
+        if (decoded.type === 'answer') sdp = decoded.sdp;
+      }
     } catch {
       sdp = '';
     }
@@ -554,6 +568,7 @@ export class Session {
       // No answer: the device has WebRTC off, is behind a proxy, or is too
       // old. The relay goes ahead alone.
       this.endRace();
+      this.sinks.webrtcClose?.();
       return;
     }
     rtc.answered = true;
@@ -642,7 +657,7 @@ export class Session {
   }
 
   /** Stop exchanging candidates; the outcome is settled. */
-  private endRace(): void {
+  private endRace(awaitingIdentity = false): void {
     const rtc = this.rtc;
     if (rtc && !rtc.done) {
       rtc.done = true;
@@ -652,12 +667,16 @@ export class Session {
       clearTimeout(this.raceTimer);
       this.raceTimer = undefined;
     }
+    if (!awaitingIdentity) {
+      clearTimeout(this.relayLossTimer);
+      this.relayLossTimer = undefined;
+    }
   }
 
   private webRtcKind: 'webrtc' | 'webrtc-turn' = 'webrtc';
 
   private commitWebRtc(kind: 'webrtc' | 'webrtc-turn'): void {
-    this.endRace();
+    this.endRace(true);
     this.transport = 'webrtc';
     this.webRtcKind = kind;
     this.setState('handshake');
@@ -1050,6 +1069,7 @@ export class Session {
   }
 
   private handleClipboard(cb: Clipboard): void {
+    if (cb.content.byteLength > 8 * 1024 * 1024) return;
     if (!cb.compress && cb.format === ClipboardFormat.Text) {
       this.sinks.emit({ t: 'clipboard', text: utf8Dec.decode(cb.content) });
       return;

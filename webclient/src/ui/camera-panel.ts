@@ -179,6 +179,7 @@ export class CameraPanel {
 
   destroy(): void {
     this.stopWorker();
+    this.currentSource = 0;
     this.shell?.remove();
     this.shell = undefined;
     this.canvas = undefined;

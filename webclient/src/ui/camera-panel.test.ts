@@ -35,6 +35,9 @@ it('retires the previous camera muxer on switch and resets the fallback surface'
   expect(close).toHaveBeenCalledOnce();
   panel.onEvent({ t: 'peerInfo', current: 2, displays: [] });
   expect(close).toHaveBeenCalledTimes(2);
+  expect(panel.currentSource).toBe(2);
+  panel.destroy();
+  expect(panel.currentSource).toBe(0);
 });
 
 it('disconnects and terminates its independent worker after a camera session error', () => {

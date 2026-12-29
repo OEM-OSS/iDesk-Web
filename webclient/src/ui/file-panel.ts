@@ -110,7 +110,7 @@ type Job = {
   resolvingConflict?: boolean;
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
-  peerDone?: boolean;
+  uploadDoneSent?: boolean;
 };
 
 type PendingConflict = {
@@ -305,6 +305,14 @@ export class FilePanel {
     }
     this.rtc?.close();
     this.rtc = undefined;
+    // Drain queued decisions before closing the visible dialog. Its callback
+    // pumps the queue, which may still contain a job already removed from UI.
+    for (const item of this.conflicts.splice(0)) item.resolve({ action: 'cancel', applyAll: false });
+    this.openConflict?.cancel();
+    this.finishDialog?.(false);
+    this.openConflict = undefined;
+    this.finishDialog = undefined;
+    this.conflictOpen = false;
     for (const job of this.jobs) {
       if (job.status === 'running' || job.status === 'starting') {
         job.status = 'error';
@@ -312,7 +320,6 @@ export class FilePanel {
         this.abortTransfer(job);
       }
     }
-    this.finishDialog?.(false);
     this.renderJobs();
   }
 
@@ -606,8 +613,10 @@ export class FilePanel {
         this.renderRemote();
         break;
       case 'peerInfo':
-        this.peerPlatform = ev.platform;
-        this.sep = sepForPlatform(this.peerPlatform);
+        if (ev.platform) {
+          this.peerPlatform = ev.platform;
+          this.sep = sepForPlatform(this.peerPlatform);
+        }
         if (this.remotePathValue === '/') {
           this.remoteAtDriveList = this.sep === '\\' || this.remoteEntries.some((e) => e.kind === 'drive');
           if (this.remoteAtDriveList) this.sep = '\\';
@@ -1335,25 +1344,29 @@ export class FilePanel {
         if (this.fsMode) void this.refreshLocal();
         this.renderJobs();
       });
-    } else {
-      // Peer's write side echoed done — upload fully flushed on the far end.
-      job.peerDone = true;
-      if (job.status === 'running' || job.status === 'starting') {
-        if (job.unreadable?.length) {
-          job.status = 'partial';
-          const summary = this.completionText(job);
-          this.log(summary);
-          this.opts.toast(summary);
-        } else {
-          job.status = 'done';
-          this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
-          this.opts.toast(tl('sent_label', { label: job.label }));
-        }
-        if (!this.remoteLoading) this.readRemote(this.remotePathValue);
+    } else if (!this.jobStopped(job)) {
+      if (!job.uploadDoneSent || job.activeFileNum !== undefined) {
+        this.onFtError(id, fileNum, tl('incomplete_upload'));
+        this.post({ c: 'ftCancel', id });
+        return;
       }
-      this.renderJobs();
+      this.finishUpload(job);
     }
-    void fileNum;
+  }
+
+  private finishUpload(job: Job): void {
+    if (job.unreadable?.length) {
+      job.status = 'partial';
+      const summary = this.completionText(job);
+      this.log(summary);
+      this.opts.toast(summary);
+    } else {
+      job.status = 'done';
+      this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
+      this.opts.toast(tl('sent_label', { label: job.label }));
+    }
+    if (!this.remoteLoading) this.readRemote(this.remotePathValue);
+    this.renderJobs();
   }
 
   private onFtError(id: number, fileNum: number, error: string): void {
@@ -1382,7 +1395,7 @@ export class FilePanel {
     if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1) {
       this.abortTransfer(job);
       if (job.unreadable?.length) {
-        this.onFtDone(id, fileNum);
+        this.finishUpload(job);
         return;
       }
       job.status = 'done';
@@ -1454,6 +1467,7 @@ export class FilePanel {
     const job: Job = {
       id,
       kind: 'upload',
+      uploadDoneSent: false,
       label,
       status: 'running',
       totalSize,
@@ -1529,6 +1543,7 @@ export class FilePanel {
           const end = Math.min(offset + FT_BLOCK_SIZE, file.size);
           const buf = new Uint8Array(await file.slice(offset, end).arrayBuffer());
           if (this.jobStopped(job)) return;
+          if (buf.byteLength === 0 || buf.byteLength !== end - offset) throw new Error(tl('incomplete_upload'));
           // The worker acks once its send queue is short: that clocks the upload.
           await new Promise<number>((resolve) => {
             job.sentWaiter = resolve;
@@ -1545,11 +1560,13 @@ export class FilePanel {
       if (this.jobStopped(job)) return;
       job.activeFileNum = undefined;
       this.post({ c: 'ftDone', id, fileNum: files.length });
+      job.uploadDoneSent = true;
       // Completion is reported when the peer echoes done (onFtDone).
     } catch (e) {
       if (!this.jobStopped(job)) {
         job.status = 'error';
         job.error = (e as Error).message;
+        this.abortTransfer(job);
         this.post({ c: 'ftError', id, fileNum: -1, error: job.error ?? 'read failed' });
         this.log(tl('send_failed', { label: job.label, error: job.error }));
         this.renderJobs();

@@ -64,6 +64,7 @@ return [
     'upload_skipped_paths' => '无法读取的项目 · :count 项',
     'completed_skipped' => '已接收 :size · 跳过 :count 个文件（:skipped）',
     'incomplete_download' => '收到的文件数据与传输清单不符。',
+    'incomplete_upload' => '上传未完成。文件已变化或接收端过早结束了传输。',
     'remote_folder_changed' => '远程目录或连接已更改，请重新选择文件。',
     'download_target_busy' => '下载目标路径冲突，请检查文件名和正在进行的任务。',
     'invalid_file_list' => '文件名或传输顺序无效。',

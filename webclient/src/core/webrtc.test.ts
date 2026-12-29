@@ -19,6 +19,7 @@ import {
   stripCandidates,
 } from './webrtc';
 
+const FP = `sha-256 ${Array(32).fill('AB').join(':')}`;
 const CHROME_OFFER = [
   'v=0',
   'o=- 4611731400430051336 2 IN IP4 127.0.0.1',
@@ -32,7 +33,7 @@ const CHROME_OFFER = [
   'a=end-of-candidates',
   'a=ice-ufrag:abcd',
   'a=ice-pwd:0123456789012345678901',
-  'a=fingerprint:sha-256 0A:1B:2C:3D',
+  `a=fingerprint:${FP}`,
   'a=setup:actpass',
   'a=mid:0',
   'a=sctp-port:5000',
@@ -50,7 +51,7 @@ describe('endpoint envelope', () => {
     expect(e.icePolicy).toBe('all');
     expect(e.sdp).not.toContain('a=candidate:');
     expect(e.sdp).not.toContain('a=end-of-candidates');
-    expect(e.sdp).toContain('a=fingerprint:sha-256 0A:1B:2C:3D\r\n');
+    expect(e.sdp).toContain(`a=fingerprint:${FP}\r\n`);
   });
 
   it('refuses anything else', () => {
@@ -66,15 +67,29 @@ describe('endpoint envelope', () => {
 });
 
 describe('fingerprint and mid', () => {
-  it('takes a session-level fingerprint before a media one', () => {
-    const sdp = 'v=0\r\na=fingerprint:sha-256 AA\r\nm=application 9 x\r\na=fingerprint:sha-256 BB\r\n';
-    expect(sdpFingerprint(sdp)).toBe('sha-256 AA');
+  const app = 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel';
+  const attr = `a=fingerprint:${FP}`;
+  it.each([256, 384, 512])('normalizes a single SHA-%i session or application fingerprint', bits => {
+    const digest = Array(bits / 8).fill('aB').join(':');
+    const input = `a=fingerprint:SHA-${bits}  ${digest}`;
+    const expected = `sha-${bits} ${digest.toUpperCase()}`;
+    expect(sdpFingerprint(`v=0\r${input}\r${app}\r`)).toBe(expected);
+    expect(sdpFingerprint(`v=0\n${app}\n${input}\n`)).toBe(expected);
+    expect(sdpFingerprint(CHROME_OFFER)).toBe(FP);
   });
 
-  it('falls back to the first application section', () => {
-    expect(sdpFingerprint(CHROME_OFFER)).toBe('sha-256 0A:1B:2C:3D');
-    const sdp = 'v=0\r\nm=audio 9 x\r\na=fingerprint:sha-256 AU\r\nm=application 9 x\r\na=fingerprint:sha-256 AP\r\n';
-    expect(sdpFingerprint(sdp)).toBe('sha-256 AP');
+  it('rejects absent, conflicting, repeated, unrelated, weak and malformed fingerprints', () => {
+    for (const lines of [
+      [attr], [app], ['m=applicationX 9 x', attr], [app, attr, app],
+      [app, attr, app.toUpperCase()], ['m=application ', attr],
+      [attr, app, attr.replace('AB', 'CD')], [app, attr, attr],
+      ['m=audio 9 x', attr, app], [app, attr, 'm=audio 9 x', attr],
+      [app, attr, `\r${attr.toUpperCase()}`], [app, attr, ` ${attr}`],
+      [app, attr.replace('sha-256', 'sha-1')], [app, attr.replace('sha-256', 'md5')],
+      [app, attr.replace('sha-256', 'sha-512')], [app, attr.replace('AB', 'GH')],
+      [app, attr.slice(0, -3)], [app, attr + ' extra'], [app, attr + '\0'],
+    ]) expect(sdpFingerprint(['v=0', ...lines].join('\r\n'))).toBe('');
+    expect(sdpFingerprint(`${app}\r\n${attr}\r${attr}`)).toBe('');
     expect(sdpFingerprint('v=0\r\n')).toBe('');
   });
 

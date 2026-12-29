@@ -134,7 +134,7 @@ import { showWindowsSessions, watchFirstFrame, type WindowsOffer } from './windo
 // external importers.
 export * from './common';
 
-type RdWindow = Window & { __RD__?: RdGlobalConfig };
+type RdWindow = Window & { __RD__?: RdGlobalConfig; __rdApp?: RdApp };
 
 /** Screen pixels per CSS pixel (Windows display scaling times browser zoom). */
 function devicePixels(): number {
@@ -260,6 +260,10 @@ const SOFT_KEY_CONTROL: Record<SoftKey, ControlKey> = {
 };
 
 export class RdApp {
+  private readonly lifetime = new AbortController();
+  private stopViewport?: () => void;
+  private resizeObserver?: ResizeObserver;
+  private keyboardFrame?: number;
   private cfg: RdGlobalConfig | undefined;
   private el!: Els;
   private canvas!: HTMLCanvasElement;
@@ -403,7 +407,7 @@ export class RdApp {
   private ckbd: CompactKeyboard | undefined;
 
   mount(): void {
-    (window as unknown as { __rdApp?: RdApp }).__rdApp = this; // console/debug handle
+    (window as RdWindow).__rdApp = this; // console/debug handle
     this.cfg = (window as unknown as RdWindow).__RD__;
     this.ensureDom();
     this.renderTopBar();
@@ -414,7 +418,7 @@ export class RdApp {
     this.setupExtraKeys();
     if (coarsePointer()) {
       this.setupMobileBar();
-      trackVisualViewport(this.el.root, (s) => this.onViewportChange(s));
+      this.stopViewport = trackVisualViewport(this.el.root, (s) => this.onViewportChange(s));
     }
 
     const attr = document
@@ -485,7 +489,7 @@ export class RdApp {
       this.endVoiceCall(true);
       this.releaseRemoteSecurityState();
       this.post({ c: 'disconnect' });
-    });
+    }, { signal: this.lifetime.signal });
   }
 
   // --- DOM scaffolding -------------------------------------------------------
@@ -561,7 +565,7 @@ export class RdApp {
     root.dataset.state = 'closed';
     viewport.dataset.fit = 'fit';
     // Safari's own pinch would zoom the whole page out from under the session.
-    viewport.addEventListener('gesturestart', (e) => e.preventDefault());
+    viewport.addEventListener('gesturestart', (e) => e.preventDefault(), { signal: this.lifetime.signal });
     let tpCursor = document.getElementById('rd-tp-cursor');
     if (!tpCursor) {
       tpCursor = document.createElement('div');
@@ -575,7 +579,8 @@ export class RdApp {
     }
     this.tpCursor = tpCursor;
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => this.updateView()).observe(viewport);
+      this.resizeObserver = new ResizeObserver(() => this.updateView());
+      this.resizeObserver.observe(viewport);
     }
     // Scale mode counts screen pixels: follow a move to a monitor with another
     // scaling, or a browser zoom, even when the CSS size stays the same.
@@ -584,7 +589,7 @@ export class RdApp {
         matchMedia(`(resolution: ${devicePixels()}dppx)`).addEventListener('change', () => {
           this.updateView();
           watchDpr();
-        }, { once: true });
+        }, { once: true, signal: this.lifetime.signal });
       };
       watchDpr();
     }
@@ -692,7 +697,7 @@ export class RdApp {
       updateSideLayout();
     };
 
-    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('fullscreenchange', onFullscreenChange, { signal: this.lifetime.signal });
     onFullscreenChange();
   }
 
@@ -2132,7 +2137,12 @@ export class RdApp {
     if (on) this.el.root.dataset.ckbd = '1';
     else delete this.el.root.dataset.ckbd;
     this.syncSoftKeyboardButton();
-    requestAnimationFrame(() => (on ? this.keyboardSpaceOpened(false) : this.keyboardSpaceClosed()));
+    if (this.keyboardFrame !== undefined) cancelAnimationFrame(this.keyboardFrame);
+    this.keyboardFrame = requestAnimationFrame(() => {
+      this.keyboardFrame = undefined;
+      if (on) this.keyboardSpaceOpened(false);
+      else this.keyboardSpaceClosed();
+    });
   }
 
   /** Hide whichever keyboard is open (extra-keys bar button). */
@@ -2351,15 +2361,16 @@ export class RdApp {
     this.el.root.insertBefore(this.ckbd.el, this.el.dock);
     this.syncOrientation();
     this.syncBar();
-    document.addEventListener('fullscreenchange', () => this.syncBar());
+    const signal = this.lifetime.signal;
+    document.addEventListener('fullscreenchange', () => this.syncBar(), { signal });
     const onRotate = (): void => this.syncOrientation();
-    screen.orientation?.addEventListener?.('change', onRotate);
-    window.addEventListener('orientationchange', onRotate);
-    window.addEventListener('resize', onRotate);
+    screen.orientation?.addEventListener?.('change', onRotate, { signal });
+    window.addEventListener('orientationchange', onRotate, { signal });
+    window.addEventListener('resize', onRotate, { signal });
     // Remember where the remote screen was last touched (keyboard avoidance).
     this.el.viewport.addEventListener('pointerdown', (e) => {
       if (e.target === this.canvas || e.target === this.videoEl) this.focusFrac = this.clientToFrac(e.clientX, e.clientY);
-    }, true);
+    }, { capture: true, signal });
   }
 
   /** Dock the bar to the remembered edge for the way the device is held. */
@@ -3311,7 +3322,7 @@ export class RdApp {
           !!parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
         this.el.btnMonitors.hidden = this.displays.length < 2 && !hasDisplayControls;
         this.syncBar();
-        document.title = `${this.peerId} — iDesk`;
+        if (!this.share) document.title = `${this.peerId} — iDesk`;
         break;
       }
       case 'switchDisplay': {
@@ -3437,8 +3448,6 @@ export class RdApp {
         break;
       case 'loginError':
         this.clearRestartFlow();
-        this.teardown();
-        this.hideTwoFactor();
         if (this.connectedWithSavedHash) {
           // The stored credential no longer works (password changed) — drop it.
           clearSavedHash(this.cfg, this.peerId);
@@ -3456,11 +3465,11 @@ export class RdApp {
         }
         // A share viewer has no password to try: only the person at the device can let them in.
         if (this.share) loginMessage = `${tl('share_refused')} (${ev.message || tl('login_failed')})`;
-        this.showOverlay();
-        this.setOverlayBusy(false);
-        this.setOverlayError(loginMessage);
-        this.el.passwordInput.focus();
-        this.el.passwordInput.select();
+        this.setState('error', loginMessage);
+        if (!this.share) {
+          this.el.passwordInput.focus();
+          this.el.passwordInput.select();
+        }
         break;
     }
   }
@@ -4064,14 +4073,30 @@ export class RdApp {
   }
 
   dispose(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.stopViewport?.();
+    this.resizeObserver?.disconnect();
+    if (this.keyboardFrame !== undefined) cancelAnimationFrame(this.keyboardFrame);
     this.tickets?.dispose();
     this.clearRestartFlow();
-    this.teardown();
+    this.teardown(true);
     this.filePanel?.destroy();
     this.filePanel = undefined;
     this.destroyAdvancedPanels();
     this.closePop();
-    if (this.ticker) clearInterval(this.ticker);
+    this.ckbd?.destroy();
+    this.xkeys?.destroy();
+    clearInterval(this.ticker);
+    clearTimeout(this.toastTimer);
+    clearTimeout(this.shareWaitTimer);
+    clearTimeout(this.tpCursorFade);
+    // The remaining listeners belong to controls created under this root.
+    // A later mount must get fresh controls, including the transferred canvas.
+    if (typeof window !== 'undefined' && (window as RdWindow).__rdApp === this) {
+      delete (window as RdWindow).__rdApp;
+      this.el.root.replaceChildren();
+    }
   }
 }
 
