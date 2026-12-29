@@ -96,6 +96,7 @@ class PruneLogs extends Command
         foreach (self::TABLES as $table) {
             $query = DB::table($table)
                 ->when($table === 'audit_connections', fn ($q) => $q->whereNotNull('closed_at'))
+                ->when($table === 'notification_deliveries', fn ($q) => $q->whereNull('next_retry_at'))
                 ->when($table === 'relay_sessions', fn ($q) => $q->whereNotNull('ended_at'));
             if ($cutoff === null) {
                 $query->where('id', '<=', $lastIds[$table]);

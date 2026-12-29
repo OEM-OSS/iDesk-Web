@@ -123,15 +123,14 @@ class AuthController extends Controller
         ]);
         $user = $ok ? Auth::getLastAttempted() : null;
 
-        LoginLog::create([
-            'user_id' => $user?->id,
-            'username' => $credentials['username'],
-            'client' => 'web',
-            'ip' => $request->ip(),
-            'successful' => $ok,
-        ]);
-
         if (! $ok || ! $user) {
+            LoginLog::create([
+                'user_id' => null,
+                'username' => $credentials['username'],
+                'client' => 'web',
+                'ip' => $request->ip(),
+                'successful' => false,
+            ]);
             RateLimiter::hit($accountKey, self::DECAY);
             RateLimiter::hit($addressKey, self::DECAY);
 
@@ -211,7 +210,7 @@ class AuthController extends Controller
             $request->session()->put('mail_repair', true);
         }
 
-        Auth::login($user, $remember);
+        $this->signIn($request, $user, $remember);
         $request->session()->regenerate();
 
         return redirect()->intended(route('overview'));
@@ -304,7 +303,7 @@ class AuthController extends Controller
         // Trust this browser so the next sign-in from it is uninterrupted.
         TrustedDevice::remember($user, $request);
 
-        Auth::login($user, (bool) ($pending['remember'] ?? false));
+        $this->signIn($request, $user, (bool) ($pending['remember'] ?? false));
         $request->session()->forget('email_verify');
         $request->session()->regenerate();
 
@@ -343,7 +342,7 @@ class AuthController extends Controller
                 ]);
             }
 
-            Auth::login($user, $remember);
+            $this->signIn($request, $user, $remember);
             $request->session()->forget('email_verify');
             $request->session()->regenerate();
             $request->session()->put('mail_repair', true);
@@ -371,14 +370,14 @@ class AuthController extends Controller
         );
 
         if (! $sent) {
-            Log::warning('Sign-in verification email could not be sent; letting '.$user->username.' through.');
+            Log::warning('Sign-in verification email could not be sent for '.$user->username.'.');
 
             LoginLog::create([
                 'user_id' => $user->id,
                 'username' => $user->username,
                 'client' => 'web',
                 'ip' => $request->ip(),
-                'successful' => true,
+                'successful' => false,
                 'note' => 'email-verification send failed',
             ]);
 
@@ -481,7 +480,7 @@ class AuthController extends Controller
         RateLimiter::clear($throttleKey);
         RateLimiter::clear(self::codeUserKey($user));
 
-        Auth::login($user, $remember);
+        $this->signIn($request, $user, $remember);
         $request->session()->forget('2fa');
         $request->session()->regenerate();
 
@@ -491,6 +490,18 @@ class AuthController extends Controller
         }
 
         return $redirect;
+    }
+
+    private function signIn(Request $request, User $user, bool $remember): void
+    {
+        Auth::login($user, $remember);
+        LoginLog::create([
+            'user_id' => $user->id,
+            'username' => $user->username,
+            'client' => 'web',
+            'ip' => $request->ip(),
+            'successful' => true,
+        ]);
     }
 
     public function logout(Request $request): RedirectResponse

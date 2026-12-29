@@ -122,9 +122,11 @@ it('completes the sign-in with the right code and trusts the browser', function 
 
     passwordLogin();
     $code = capturedCode();
+    expect(LoginLog::where('successful', true)->count())->toBe(0);
 
     $response = test()->post(route('login.email.attempt'), ['code' => $code]);
     $response->assertRedirect(route('overview'))->assertCookie(TrustedDevice::COOKIE);
+    expect(LoginLog::where('successful', true)->sole()->user_id)->toBe($user->id);
 
     test()->assertAuthenticatedAs($user);
     expect($user->trustedDevices()->count())->toBe(1);
@@ -357,7 +359,8 @@ it('keeps an ordinary user out when the relay refuses the message', function () 
     passwordLogin()->assertSessionHasErrors('username');
 
     test()->assertGuest();
-    expect(LoginLog::where('note', 'email-verification send failed')->exists())->toBeTrue();
+    expect(LoginLog::where('note', 'email-verification send failed')->exists())->toBeTrue()
+        ->and(LoginLog::where('successful', true)->count())->toBe(0);
 });
 
 it('lets someone who can fix the relay in, and marks them for repair', function () {

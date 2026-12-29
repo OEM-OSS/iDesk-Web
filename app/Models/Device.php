@@ -88,8 +88,18 @@ class Device extends Model
 
         static::updated(function (Device $device) {
             $previous = (string) $device->getOriginal('uuid');
-            if ($device->wasChanged('rustdesk_id') || ($device->wasChanged('uuid') && $previous !== ''
-                && ! \App\Support\DeviceUuid::matches($previous, (string) $device->uuid))) {
+            $rotated = $device->wasChanged('uuid') && $previous !== ''
+                && ! \App\Support\DeviceUuid::matches($previous, (string) $device->uuid);
+            if ($rotated) {
+                $device->getConnection()->transaction(function () use ($device) {
+                    $now = now();
+                    $shares = DeviceShare::where('device_id', $device->id);
+                    (clone $shares)->whereNull('revoked_at')->update(['revoked_at' => $now]);
+                    DeviceShareSession::whereIn('device_share_id', $shares->select('id'))
+                        ->whereNull('ended_at')->update(['ended_at' => $now]);
+                });
+            }
+            if ($device->wasChanged('rustdesk_id') || $rotated) {
                 AddressBookEntry::where('device_id', $device->id)->update(['device_id' => null, 'device_linked' => true]);
                 AddressBookEntry::registerDevice($device);
             }

@@ -155,9 +155,15 @@ class ShareController extends Controller
     {
         try {
             DB::transaction(function () use ($share, $session) {
-                DeviceShare::query()->whereKey($share->id)->lockForUpdate()->first();
-                $share->sessions()->save($session);
-                if ($share->sessions()->live()->count() > $share->max_viewers) {
+                $locked = DeviceShare::query()->whereKey($share->id)->lockForUpdate()->first();
+                if (! $locked || $locked->revoked_at || ! $locked->expires_at?->isFuture()
+                    || ! hash_equals($locked->token_hash, $share->token_hash)
+                    || ($session->exists && ! $locked->sessions()->whereKey($session->id)
+                        ->whereNull('ended_at')->lockForUpdate()->first())) {
+                    throw new \OverflowException('share link ended');
+                }
+                $locked->sessions()->save($session);
+                if ($locked->sessions()->live()->count() > $locked->max_viewers) {
                     throw new \OverflowException('share link full');
                 }
             });

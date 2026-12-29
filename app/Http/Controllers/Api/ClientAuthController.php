@@ -146,9 +146,8 @@ class ClientAuthController extends Controller
             $lock->release();
         }
 
-        $this->log($request, $username, $ok ? $user : null, $ok);
-
         if (! $ok) {
+            $this->log($request, $username, null, false);
             // Same reasoning as the console form: unauthenticated, repeatable,
             // and delivery is a synchronous HTTP call, so it happens after the
             // response and its cooldown keys on the address alone.
@@ -351,8 +350,11 @@ class ClientAuthController extends Controller
             'type' => $deviceInfo['type'] ?? null,
         ], $sessionVersion, $request->ip());
         if ($token === null) {
+            $this->log($request, $user->username, null, false, 'device enrollment failed');
+
             return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
         }
+        $this->log($request, $user->username, $user, true);
 
         // AuthBody: access_token, type and user are required by the client.
         return response()->json([

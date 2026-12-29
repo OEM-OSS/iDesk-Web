@@ -185,3 +185,14 @@ it('deletes only eligible primary keys in bounded batches on every database', fu
     expect($queries)->toHaveCount(2)->and($deleted)->toBe(1100)
         ->and(AlarmLog::sole()->rustdesk_id)->toBe('222');
 });
+
+it('keeps retryable notifications through retention and full clears', function () {
+    $table = DB::table('notification_deliveries');
+    $row = ['event' => 'alarm', 'title' => 'Retry', 'status' => 'failed', 'created_at' => now()->subDays(90)];
+    $table->insert($row + ['next_retry_at' => now()->subMinute()]);
+    $table->insert($row);
+    PruneLogs::pruneBefore(now()->subDay(), 1);
+    expect($table->count())->toBe(1);
+    PruneLogs::clearAll();
+    expect($table->sole()->next_retry_at)->not->toBeNull();
+});

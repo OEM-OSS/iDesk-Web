@@ -272,3 +272,25 @@ it('warns when the device strategy allows password logins only', function () {
     $this->device->forceFill(['strategy_acked_options' => ['approve-mode' => 'password-click']])->saveQuietly();
     $card()->assertDontSee($warning);
 });
+
+it('ends open viewers on an identity change but accepts an equivalent UUID encoding', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    [$other] = makeShare($this->admin, $this->other);
+    $this->device->update(['uuid' => base64_encode('u-1')]);
+    expect($share->refresh()->revoked_at)->toBeNull();
+    $this->device->update(['uuid' => 'a-new-device']);
+    expect($share->refresh()->revoked_at)->not->toBeNull()
+        ->and($share->sessions()->sole()->ended_at)->not->toBeNull()
+        ->and($other->refresh()->revoked_at)->toBeNull();
+    pingShare($token, $key)->assertStatus(410);
+});
+
+it('rechecks an already loaded link inside the slot lock', function (string $field) {
+    [$stale] = makeShare($this->admin, $this->device);
+    DeviceShare::whereKey($stale->id)->update([$field => now()->subMinute()]);
+    $controller = app(\App\Http\Controllers\ShareController::class);
+    $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
+        ->and($stale->sessions()->count())->toBe(0);
+})->with(['revoked_at', 'expires_at']);

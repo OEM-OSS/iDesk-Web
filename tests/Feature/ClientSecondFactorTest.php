@@ -3,6 +3,7 @@
 use App\Mail\LoginVerificationCode;
 use App\Models\AlarmLog;
 use App\Models\ClientToken;
+use App\Models\LoginLog;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\MailSettings;
@@ -85,14 +86,24 @@ it('asks a TOTP user for the code before issuing a token', function () {
         ->assertJsonPath('user.name', 'operator')
         ->assertJsonMissingPath('access_token');
 
-    expect(ClientToken::count())->toBe(0);
+    expect(ClientToken::count())->toBe(0)
+        ->and(LoginLog::where('successful', true)->count())->toBe(0);
 
     clientCodeStep($step1->json('secret'), clientTotpNow($secret))
         ->assertOk()
         ->assertJsonPath('type', 'access_token')
         ->assertJsonStructure(['access_token', 'user' => ['name']]);
 
-    expect(ClientToken::count())->toBe(1);
+    expect(ClientToken::count())->toBe(1)
+        ->and(LoginLog::where('successful', true)->sole()->username)->toBe('operator');
+});
+
+it('never records success for a rejected device enrollment', function () {
+    clientTfaUser();
+    \App\Models\Device::create(['rustdesk_id' => '123456789', 'uuid' => 'different']);
+    clientPasswordStep()->assertJsonPath('error', \App\Services\DeviceEnrollment::INVALID_DEVICE);
+    expect(LoginLog::where('successful', true)->count())->toBe(0)
+        ->and(ClientToken::count())->toBe(0);
 });
 
 it('refuses a wrong code, then a replayed one', function () {
