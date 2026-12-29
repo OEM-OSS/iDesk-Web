@@ -312,6 +312,41 @@ it('preserves the publishable native WS route over an earlier unavailable duplic
     expect($this->pool->published())->toBe($after);
 })->with(['disabled', 'draining', 'unready', 'old-key']);
 
+it('keeps every native WS route while an entire domain is unavailable and resolves it after recovery', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $first = $manager->createLegacy([
+        'name' => 'First', 'advertise_host' => 'edge.example', 'advertise_port' => 32117, 'sort_order' => 1,
+    ]);
+    $later = $manager->createLegacy([
+        'name' => 'Later', 'advertise_host' => 'edge.example', 'advertise_port' => 33117,
+        'native_ws_enabled' => true, 'sort_order' => 2,
+    ]);
+    RelayNode::whereKey($first->id)->update([
+        'advertise_host' => 'EDGE.example.', 'native_ws_enabled' => true, 'enabled' => false,
+    ]);
+    RelayNode::whereKey($later->id)->update(['draining' => true]);
+    $before = $this->pool->published();
+    expect($before['nodes'])->toBe([]);
+    $this->migration->migrate();
+    $this->migration->migrate();
+    expect($this->pool->published())->toBe($before)
+        ->and($first->refresh()->native_ws_enabled)->toBeTrue()
+        ->and($later->refresh()->native_ws_enabled)->toBeTrue();
+
+    RelayNode::whereKey($later->id)->update(['draining' => false]);
+    expect(array_column($this->pool->published()['nodes'], 'native_ws_enabled'))->toBe([true]);
+    RelayNode::whereKey($first->id)->update(['enabled' => true]);
+    $recovered = $this->pool->published();
+    expect(array_column($recovered['nodes'], 'native_ws_enabled'))->toBe([true, false])
+        ->and($later->refresh()->native_ws_enabled)->toBeTrue();
+    $this->migration->migrate();
+    expect($this->pool->published()['nodes'])->toBe($recovered['nodes'])
+        ->and($this->pool->published()['version'])->toBeGreaterThan($recovered['version'])
+        ->and($first->refresh()->native_ws_enabled)->toBeTrue()
+        ->and($later->refresh()->native_ws_enabled)->toBeFalse();
+});
+
 it('does not claim a canonical local browser bridge already owned by another relay', function () {
     $this->migration->migrate();
     $manager = app(RelayNodeManager::class);

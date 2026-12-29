@@ -64,23 +64,31 @@ class RelayNodeMigration
             $disabled = RelayNode::where('native_ws_enabled', true)
                 ->whereIn('advertise_port', [$port, $port - 1])->update(['native_ws_enabled' => false]);
             $changed = $changed || $disabled > 0;
-            // Older volumes could advertise one native WebSocket DNS route on
-            // multiple ports. Persist the winner so hbbs gets a new version.
+            // Use publication order, but don't discard any configured routes
+            // while every candidate on a domain is still waiting to recover.
             $domains = $duplicates = [];
             $key = RelayNodeManager::fingerprint();
-            $nodes = RelayNode::where('native_ws_enabled', true)->lockForUpdate()->get()
-                ->sortBy(fn (RelayNode $node) => [
-                    $this->pool->isPublishable($node, $key) ? 0 : 1, $node->sort_order, $node->id,
-                ]);
+            $nodes = RelayNode::where('native_ws_enabled', true)->orderBy('sort_order')
+                ->orderBy('id')->lockForUpdate()->get();
             foreach ($nodes as $node) {
                 $domain = RelayNodeValidation::nativeWsDomain($node->advertise_host);
-                if ($domain === null) {
+                if ($domain !== null) {
+                    $domains[$domain][] = $node;
+                }
+            }
+            foreach ($domains as $routes) {
+                if (count($routes) < 2) {
                     continue;
                 }
-                if (isset($domains[$domain])) {
-                    $duplicates[] = $node->id;
+                $winner = collect($routes)->first(fn (RelayNode $node) => $this->pool->isPublishable($node, $key));
+                if ($winner === null) {
+                    continue;
                 }
-                $domains[$domain] = true;
+                foreach ($routes as $route) {
+                    if ($route->id !== $winner->id) {
+                        $duplicates[] = $route->id;
+                    }
+                }
             }
             if ($duplicates) {
                 RelayNode::whereIntegerInRaw('id', $duplicates)->update(['native_ws_enabled' => false]);
