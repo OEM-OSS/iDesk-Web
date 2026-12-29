@@ -4,7 +4,7 @@ set -f
 project=idesk-__UID__
 printf 'Remove %s, its data, volumes and token on this host? [y/N] ' "$project" >/dev/tty
 IFS= read -r consent </dev/tty
-case "$consent" in y|Y) ;; *) exit 0 ;; esac
+case "$consent" in y|Y|yes|YES) ;; *) exit 0 ;; esac
 
 case "${HOME:-}" in /*) ;; *) fail 'An absolute HOME directory is required.' ;; esac
 home_dir="$HOME/.config/idesk/relay-__UID__"

@@ -160,6 +160,32 @@ it('requires installation consent and offers official and Aliyun Docker sources 
         ->not->toContain('/etc/docker/daemon.json');
 });
 
+it('routes known Aliyun distributions directly and makes both APT installation steps noninteractive', function () {
+    $script = app(RelayDeployment::class)->command(relayDeploymentNode());
+    $download = strpos($script, 'https://get.docker.com');
+    expect($download)->not->toBeFalse();
+    $beforeDownload = (string) str(substr($script, 0, $download))->squish();
+    expect($beforeDownload)
+        ->toContain('if [ "$source_id" = 2 ]; then case "$ID" in '
+            .'debian|ubuntu) aliyun_apt; exit ;; '
+            .'centos|rhel|rocky|almalinux|fedora) install_rpm; exit ;; esac fi')
+        ->toContain('$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl')
+        ->toContain('$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin');
+    expect(substr_count($script, 'apt-get install -y'))->toBe(2)
+        ->and(substr($script, $download))->toContain('--mirror Aliyun');
+});
+
+it('shares one Docker start and bounds readiness polling on both install and stopped-service paths', function () {
+    $script = app(RelayDeployment::class)->command(relayDeploymentNode());
+    expect((string) str($script)->squish())
+        ->toContain('wait_engine() { attempt=0 while [ "$attempt" -lt 10 ]; do sleep 1 '
+            .'if select_engine; then return 0; fi attempt=$((attempt + 1)) done fail ')
+        ->toContain('needs_start=no if ! compose_available; then')
+        ->toContain('needs_start=yes elif ! select_engine; then needs_start=yes fi')
+        ->toContain('if [ "$needs_start" = yes ]; then start_docker wait_engine fi');
+    expect(preg_match_all('/^\h*start_docker\h*$/m', $script))->toBe(1);
+});
+
 it('maps a safe WSS location to the actual published WebSocket port even when the public TCP port collides', function () {
     $deployment = app(RelayDeployment::class);
     $node = relayDeploymentNode(['ws_url' => 'wss://east.example.test:9443/edge-v2/hbbr_1///?ignored=1']);
@@ -194,7 +220,9 @@ it('falls back to the default location for absent and unsafe WSS paths', functio
 it('requires confirmation and confines uninstall to the selected Compose project and its two directories', function () {
     $node = relayDeploymentNode();
     $script = app(RelayDeployment::class)->templates($node)['uninstall'];
-    expect($script)->toContain('[y/N]', 'y|Y) ;; *) exit 0', 'project=idesk-'.$node->node_uid)
+    $confirmation = 'case "$consent" in y|Y|yes|YES) ;; *) exit 0 ;; esac';
+    expect(app(RelayDeployment::class)->command($node))->toContain($confirmation);
+    expect($script)->toContain('[y/N]', $confirmation, 'project=idesk-'.$node->node_uid)
         ->toContain('$HOME/.config/idesk/relay-'.$node->node_uid, '/opt/idesk/relay-'.$node->node_uid)
         ->toContain('! -L "$home_dir"', '! -L "$panel_dir"', 'rmdir "$HOME/.config/idesk"', 'rmdir /opt/idesk')
         ->toContain('label="com.docker.compose.project=$project"', 'docker stop "$container"', 'docker rm "$container"')
@@ -206,7 +234,7 @@ it('requires confirmation and confines uninstall to the selected Compose project
     foreach (['ps', 'network ls', 'volume ls'] as $command) {
         expect($script)->toMatch('/docker '.$command.' [^\n]*--filter "label=\$label"/');
     }
-    expect(strpos($script, 'y|Y)'))->toBeLessThan(strpos($script, 'down -v --remove-orphans'));
+    expect(strpos($script, $confirmation))->toBeLessThan(strpos($script, 'down -v --remove-orphans'));
 });
 
 it('gates scheduling and maintenance, records the operator and keeps audit entries out of read-only details', function () {

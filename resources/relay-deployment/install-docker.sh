@@ -18,6 +18,16 @@ start_docker() {
     fi
 }
 
+wait_engine() {
+    attempt=0
+    while [ "$attempt" -lt 10 ]; do
+        sleep 1
+        if select_engine; then return 0; fi
+        attempt=$((attempt + 1))
+    done
+    fail 'Cannot access the local Docker service and Compose plugin after 10 checks. Check permissions.'
+}
+
 download() {
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL --connect-timeout 15 --max-time 120 "$1"
@@ -43,7 +53,7 @@ aliyun_apt() {
     $SUDO cp "$work/docker.list" "$repo"
     $SUDO chmod 644 "$key" "$repo"
     $SUDO apt-get update
-    $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 }
 
 install_rpm() {
@@ -89,7 +99,7 @@ install_docker() (
         if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
             if command -v apt-get >/dev/null 2>&1; then
                 $SUDO apt-get update
-                $SUDO apt-get install -y ca-certificates curl
+                $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
             elif command -v dnf >/dev/null 2>&1; then
                 $SUDO dnf install -y ca-certificates curl
             elif command -v yum >/dev/null 2>&1; then
@@ -97,6 +107,13 @@ install_docker() (
             elif command -v zypper >/dev/null 2>&1; then
                 $SUDO zypper --non-interactive install ca-certificates curl
             fi
+        fi
+        # Use the selected mirror directly where we know the repository layout.
+        if [ "$source_id" = 2 ]; then
+            case "$ID" in
+                debian|ubuntu) aliyun_apt; exit ;;
+                centos|rhel|rocky|almalinux|fedora) install_rpm; exit ;;
+            esac
         fi
         if download https://get.docker.com > "$work/install.sh" && grep -q '^#!/bin/sh' "$work/install.sh"; then
             if [ "$source_id" = 2 ]; then
@@ -111,16 +128,13 @@ install_docker() (
                 $SUDO zypper --non-interactive install docker docker-compose
                 ;;
             centos|rhel|rocky|almalinux|fedora) install_rpm ;;
-            debian|ubuntu)
-                [ "$source_id" = 2 ] || fail 'Docker official installation failed. Check connectivity or select Aliyun.'
-                printf '%s\n' 'Using the Aliyun Docker CE repository directly.'
-                aliyun_apt
-                ;;
+            debian|ubuntu) fail 'Docker official installation failed. Check connectivity or select Aliyun.' ;;
             *) fail 'Install Docker and the Compose plugin for this distribution, then retry.' ;;
         esac
     fi
 )
 
+needs_start=no
 if ! compose_available; then
     printf 'Install the latest Docker and Compose plugin? [y/N] ' >/dev/tty
     IFS= read -r consent </dev/tty
@@ -132,9 +146,11 @@ if ! compose_available; then
     case "$source_id" in ''|1) source_id=1 ;; 2) ;; *) fail 'Unknown installation source.' ;; esac
     install_docker </dev/null
     compose_available || fail 'Docker or its Compose plugin is unavailable after installation.'
-    start_docker
+    needs_start=yes
+elif ! select_engine; then
+    needs_start=yes
 fi
-if ! select_engine; then
+if [ "$needs_start" = yes ]; then
     start_docker
-    select_engine || fail 'Cannot access the local Docker service and Compose plugin. Check permissions.'
+    wait_engine
 fi

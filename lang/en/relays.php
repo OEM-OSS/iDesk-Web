@@ -105,7 +105,7 @@ return [
     'wss_bridge' => 'If OpenResty uses a container bridge and returns 502, join the relay container to 1panel-network. In proxy_pass, replace 127.0.0.1 with the relay container name and use container port :port.',
     'wss_ip' => 'If you use an IP address and an IP SSL certificate, set this IP site as the default site in the advanced website settings in 1Panel.',
     'wss_setup' => 'This node has no browser WSS URL yet. The template uses /ws/relay. After configuring HTTPS, edit the node and enter wss://.../ws/relay with your domain or IP in place of the dots.',
-    'help_uninstall' => 'Run on the relay host as the original deployment user. Enter y or Y to confirm or press Enter to cancel. Afterwards, disable or delete the node in the console and remove its 1Panel stack record.',
+    'help_uninstall' => 'Run on the relay host as the original deployment user. Type y, Y, yes or YES to confirm. Press Enter alone to cancel. Afterwards, disable or delete the node in the console and remove its 1Panel stack record.',
     'uninstall_warning' => 'This permanently deletes the containers, networks, volumes and local node directories for :project, including its token and instance identity. Back up first. Other nodes and the Docker service are unaffected.',
     'token_prefilled' => 'The token is filled in. Copy and run to replace the token file. Closing this dialog hides the token. Keep the script private and remove it from your clipboard and shell history after use.',
     'bash_prompt' => 'The script reuses a nonempty token file. Otherwise, paste the token at the hidden prompt.',
