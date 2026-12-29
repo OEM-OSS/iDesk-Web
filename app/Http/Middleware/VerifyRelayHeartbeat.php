@@ -48,8 +48,11 @@ final class VerifyRelayHeartbeat extends VerifyRelayNode
         $sample = json_decode($request->getContent(), true);
         abort_unless(is_array($sample), 422);
         $boot = $sample['boot_id'] ?? null;
-        abort_unless(is_string($boot) && $node->credential->boot_id
-            && hash_equals($node->credential->boot_id, $boot), 409);
+        $bound = $node->credential->boot_id;
+        abort_unless(is_string($boot) && $bound !== null, 409);
+        if (! hash_equals($bound, $boot)) {
+            return response()->json(['error' => 'boot-superseded'], 409, ['X-IDesk-Boot-Superseded' => '1']);
+        }
         $request->attributes->set('relay_heartbeat', $sample);
         $request->attributes->set('relay_runtime_epoch', $epoch);
 

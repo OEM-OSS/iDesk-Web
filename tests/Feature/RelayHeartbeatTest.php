@@ -117,13 +117,25 @@ it('isolates node identity, boot, restore epoch and revoked credentials', functi
 
     $boot = (string) Str::uuid();
     $this->postJson('/api/relay-node/register', $this->registration, ['X-IDesk-Boot-Id' => $boot] + $this->registrationHeaders)->assertOk();
-    $this->postJson($this->url, $sample, $auth)->assertConflict();
+    $this->postJson($this->url, $sample, $auth)->assertConflict()->assertHeader('X-IDesk-Boot-Superseded', '1');
     $this->postJson($this->url, ['boot_id' => $boot] + $sample, $auth)->assertOk();
     Setting::put('relay_runtime_epoch', (string) Str::uuid());
     expect($this->runtime->status($this->node->fresh())['heartbeat'])->toBe('unknown')
         ->and($this->runtime->trend($this->node->fresh()))->toBe([]);
     $this->manager->revoke($this->node);
     $this->postJson($this->url, ['boot_id' => $boot] + $sample, $auth)->assertForbidden();
+});
+
+it('marks only a replaced boot and leaves upgrade and fingerprint conflicts recoverable', function () {
+    $header = 'X-IDesk-Boot-Superseded';
+    $older = ['boot_id' => (string) Str::uuid()] + $this->firstSample;
+    $this->postJson($this->url, $older, $this->metricHeaders)->assertConflict()->assertHeader($header, '1');
+    $badKey = ['X-IDesk-Key-Fingerprint' => str_repeat('b', 64)] + $this->metricHeaders;
+    $this->postJson($this->url, $older, $badKey)->assertConflict()->assertHeaderMissing($header);
+    $this->postJson($this->url, $this->firstSample, $this->metricHeaders)->assertOk()->assertHeaderMissing($header);
+    $this->node->credential()->update(['boot_id' => null]);
+    $this->postJson($this->url, $this->firstSample, $this->metricHeaders)
+        ->assertConflict()->assertHeaderMissing($header);
 });
 
 it('rejects malformed wire types, unsigned overflow and oversized requests', function () {
