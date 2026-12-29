@@ -240,11 +240,52 @@ it('rechecks the creator and device when a grant changes between token lookup an
         };
     });
 
-    startShare($token)->assertStatus(409)->assertJsonMissingPath('client.signalToken');
+    startShare($token)->assertNotFound()->assertJsonPath('reason', 'link_invalid')->assertJsonMissingPath('client.signalToken');
     expect($changed)->toBeTrue()
         ->and(DeviceShareSession::count())->toBe(0)
         ->and(ConsoleAudit::where('action', 'device.share.open')->exists())->toBeFalse();
 })->with(['handover', 'disable', 'downgrade']);
+
+it('does not let an SSO-pending creator issue a new share ticket or renew a live one', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    User::whereKey($this->admin->id)->update(['oidc_status' => 'pending']);
+
+    expect($share->fresh()->isUsable())->toBeFalse();
+    startShare($token)->assertNotFound()->assertJsonPath('reason', 'link_invalid');
+    pingShare($token, $key)->assertStatus(410)->assertJsonPath('reason', 'link_ended')
+        ->assertJsonMissingPath('signal_token');
+    expect(DeviceShareSession::sole()->ended_at)->not->toBeNull();
+});
+
+it('locks an unexpired viewer again before renewing a ticket', function (string $change) {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    $viewer = DeviceShareSession::sole();
+    $changed = false;
+    Event::listen(TransactionBeginning::class, function () use ($viewer, $share, $change, &$changed) {
+        if ($changed) {
+            return;
+        }
+        $changed = true;
+        match ($change) {
+            'creator' => User::whereKey($this->admin->id)->update(['oidc_status' => 'pending']),
+            'device' => Device::whereKey($this->device->id)->update(['deleted_at' => now()]),
+            'share' => DeviceShare::whereKey($share->id)->update(['revoked_at' => now()]),
+            'session' => DeviceShareSession::whereKey($viewer->id)->update(['ended_at' => now()]),
+            'key' => DeviceShareSession::whereKey($viewer->id)->update(['key_hash' => hash('sha256', 'other')]),
+        };
+    });
+
+    pingShare($token, $key)->assertStatus(410)->assertJsonPath('reason', 'link_ended')
+        ->assertJsonMissingPath('signal_token')->assertJsonMissingPath('ws_relay_url');
+    expect($changed)->toBeTrue();
+    if ($change === 'key') {
+        expect($viewer->refresh()->ended_at)->toBeNull();
+    } else {
+        expect($viewer->refresh()->ended_at)->not->toBeNull();
+    }
+})->with(['creator', 'device', 'share', 'session', 'key']);
 
 it('holds the viewer limit, and a lapsed viewer does not come back over it', function () {
     [, $token] = makeShare($this->admin, $this->device);
@@ -308,7 +349,9 @@ it('serves the share page without caching or framing', function () {
     $this->get('/s')->assertOk()
         ->assertHeader('X-Frame-Options', 'DENY')
         ->assertHeader('Referrer-Policy', 'no-referrer')
-        ->assertSee('/rdclient/app.js', false);
+        ->assertSee('/rdclient/app.js', false)
+        ->assertSee('<title>'.e(__('shares.page_title')).' — iDesk</title>', false)
+        ->assertDontSee('document.title', false);
 });
 
 it('keeps the expiry when the share row is saved again', function () {
@@ -354,7 +397,7 @@ it('rechecks an already loaded link inside the slot lock', function (string $fie
     DeviceShare::whereKey($stale->id)->update([$field => now()->subMinute()]);
     $controller = app(\App\Http\Controllers\ShareController::class);
     $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
-    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBe('ended')
         ->and($stale->sessions()->count())->toBe(0);
 })->with(['revoked_at', 'expires_at']);
 
@@ -364,7 +407,7 @@ it('denies a stale slot while its device is trashed without revoking a restorabl
     $this->device->delete();
     $controller = app(\App\Http\Controllers\ShareController::class);
     $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
-    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBe('ended')
         ->and($stale->sessions()->count())->toBe(0)
         ->and($stale->fresh()->revoked_at)->toBeNull();
     $this->device->restore();

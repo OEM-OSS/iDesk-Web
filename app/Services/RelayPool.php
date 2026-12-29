@@ -62,6 +62,15 @@ class RelayPool
         });
     }
 
+    /** Shared with upgrade-time deduplication, before picking one native WS port per domain. */
+    public function isPublishable(RelayNode $node, ?string $key): bool
+    {
+        return $node->enabled && ! $node->draining
+            && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr'))
+            && ($node->kind === 'legacy'
+                || ($node->applied_version && $key && $node->key_fingerprint === $key));
+    }
+
     /** Stable order is part of the probe bitmap protocol, including web-only nodes. */
     public function published(): array
     {
@@ -74,11 +83,7 @@ class RelayPool
                 ->orderBy('sort_order')->orderBy('id')->get();
             $nativeDomains = [];
             foreach ($candidates as $node) {
-                if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
-                    continue;
-                }
-                if ($node->kind !== 'legacy' && (! $node->applied_version
-                    || ! $key || $node->key_fingerprint !== $key)) {
+                if (! $this->isPublishable($node, $key)) {
                     continue;
                 }
                 $nativeWs = $node->native_ws_enabled;

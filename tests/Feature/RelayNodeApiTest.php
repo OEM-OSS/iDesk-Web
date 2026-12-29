@@ -132,6 +132,24 @@ it('pins the first response through drain and rejects a changed controller until
     expect($this->node->refresh()->key_fingerprint)->toBe($new);
 });
 
+it('closes a bootless first report only after the relay has a bound boot', function () {
+    $url = '/api/relay-node/relay-sessions';
+    $registration = '/api/relay-node/register';
+    $row = ['id' => '123456', 'uuid' => (string) Str::uuid(), 'bytes' => 37];
+    $this->postJson($registration, $this->registration, $this->authHeaders)->assertOk();
+    $this->postJson($url, ['sessions' => [$row]], $this->authHeaders)->assertOk();
+    expect(RelaySession::sole()->ended_at)->toBeNull();
+
+    $bound = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $this->postJson($registration, $this->registration, $bound)->assertOk();
+    $row['uuid'] = (string) Str::uuid();
+    $this->postJson($url, ['sessions' => [$row]], $this->authHeaders)->assertOk();
+    $late = RelaySession::where('uuid', $row['uuid'])->sole();
+    expect($late->ended_at)->not->toBeNull()->and($late->bytes)->toBe(37);
+    $this->postJson($url, ['sessions' => [['bytes' => 99] + $row]], $this->authHeaders)->assertOk();
+    expect($late->refresh()->ended_at)->not->toBeNull()->and($late->bytes)->toBe(99);
+});
+
 it('closes only prior boots and merges late totals without resurrecting old sessions', function () {
     $register = '/api/relay-node/register';
     $report = '/api/relay-node/relay-sessions';

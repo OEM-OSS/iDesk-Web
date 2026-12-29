@@ -100,9 +100,27 @@ if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
     APP_KEY="$(cat /data/.app_key)"
     export APP_KEY
 fi
+# SQLite may create or replace sidecars even during a schema inspection.
+# Use the PHP worker identity from the first open, including on copied volumes.
+idesk_db_artisan() {
+    if [ "$_external_db" = 0 ]; then
+        su-exec www-data php artisan "$@"
+    else
+        php artisan "$@"
+    fi
+}
+if [ "$_external_db" = 0 ]; then
+    for _f in "$DB_DATABASE" "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
+        [ ! -L "$_f" ] || idesk_error 'Unexpected SQLite file symlink.'
+        [ -e "$_f" ] || continue
+        [ -f "$_f" ] && [ "$(stat -c %h "$_f")" = 1 ] || idesk_error 'Expected a private SQLite file.'
+        chown www-data:www-data "$_f"
+    done
+fi
+
 # A wrong external schema must not become a fresh console during an upgrade.
 if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ]; then
-    php artisan migrate:status --no-interaction >/dev/null ||
+    idesk_db_artisan migrate:status --no-interaction >/dev/null ||
         idesk_error 'Cannot find an existing migration history. Check the database and its availability before upgrading.'
 fi
 
@@ -381,18 +399,12 @@ fi
 
 # --- database ----------------------------------------------------------------
 if [ "$_external_db" = 0 ]; then
-    [ -f "$DB_DATABASE" ] || touch "$DB_DATABASE"
-    # Every boot, not just the first: a database copied into a host folder
-    # arrives owned by whoever copied it. The journal files may not exist.
-    chown www-data:www-data "$DB_DATABASE"
-    for _f in "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
-        if [ -e "$_f" ]; then chown www-data:www-data "$_f"; fi
-    done
+    [ -f "$DB_DATABASE" ] || su-exec www-data touch "$DB_DATABASE"
 fi
 
 # Wait for an external database to accept connections (MySQL etc.).
 tries=0
-until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
+until idesk_db_artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     tries=$((tries + 1))
     if [ "$tries" -ge 30 ]; then
         echo "[idesk] database not reachable after 150s:" >&2
@@ -437,7 +449,7 @@ if [ "$EMBEDDED" = 1 ]; then
 fi
 
 # First boot: create the admin account (no-op once any user exists).
-php artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
+idesk_db_artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
 
 if [ "$_external_db" = 1 ]; then
     _bound_id="$(php artisan idesk:inspect-console-database --initialize-id --no-interaction)" ||

@@ -67,8 +67,11 @@ class RelayNodeMigration
             // Older volumes could advertise one native WebSocket DNS route on
             // multiple ports. Persist the winner so hbbs gets a new version.
             $domains = $duplicates = [];
-            $nodes = RelayNode::where('native_ws_enabled', true)->orderBy('sort_order')->orderBy('id')
-                ->get(['id', 'advertise_host']);
+            $key = RelayNodeManager::fingerprint();
+            $nodes = RelayNode::where('native_ws_enabled', true)->lockForUpdate()->get()
+                ->sortBy(fn (RelayNode $node) => [
+                    $this->pool->isPublishable($node, $key) ? 0 : 1, $node->sort_order, $node->id,
+                ]);
             foreach ($nodes as $node) {
                 $domain = RelayNodeValidation::nativeWsDomain($node->advertise_host);
                 if ($domain === null) {

@@ -57,7 +57,27 @@ check_headers() {
     done
 }
 
+check_sqlite_owner() {
+    docker exec -u www-data "$container" sh -ec '
+        uid=$(id -u)
+        test -s /data/idesk.sqlite
+        test "$(stat -c %u /data/idesk.sqlite)" = "$uid"
+        test -w /data/idesk.sqlite
+        for file in /data/idesk.sqlite-journal /data/idesk.sqlite-wal /data/idesk.sqlite-shm; do
+            [ -e "$file" ] || continue
+            # A checkpoint may remove a sidecar between checks.
+            if ! owner=$(stat -c %u "$file" 2>/dev/null) || ! test -w "$file"; then
+                [ ! -e "$file" ] && continue
+                exit 1
+            fi
+            test "$owner" = "$uid"
+        done
+    '
+    echo "SQLite and active sidecars are writable by www-data."
+}
+
 wait_ready
+check_sqlite_owner
 if [[ -n ${EXPECTED_SERVER_REF:-} ]]; then
     test "$(docker exec "$container" printenv IDESK_SERVER_REF)" = "$EXPECTED_SERVER_REF"
     test "$(docker exec "$container" printenv IDESK_SERVER_VERSION)" = "${EXPECTED_SERVER_REF%@*}"
@@ -187,6 +207,7 @@ PHP
 SH
 docker start "$container" >/dev/null
 wait_ready
+check_sqlite_owner
 wait_registered embedded
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
 instance_before=$(docker exec "$container" cat /data/relay-local/instance_uid)
@@ -243,12 +264,14 @@ fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
 # replace the private relay files before normal bootstrap runs.
 docker run --rm --network none --volumes-from "$container" -u root \
     --entrypoint /bin/sh idesk-local:restore-test -ec '
+        chown root:root /data/idesk.sqlite
         cd /data/relay-local
         chown root:root . .bootstrap.lock node_token instance_uid node_snapshot.json
         chmod 700 .
     '
 docker start "$container" >/dev/null
 wait_ready
+check_sqlite_owner
 wait_registered embedded
 check_local_relay
 [[ "$instance_before" != "$(docker exec "$container" cat /data/relay-local/instance_uid)" ]]

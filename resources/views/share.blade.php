@@ -88,7 +88,6 @@
                         csrfToken: csrf
                     }
                 };
-                document.title = (info.device_name || info.label) + ' — iDesk';
                 return import('/rdclient/app.js?v={{ $rdVer }}');
             }).catch(function (message) { fail(typeof message === 'string' ? message : ''); });
         })();

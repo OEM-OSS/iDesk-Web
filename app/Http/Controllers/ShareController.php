@@ -61,10 +61,12 @@ class ShareController extends Controller
             'started_at' => now(),
             'last_seen_at' => now(),
         ]);
-        if (! $this->claimSlot($share, $session)) {
-            return $this->refuse(409, 'link_full');
+        $result = $this->claimSlot($share, $session, $ticket);
+        if ($result !== 'ok') {
+            return $result === 'full'
+                ? $this->refuse(409, 'link_full')
+                : $this->refuse(404, 'link_invalid');
         }
-        $share->forceFill(['last_used_at' => now()])->save();
 
         /** @var Device $device */
         $device = $share->device;
@@ -92,7 +94,7 @@ class ShareController extends Controller
                 'myId' => 'share-'.$share->id,
                 // Shown in the device's accept window.
                 'myName' => Str::limit($share->label, 60, '').' (share link)',
-                'signalToken' => ServerLink::shareTicket($share),
+                'signalToken' => $ticket,
                 'webrtc' => IceServers::forShareViewer(),
             ],
         ])->header('Cache-Control', 'no-store');
@@ -107,30 +109,16 @@ class ShareController extends Controller
     {
         abort_unless(config('idesk.share_links'), 404);
         $session = $this->session($request);
-        if (! $session) {
+        if (! $session?->share) {
             return $this->refuse(410, 'link_ended');
         }
-        $share = $session->share;
-        if (! $share->isUsable()) {
-            $session->forceFill(['ended_at' => now()])->save();
-
-            return $this->refuse(410, 'link_ended');
-        }
-        // Lapsed (no ping for LIVE_SECONDS): its slot may have gone to someone
-        // else, so it comes back only if there is still room.
-        if ($session->last_seen_at->lte(now()->subSeconds(DeviceShareSession::LIVE_SECONDS))) {
-            $session->last_seen_at = now();
-            if (! $this->claimSlot($share, $session)) {
-                $session->forceFill(['ended_at' => now()])->save();
-
-                return $this->refuse(410, 'link_full');
-            }
-        } else {
-            $session->forceFill(['last_seen_at' => now()])->save();
+        $result = $this->claimSlot($session->share, $session, $ticket);
+        if ($result !== 'ok') {
+            return $this->refuse(410, $result === 'full' ? 'link_full' : 'link_ended');
         }
 
         return response()
-            ->json(['ok' => true, 'signal_token' => ServerLink::shareTicket($share)] + WebClientPageController::relayRoute($request))
+            ->json(['ok' => true, 'signal_token' => $ticket] + WebClientPageController::relayRoute($request))
             ->header('Cache-Control', 'no-store');
     }
 
@@ -144,43 +132,69 @@ class ShareController extends Controller
     }
 
     /**
-     * Save $session as live if the share has room for it.
+     * Lock even a live slot and sign from the locked device and expiry.
      *
-     * Write first, then count, under a lock on the share row: two viewers
-     * claiming the last slot at once cannot both see room. On SQLite, where
-     * lockForUpdate does nothing, the write itself takes the database lock,
-     * so the second count still sees the first row.
+     * @return 'ok'|'ended'|'full'
      */
-    private function claimSlot(DeviceShare $share, DeviceShareSession $session): bool
+    private function claimSlot(DeviceShare $share, DeviceShareSession $session, ?string &$ticket = null): string
     {
-        try {
-            DB::transaction(function () use ($share, $session) {
-                // Match issuance/offboarding order. Both relations from the
-                // initial token lookup may be stale by the time we get here.
-                $creator = $share->user()->lockForUpdate()->first();
-                $device = $share->device()->lockForUpdate()->first();
-                $locked = DeviceShare::query()->whereKey($share->id)->lockForUpdate()->first();
-                if (! $device || $device->trashed() || ! $locked || (int) $locked->device_id !== $device->id
-                    || $locked->revoked_at || ! $locked->expires_at?->isFuture()
-                    || ! hash_equals($locked->token_hash, $share->token_hash)
-                    || ! $creator?->is_active || $creator->isSsoPending() || (int) $locked->user_id !== $creator->id
-                    || ! $creator->consoleAllows('device', 'rw')
-                    || ! Device::query()->visibleTo($creator)->whereKey($device->id)->exists()
-                    || ($session->exists && ! $locked->sessions()->whereKey($session->id)
-                        ->whereNull('ended_at')->lockForUpdate()->first())) {
-                    throw new \OverflowException('share link ended');
-                }
-                $locked->sessions()->save($session);
-                if ($locked->sessions()->live()->count() > $locked->max_viewers) {
-                    throw new \OverflowException('share link full');
-                }
-                $share->setRelation('device', $device)->setRelation('user', $creator);
-            });
-        } catch (\OverflowException) {
-            return false;
-        }
+        $ticket = null;
 
-        return true;
+        return DB::transaction(function () use ($share, $session, &$ticket) {
+            // SQLite ignores FOR UPDATE. Reserve its writer before the first
+            // read, even if a same-second ping leaves last_seen_at unchanged.
+            if (DB::getDriverName() === 'sqlite') {
+                DB::table('device_shares')->where('id', $share->id)->update(['id' => DB::raw('id')]);
+            }
+            // Match issuance and offboarding order. Do not save a stale viewer
+            // over a concurrent /end or a replaced session.
+            $creator = $share->user()->lockForUpdate()->first();
+            $device = $share->device()->lockForUpdate()->first();
+            $locked = DeviceShare::whereKey($share->id)->lockForUpdate()->first();
+            if (! $locked || ! hash_equals($locked->token_hash, $share->token_hash)) {
+                return 'ended';
+            }
+            $viewer = $session->exists
+                ? $locked->sessions()->whereKey($session->id)->where('key_hash', $session->key_hash)
+                    ->whereNull('ended_at')->lockForUpdate()->first()
+                : clone $session;
+            if (! $viewer) {
+                return 'ended';
+            }
+            $locked->setRelation('user', $creator)->setRelation('device', $device);
+            if (! $creator || ! $device || (int) $locked->device_id !== $device->id
+                || (int) $locked->user_id !== $creator->id || ! $locked->expires_at?->isFuture()
+                || ! $locked->isUsable()) {
+                if ($viewer->exists) {
+                    $viewer->forceFill(['ended_at' => now()])->save();
+                }
+
+                return 'ended';
+            }
+
+            $new = ! $viewer->exists;
+            $needsSlot = $new || $viewer->last_seen_at->lte(now()->subSeconds(DeviceShareSession::LIVE_SECONDS));
+            // Include the candidate in the live count under the same lock.
+            $viewer->last_seen_at = now();
+            $locked->sessions()->save($viewer);
+            if ($needsSlot && $locked->sessions()->live()->count() > $locked->max_viewers) {
+                if ($new) {
+                    $viewer->delete();
+                } else {
+                    $viewer->forceFill(['ended_at' => now()])->save();
+                }
+
+                return 'full';
+            }
+            if ($new) {
+                $locked->forceFill(['last_used_at' => now()])->save();
+                $share->setRawAttributes($locked->getAttributes(), true)
+                    ->setRelation('device', $device)->setRelation('user', $creator);
+            }
+            $ticket = ServerLink::shareTicket($locked);
+
+            return 'ok';
+        }, 3);
     }
 
     /** The open session for this token and session key, or null. */

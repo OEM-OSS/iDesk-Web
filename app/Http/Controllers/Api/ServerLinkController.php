@@ -132,7 +132,8 @@ class ServerLinkController extends Controller
 
         $node = $request->attributes->get('authenticated_relay');
         $boot = $request->header('X-IDesk-Boot-Id');
-        $late = $node && $boot !== null && $boot !== $node->credential->boot_id;
+        $late = $node && $node->credential->boot_id !== null
+            && ($boot === null || $boot !== $node->credential->boot_id);
         DB::transaction(function () use ($data, $node, $late) {
             foreach ($data['sessions'] as $report) {
                 $this->storeSession($report, $node, $late);

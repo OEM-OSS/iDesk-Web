@@ -281,6 +281,37 @@ it('repairs historical native WebSocket collisions once in publication order and
     expect($this->pool->published()['version'])->toBe($after);
 });
 
+it('preserves the publishable native WS route over an earlier unavailable duplicate on upgrade', function (string $reason) {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $early = $manager->createLegacy([
+        'name' => 'First', 'advertise_host' => 'edge.example', 'advertise_port' => 32117, 'sort_order' => 1,
+    ]);
+    $live = $manager->createLegacy([
+        'name' => 'Live', 'advertise_host' => 'edge.example', 'advertise_port' => 33117,
+        'native_ws_enabled' => true, 'sort_order' => 5,
+    ]);
+    $unavailable = match ($reason) {
+        'disabled' => ['enabled' => false],
+        'draining' => ['draining' => true],
+        'unready' => ['kind' => 'managed', 'applied_version' => null],
+        'old-key' => ['kind' => 'managed', 'applied_version' => 1, 'key_fingerprint' => str_repeat('f', 64)],
+    };
+    RelayNode::whereKey($early->id)->update($unavailable + [
+        'advertise_host' => 'EDGE.example.', 'native_ws_enabled' => true,
+    ]);
+    $before = $this->pool->published();
+    expect(array_column($before['nodes'], 'uid'))->toBe([$live->node_uid]);
+    $this->migration->migrate();
+    $after = $this->pool->published();
+    expect($early->refresh()->native_ws_enabled)->toBeFalse()
+        ->and($live->refresh()->native_ws_enabled)->toBeTrue()
+        ->and($after['nodes'])->toBe($before['nodes'])
+        ->and($after['version'])->toBeGreaterThan($before['version']);
+    $this->migration->migrate();
+    expect($this->pool->published())->toBe($after);
+})->with(['disabled', 'draining', 'unready', 'old-key']);
+
 it('does not claim a canonical local browser bridge already owned by another relay', function () {
     $this->migration->migrate();
     $manager = app(RelayNodeManager::class);
