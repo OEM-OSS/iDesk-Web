@@ -403,6 +403,24 @@ until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     sleep 5
 done
 
+# The restore runs as www-data and may need to replace local relay files.
+if [ "$RELAY_EMBEDDED" = 1 ]; then
+    [ ! -L /data/relay-local ] || idesk_error 'Mount /data/relay-local directly instead of using a symlink.'
+    mkdir -p /data/relay-local
+    chmod 700 /data/relay-local
+    chown www-data:www-data /data/relay-local
+    # A copied volume can arrive owned by root. Never follow links or
+    # change permissions on a file also reachable from another directory.
+    for _name in .bootstrap.lock node_token instance_uid node_snapshot.json blacklist.txt blocklist.txt; do
+        _file="/data/relay-local/$_name"
+        [ ! -L "$_file" ] || idesk_error 'Unexpected symlink in /data/relay-local.'
+        [ -e "$_file" ] || continue
+        [ -f "$_file" ] && [ "$(stat -c %h "$_file")" = 1 ] || idesk_error 'Expected a private local relay file.'
+        chmod 600 "$_file"
+        chown www-data:www-data "$_file"
+    done
+fi
+
 # Only the committed database row selects a restore batch. Complete the
 # swaps before starting either daemon or caching the advertised public key.
 if [ "$EMBEDDED" = 1 ]; then
@@ -432,22 +450,6 @@ fi
 
 # Run the migration for every deployment. The local relay needs a valid
 # snapshot before either nginx or PHP is accepting HTTP requests.
-if [ "$RELAY_EMBEDDED" = 1 ]; then
-    [ ! -L /data/relay-local ] || idesk_error 'Mount /data/relay-local directly instead of using a symlink.'
-    mkdir -p /data/relay-local
-    chmod 700 /data/relay-local
-    chown www-data:www-data /data/relay-local
-    # A copied volume can arrive owned by root. Never follow links or
-    # change permissions on a file also reachable from another directory.
-    for _name in .bootstrap.lock node_token instance_uid node_snapshot.json blacklist.txt blocklist.txt; do
-        _file="/data/relay-local/$_name"
-        [ ! -L "$_file" ] || idesk_error 'Unexpected symlink in /data/relay-local.'
-        [ -e "$_file" ] || continue
-        [ -f "$_file" ] && [ "$(stat -c %h "$_file")" = 1 ] || idesk_error 'Expected a private local relay file.'
-        chmod 600 "$_file"
-        chown www-data:www-data "$_file"
-    done
-fi
 _deployment="$(su-exec www-data php artisan idesk:bootstrap-relay-nodes --print-deployment --no-interaction)" ||
     idesk_error 'Relay bootstrap failed. Check the database, deployment settings and volume permissions.'
 if [ "$EMBEDDED" = 1 ]; then

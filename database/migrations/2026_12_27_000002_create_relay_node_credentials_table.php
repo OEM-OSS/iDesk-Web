@@ -15,7 +15,7 @@ return new class extends Migration
             $table->string('token_prefix', 16);
             $table->uuid('instance_uid')->nullable();
             $table->unsignedBigInteger('generation')->default(1);
-            $table->timestamp('issued_at');
+            $table->timestamp('issued_at')->useCurrent();
             $table->timestamp('last_used_at')->nullable();
             $table->timestamp('revoked_at')->nullable();
         });

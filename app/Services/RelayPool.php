@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RelayNode;
 use App\Models\Setting;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -106,6 +107,30 @@ class RelayPool
         });
     }
 
+    /** Only a healthy published endpoint can reserve a canonical browser URL. */
+    private function webNodes(array $pool, Collection $nodes, array $probes, ?array $wss = null): array
+    {
+        $ready = $seen = [];
+        $epoch = $wss === null ? Setting::get('relay_runtime_epoch', '0') : null;
+        $probe = app(RelayWssProbe::class);
+        // published() orders by sort_order, id. Never use database retrieval order here.
+        foreach ($pool['nodes'] as $entry) {
+            $uid = $entry['uid'];
+            $node = $nodes->get($uid);
+            if (! $node || ($probes[$uid] ?? null) !== '1') {
+                continue;
+            }
+            $key = RelayNodeValidation::wssKey((string) $node->ws_url);
+            if ($key === null || isset($seen[$key]) || ($wss[$uid] ?? $probe->status($node, $epoch)) === 'down') {
+                continue;
+            }
+            $seen[$key] = true;
+            $ready[$uid] = $node;
+        }
+
+        return $ready;
+    }
+
     /** A runtime may only describe the exact ordered publication in this response. */
     public function runtime(array $pool): array
     {
@@ -113,32 +138,25 @@ class RelayPool
         $context = $this->context();
         $context['probes'] = $this->probes($pool['version'])['probes'] ?? [];
         $health = app(RelayHealth::class);
-        $rows = [];
-        $blocked = false;
-        $seen = [];
+        $states = [];
         foreach ($pool['nodes'] as $entry) {
             $uid = $entry['uid'];
             $node = $nodes->get($uid);
-            $state = $node ? $health->status($node, $context) : [];
-            $key = RelayNodeValidation::wssKey((string) $node?->ws_url);
-            $ready = ($state['tcp'] ?? null) === '1' && $key !== null
-                && ! isset($seen[$key]) && ($state['wss'] ?? null) !== 'down';
-            if ($ready) {
-                $seen[$key] = true;
-            }
-            if ($pool['web_node_uid'] === $uid) {
-                $blocked = ! $ready;
-            }
+            $states[$uid] = $node ? $health->status($node, $context) : [];
+        }
+        $ready = $this->webNodes($pool, $nodes, $context['probes'], array_map(fn ($state) => $state['wss'] ?? null, $states));
+        $rows = [];
+        foreach ($states as $uid => $state) {
             $rows[] = [
                 'uid' => $uid, 'load_band' => $state['load_band'] ?? 'unknown',
                 'weight' => $state['weight'] ?? 100,
-                'web_ready' => $ready,
+                'web_ready' => isset($ready[$uid]),
             ];
         }
 
         return [
             'schema' => 1, 'pool_version' => $pool['version'], 'ttl_seconds' => 30,
-            'web_blocked' => $blocked, 'nodes' => $rows,
+            'web_blocked' => $pool['web_node_uid'] !== null && ! isset($ready[$pool['web_node_uid']]), 'nodes' => $rows,
         ];
     }
 
@@ -217,21 +235,14 @@ class RelayPool
             }
 
             $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
-            $probe = app(RelayWssProbe::class);
-            $epoch = Setting::get('relay_runtime_epoch', '0');
-            $seen = [];
+            $ready = $this->webNodes($pool, $nodes, $probes);
             foreach ($pool['nodes'] as $row) {
                 $uid = $row['uid'];
                 $node = $nodes->get($uid);
                 if (($probes[$uid] ?? null) !== '1' || ! $node) {
                     continue;
                 }
-                $key = RelayNodeValidation::wssKey((string) $node->ws_url);
-                $ws = null;
-                if ($key !== null && ! isset($seen[$key]) && $probe->status($node, $epoch) !== 'down') {
-                    $seen[$key] = true;
-                    $ws = $node->ws_url;
-                }
+                $ws = $ready[$uid]->ws_url ?? null;
                 if ($browser && ! $ws) {
                     continue;
                 }
@@ -258,7 +269,7 @@ class RelayPool
         $ack = $this->managed() && ! $legacy && ! $this->pendingRestore()
             ? $this->probes($pool['version']) : null;
         $probes = $ack['probes'] ?? null;
-        $nodes = RelayNode::with('credential')->get();
+        $nodes = RelayNode::with('credential')->get()->keyBy(fn ($node) => strtolower($node->node_uid));
         $configured = $nodes->count();
         $enabledNodes = $nodes->filter(fn ($node) => $node->enabled
             && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr')));
@@ -283,15 +294,13 @@ class RelayPool
             'sampled_nodes' => 0, 'active_pairs' => null, 'waiting_pairs' => null, 'throughput_bps' => null,
         ];
         $health = app(RelayHealth::class);
-        foreach ($nodes as $node) {
+        $wss = [];
+        foreach ($nodes as $uid => $node) {
             if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
                 continue;
             }
             $state = $health->status($node, $summary);
-            if ($state['tcp'] === '1' && strtolower($node->node_uid) === $pool['web_node_uid']) {
-                $summary['web_available'] = RelayNodeValidation::wssKey((string) $node->ws_url) !== null
-                    && $state['wss'] !== 'down';
-            }
+            $wss[$uid] = $state['wss'];
             $summary['draining'] += (int) $node->draining;
             if ($node->enabled && ! $node->draining) {
                 $summary['heartbeat_timeout'] += (int) ($state['heartbeat'] === 'timeout');
@@ -307,6 +316,9 @@ class RelayPool
                 }
             }
         }
+
+        $ready = $this->webNodes($pool, $nodes, $summary['probes'], $wss);
+        $summary['web_available'] = $pool['web_node_uid'] !== null && isset($ready[$pool['web_node_uid']]);
 
         return $summary;
     }
@@ -329,10 +341,12 @@ class RelayPool
             $pool = $this->published();
             $uid = $pool['web_node_uid'];
             $probes = $this->probes($pool['version'])['probes'] ?? [];
-            $node = $uid && ! $this->pendingRestore() && ! ServerLink::status()['legacy_hbbs']
-                && ($probes[$uid] ?? null) === '1'
-                ? RelayNode::whereRaw('LOWER(node_uid) = ?', [$uid])->first() : null;
-            if (RelayNodeValidation::wssKey((string) $node?->ws_url) === null || app(RelayWssProbe::class)->status($node) === 'down') {
+            if (! $uid || $this->pendingRestore() || ServerLink::status()['legacy_hbbs'] || ($probes[$uid] ?? null) !== '1') {
+                return $unavailable;
+            }
+            $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
+            $node = $this->webNodes($pool, $nodes, $probes)[$uid] ?? null;
+            if (! $node) {
                 return $unavailable;
             }
 

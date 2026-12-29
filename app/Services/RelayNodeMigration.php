@@ -64,6 +64,25 @@ class RelayNodeMigration
             $disabled = RelayNode::where('native_ws_enabled', true)
                 ->whereIn('advertise_port', [$port, $port - 1])->update(['native_ws_enabled' => false]);
             $changed = $changed || $disabled > 0;
+            // Older volumes could advertise one native WebSocket DNS route on
+            // multiple ports. Persist the winner so hbbs gets a new version.
+            $domains = $duplicates = [];
+            $nodes = RelayNode::where('native_ws_enabled', true)->orderBy('sort_order')->orderBy('id')
+                ->get(['id', 'advertise_host']);
+            foreach ($nodes as $node) {
+                $domain = RelayNodeValidation::nativeWsDomain($node->advertise_host);
+                if ($domain === null) {
+                    continue;
+                }
+                if (isset($domains[$domain])) {
+                    $duplicates[] = $node->id;
+                }
+                $domains[$domain] = true;
+            }
+            if ($duplicates) {
+                RelayNode::whereIntegerInRaw('id', $duplicates)->update(['native_ws_enabled' => false]);
+                $changed = true;
+            }
             if ($first || $changed) {
                 Setting::put('relay_deployment', $deployment);
                 $this->pool->bump();
@@ -200,10 +219,10 @@ class RelayNodeMigration
             $node->limits = $this->localLimits($restoring);
             $node->native_ws_enabled = ! RelayNodeValidation::conflictsWithId($port)
                 && (! filter_var($host, FILTER_VALIDATE_IP) || $port <= 65533);
-            $node->ws_url = $this->localBridge();
+            $node->ws_url = $this->localBridge($node);
             Setting::put('relay_local_bridge', $node->ws_url);
         } elseif ($node->ws_url === Setting::get('relay_local_bridge')) {
-            $node->ws_url = $this->localBridge();
+            $node->ws_url = $this->localBridge($node);
             Setting::put('relay_local_bridge', $node->ws_url);
             if ($node->ws_url === null && Setting::get(RelayPool::WEB) === $node->node_uid) {
                 Setting::put(RelayPool::WEB, null);
@@ -232,7 +251,7 @@ class RelayNodeMigration
         return true;
     }
 
-    private function localBridge(): ?string
+    private function localBridge(RelayNode $node): ?string
     {
         $url = parse_url((string) config('app.url'));
         if (strtolower($url['scheme'] ?? '') !== 'https' || empty($url['host'])) {
@@ -241,7 +260,9 @@ class RelayNodeMigration
         $port = $url['port'] ?? 443;
         $ws = 'wss://'.$url['host'].($port === 443 ? '' : ':'.$port).'/ws/relay';
 
-        return RelayNodeValidation::validUrl($ws, 'wss') ? $ws : null;
+        $key = RelayNodeValidation::wssKey($ws);
+
+        return $key !== null && ! RelayNodeValidation::wssTaken($key, $node) ? $ws : null;
     }
 
     private function bridge(): void
@@ -260,7 +281,8 @@ class RelayNodeMigration
         } catch (InvalidArgumentException) {
             $node = null;
         }
-        if (! $node || ! RelayNodeValidation::validUrl($ws, 'wss')) {
+        $key = RelayNodeValidation::wssKey($ws);
+        if (! $node || $key === null || RelayNodeValidation::wssTaken($key, $node)) {
             $this->review('check-web-bridge');
 
             return;

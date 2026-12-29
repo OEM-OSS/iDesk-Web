@@ -292,7 +292,20 @@ it('closes only open sessions for the node on administrative removal', function 
     expect($open->fresh()->ended_at)->not->toBeNull()
         ->and($closed->fresh()->ended_at->timestamp)->toBe($oldEnd)
         ->and($other->fresh()->ended_at)->toBeNull();
-})->with(['delete', 'revoke']);
+})->with(['delete', 'revoke', 'issue']);
+
+it('ages only old managed sessions without a boot identifier and leaves drains open', function (bool $draining) {
+    $this->node->update(['wss_probe_enabled' => false, 'draining' => $draining]);
+    $this->node->credential()->update(['boot_id' => null]);
+    $recent = relayHealthSession($this->node->id, 6);
+    $old = relayHealthSession($this->node->id, 8);
+    $undated = relayHealthSession($this->node->id);
+    $undated->forceFill(['started_at' => null, 'created_at' => now()->subDays(8)])->save();
+    $this->artisan('idesk:check-relay-health')->assertSuccessful();
+    expect($recent->fresh()->ended_at)->toBeNull()
+        ->and($old->fresh()->ended_at !== null)->toBe(! $draining)
+        ->and($undated->fresh()->ended_at !== null)->toBe(! $draining);
+})->with([true, false]);
 
 it('recovers orphaned sessions after node loss and respects the seven day legacy grace', function (string $reason) {
     $this->node->update(['wss_probe_enabled' => false]);

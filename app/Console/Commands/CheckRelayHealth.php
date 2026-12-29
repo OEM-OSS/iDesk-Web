@@ -55,7 +55,7 @@ class CheckRelayHealth extends Command
         $open = RelaySession::whereNull('ended_at')->whereNotNull('relay_node_id')->select('relay_node_id');
         $nodes = RelayNode::withTrashed()->with('credential')->whereIn('id', $open)->get();
         foreach ($nodes as $node) {
-            if (! $this->orphaned($node, $health, $summary)) {
+            if (! $this->bootless($node) && ! $this->orphaned($node, $health, $summary)) {
                 continue;
             }
             // Only lock candidates. Recheck in the same order as node registration and reports.
@@ -68,12 +68,23 @@ class CheckRelayHealth extends Command
                     return;
                 }
                 $current->setRelation('credential', $current->credential()->lockForUpdate()->first());
+                $open = RelaySession::where('relay_node_id', $current->id)->whereNull('ended_at');
                 if ($this->orphaned($current, $health, $summary)) {
-                    RelaySession::where('relay_node_id', $current->id)->whereNull('ended_at')
+                    $open->update(['ended_at' => now()]);
+                } elseif ($this->bootless($current)) {
+                    // Older managed relays cannot signal a restart. Age each
+                    // session separately, even while fresh reports arrive.
+                    $open->whereRaw('COALESCE(started_at, created_at) < ?', [now()->subDays(7)])
                         ->update(['ended_at' => now()]);
                 }
             }, 3);
         }
+    }
+
+    private function bootless(RelayNode $node): bool
+    {
+        return ! $node->draining && $node->kind !== 'legacy'
+            && $node->credential && $node->credential->boot_id === null;
     }
 
     private function orphaned(RelayNode $node, RelayHealth $health, array $summary): bool

@@ -44,7 +44,8 @@ final class VerifyRelayHeartbeat extends VerifyRelayNode
         // The first sample may beat the GET that confirms admission.
         $fingerprint = RelayNodeManager::fingerprint();
         abort_unless($fingerprint, 503);
-        abort_unless(hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')), 409);
+        abort_unless(hash_equals($fingerprint, (string) $node->key_fingerprint)
+            && hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')), 409);
         $sample = json_decode($request->getContent(), true);
         abort_unless(is_array($sample), 422);
         $boot = $sample['boot_id'] ?? null;

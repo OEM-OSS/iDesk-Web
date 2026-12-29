@@ -126,6 +126,18 @@ it('isolates node identity, boot, restore epoch and revoked credentials', functi
     $this->postJson($this->url, ['boot_id' => $boot] + $sample, $auth)->assertForbidden();
 });
 
+it('rejects a missing or stale stored fingerprint before accepting samples or announcing boot replacement', function () {
+    foreach ([null, str_repeat('b', 64)] as $fingerprint) {
+        $this->node->refresh()->update(['key_fingerprint' => $fingerprint]);
+        foreach ([$this->firstSample['boot_id'], (string) Str::uuid()] as $boot) {
+            $this->postJson($this->url, ['boot_id' => $boot] + $this->firstSample, $this->metricHeaders)
+                ->assertConflict()->assertHeaderMissing('X-IDesk-Boot-Superseded');
+        }
+    }
+    $this->node->update(['key_fingerprint' => RelayNodeManager::fingerprint()]);
+    $this->postJson($this->url, $this->firstSample, $this->metricHeaders)->assertOk()->assertJsonPath('accepted', true);
+});
+
 it('marks only a replaced boot and leaves upgrade and fingerprint conflicts recoverable', function () {
     $header = 'X-IDesk-Boot-Superseded';
     $older = ['boot_id' => (string) Str::uuid()] + $this->firstSample;

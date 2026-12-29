@@ -109,6 +109,22 @@ source tests/container-relay.sh
 wait_registered embedded
 check_local_relay
 check_bridges
+# Explicit new zero values take precedence over legacy flags, even for
+# commands that run before the Laravel environment is loaded.
+check_artisan_user() {
+    docker exec -u root -e "EXPECTED_USER=$1" -e "IDESK_DOCKER=$2" -e CORTENDESK_DOCKER=1 \
+        -e IDESK_AS_ROOT=0 -e CORTENDESK_AS_ROOT=1 "$container" php -r '
+        register_shutdown_function(static function () {
+            if (posix_geteuid() !== posix_getpwnam(getenv("EXPECTED_USER"))["uid"]) {
+                fwrite(STDERR, "Unexpected artisan privileges.\n");
+                exit(1);
+            }
+        });
+        require "/app/artisan";
+    ' -- --version
+}
+check_artisan_user www-data 1
+check_artisan_user root 0
 before=$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)
 [[ -n "$before" ]]
 
@@ -144,7 +160,7 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=8 \
+php artisan migrate:rollback --force --step=10 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
     --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
     --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
@@ -152,7 +168,9 @@ php artisan migrate:rollback --force --step=8 \
     --path=database/migrations/2026_12_27_000003_add_relay_node_id_to_relay_sessions.php \
     --path=database/migrations/2026_12_28_000001_add_relay_health_settings.php \
     --path=database/migrations/2026_12_28_000002_add_account_uid_to_users.php \
-    --path=database/migrations/2026_12_28_000003_link_address_books_and_add_capabilities.php
+    --path=database/migrations/2026_12_28_000003_link_address_books_and_add_capabilities.php \
+    --path=database/migrations/2026_12_29_000001_backfill_browser_session_versions.php \
+    --path=database/migrations/2026_12_29_000002_fix_implicit_timestamp_updates.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');
@@ -221,6 +239,14 @@ PHP
 docker stop "$container" >/dev/null
 # A committed, complete restore is allowed to replace a missing live file.
 fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
+# Simulate a copied volume. The unprivileged restore must be able to
+# replace the private relay files before normal bootstrap runs.
+docker run --rm --network none --volumes-from "$container" -u root \
+    --entrypoint /bin/sh idesk-local:restore-test -ec '
+        cd /data/relay-local
+        chown root:root . .bootstrap.lock node_token instance_uid node_snapshot.json
+        chmod 700 .
+    '
 docker start "$container" >/dev/null
 wait_ready
 wait_registered embedded

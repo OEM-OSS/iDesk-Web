@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\RelayNode;
 use App\Models\Setting;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -76,6 +77,13 @@ final class RelayNodeValidation
 
         return RelayAddress::format($host, $parts['port'] ?? 443).$path
             .(isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
+
+    /** Check while holding the pool row lock, including during local adoption. */
+    public static function wssTaken(string $key, RelayNode $node): bool
+    {
+        return RelayNode::whereNotNull('ws_url')->when($node->exists, fn ($q) => $q->whereKeyNot($node->id))
+            ->pluck('ws_url')->contains(fn ($url) => self::wssKey($url) === $key);
     }
 
     public static function validUrl(string $url, string $scheme): bool

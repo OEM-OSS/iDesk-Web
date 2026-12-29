@@ -11,6 +11,7 @@ use App\Services\RelayNodeManager;
 use App\Services\RelayNodeMigration;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 beforeEach(function () {
@@ -253,11 +254,59 @@ it('publishes native WebSockets only for the first eligible historical domain in
     expect(array_column($this->pool->published()['nodes'], 'native_ws_enabled'))->toBe([true]);
 });
 
-it('filters TCP failures before resolving duplicate browser endpoints in runtime and discovery', function () {
+it('repairs historical native WebSocket collisions once in publication order and preserves IP routes', function () {
     $this->migration->migrate();
     $manager = app(RelayNodeManager::class);
-    $a = $manager->createLegacy(['name' => 'A', 'advertise_host' => 'a.example', 'ws_url' => 'wss://entry.example']);
-    $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example']);
+    $later = $manager->createLegacy([
+        'name' => 'Later', 'advertise_host' => 'edge.example', 'sort_order' => 8, 'native_ws_enabled' => true,
+    ]);
+    foreach ([32117, 33117] as $port) {
+        $node = $manager->createLegacy([
+            'name' => 'Tied', 'advertise_host' => 'edge.example', 'advertise_port' => $port, 'sort_order' => 2,
+        ]);
+        RelayNode::whereKey($node->id)->update(['advertise_host' => 'EDGE.example.', 'native_ws_enabled' => true]);
+        $manager->createLegacy([
+            'name' => 'IP', 'advertise_host' => '192.0.2.1', 'advertise_port' => $port,
+            'native_ws_enabled' => true, 'sort_order' => 9,
+        ]);
+    }
+    $before = $this->pool->published()['version'];
+    $this->migration->migrate();
+    $after = $this->pool->published()['version'];
+    expect($after)->toBeGreaterThan($before)
+        ->and($later->fresh()->native_ws_enabled)->toBeFalse()
+        ->and(RelayNode::orderBy('sort_order')->orderBy('id')->get()->pluck('native_ws_enabled')->all())
+        ->toBe([true, false, false, true, true]);
+    $this->migration->migrate();
+    expect($this->pool->published()['version'])->toBe($after);
+});
+
+it('does not claim a canonical local browser bridge already owned by another relay', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $other = $manager->createLegacy([
+        'name' => 'Remote', 'advertise_host' => 'edge.example', 'ws_url' => 'wss://WEB.example.:443/ws/relay',
+    ]);
+    config([
+        'idesk.embedded_hbbr' => true, 'idesk.hbbr_port' => 21117, 'idesk.relay_server' => 'local.example',
+        'app.url' => 'https://web.example',
+    ]);
+    $this->migration->migrate();
+    $local = RelayNode::where('kind', 'embedded')->sole();
+    expect($local->ws_url)->toBeNull()->and(Setting::get(RelayPool::WEB))->toBeNull()
+        ->and($other->fresh()->ws_url)->toBe('wss://WEB.example.:443/ws/relay');
+    $manager->update($other, ['ws_url' => null]);
+    $this->migration->migrate();
+    expect($local->fresh()->ws_url)->toBe('wss://web.example/ws/relay');
+});
+
+it('filters TCP and WSS failures before resolving duplicate browser endpoints on every path', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example', 'sort_order' => 20]);
+    $a = $manager->createLegacy([
+        'name' => 'A', 'advertise_host' => 'a.example', 'ws_url' => 'wss://entry.example', 'wss_probe_enabled' => true,
+    ]);
     $b->update(['ws_url' => 'wss://ENTRY.example.:443/']);
     $manager->setWeb($b);
     $version = (string) $this->pool->published()['version'];
@@ -265,12 +314,20 @@ it('filters TCP failures before resolving duplicate browser endpoints in runtime
         'X-IDesk-Relay-Runtime' => '1', 'X-IDesk-Relay-Applied-Version' => $version,
         'X-IDesk-Relay-Probe-Version' => $version,
     ];
-    foreach (['01', '?1', '11'] as $bits) {
+    foreach (['01', '?1', '11', '11'] as $index => $bits) {
+        if ($index === 3) {
+            $key = 'relay:wss:'.Setting::get('relay_runtime_epoch').':'.$a->node_uid.':'.hash('sha256', $a->ws_url);
+            Cache::store('relay_runtime')->put($key, ['status' => 'down'], 60);
+        }
         $runtime = $this->getJson('/api/server/policy', $headers + ['X-IDesk-Relay-Probe-Result' => $bits])
             ->assertOk()->json('relay_runtime');
-        $first = $bits === '11';
+        $first = $bits === '11' && $index !== 3;
         expect(array_column($runtime['nodes'], 'web_ready'))->toBe([$first, ! $first])
             ->and($runtime['web_blocked'])->toBe($first)
+            ->and($this->pool->summary()['web_available'])->toBe(! $first)
+            ->and($this->pool->webRoute()['relay_node_uid'])->toBe($first ? null : $b->node_uid)
+            ->and(array_column($this->pool->candidates()['nodes'], 'ws_url'))
+            ->toBe($bits === '11' ? ($first ? [$a->ws_url, null] : [null, $b->ws_url]) : [$b->ws_url])
             ->and(array_column($this->pool->candidates(true)['nodes'], 'uid'))
             ->toBe([$first ? $a->node_uid : $b->node_uid]);
     }

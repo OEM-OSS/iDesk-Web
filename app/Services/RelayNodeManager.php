@@ -58,9 +58,7 @@ class RelayNodeManager
             if ($key === null) {
                 throw ValidationException::withMessages(['form.ws_url' => __('relays.invalid_wss')]);
             }
-            // The pool row is locked before both insert and update.
-            $others = RelayNode::whereNotNull('ws_url')->when($node->exists, fn ($q) => $q->whereKeyNot($node->id));
-            if ($others->pluck('ws_url')->contains(fn ($url) => RelayNodeValidation::wssKey($url) === $key)) {
+            if (RelayNodeValidation::wssTaken($key, $node)) {
                 throw ValidationException::withMessages(['form.ws_url' => __('relays.duplicate_wss')]);
             }
         }
@@ -191,6 +189,8 @@ class RelayNodeManager
                 'instance_uid' => null, 'boot_id' => null, 'last_used_at' => null, 'revoked_at' => null,
             ]);
             $row->credential()->save($credential);
+            // The previous generation can no longer authenticate its final reports.
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             if ($row->kind === 'legacy') {
                 $row->kind = 'managed';
             }
