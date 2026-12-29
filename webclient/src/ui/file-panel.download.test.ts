@@ -207,3 +207,60 @@ it('preserves the current overwrite question while other actions request a dialo
   expect(panel.el.dialog.innerHTML).toBe('conflict');
   expect(answer).not.toHaveBeenCalled();
 });
+
+function directoryUpload(readable: boolean) {
+  const { panel } = browsing();
+  const denied = { kind: 'file', name: '<private>.txt', getFile: vi.fn().mockRejectedValue(new Error('denied')) };
+  const nested = { kind: 'directory', name: 'sub', values: async function* () { yield denied; } };
+  const handle = {
+    kind: 'directory',
+    async *values() {
+      yield nested;
+      yield { ...denied, name: '.hidden' };
+      if (readable) {
+        yield { kind: 'file', name: 'ok.txt', getFile: async () => ({ size: 0, lastModified: 1000 }) };
+      } else {
+        throw new Error('lost access');
+      }
+    },
+  };
+  panel.localEntries = [{ name: 'docs', kind: 'dir', handle }];
+  panel.jobs = [];
+  panel.readRemote = vi.fn();
+  panel.el.jobsWrap = { innerHTML: '', querySelectorAll: () => [] };
+  delete panel.renderJobs;
+  panel.post.mockImplementation(({ c }: { c: string }) => {
+    if (c === 'ftDigest') queueMicrotask(() => panel.jobs[0].confirmWaiter({ skip: false, offsetBytes: 0 }));
+  });
+  return panel;
+}
+
+it('fails a wholly unreadable directory without sending a manifest and lists escaped paths', async () => {
+  const panel = directoryUpload(false);
+  await panel.startUpload();
+  expect(panel.jobs[0]).toMatchObject({ status: 'error', unreadable: ['docs/sub/<private>.txt', 'docs/'] });
+  expect(panel.post).not.toHaveBeenCalled();
+  expect(panel.opts.toast).toHaveBeenCalledWith(expect.stringContaining('No readable files · 2 skipped'));
+  expect(panel.el.jobsWrap.innerHTML).toContain('docs/sub/&lt;private&gt;.txt');
+  expect(panel.el.jobsWrap.innerHTML).not.toContain('<private>');
+});
+
+it('only reports partial completion after remote acknowledgement and retains unreadable paths', async () => {
+  const panel = directoryUpload(true);
+  await panel.startUpload();
+  const job = panel.jobs[0];
+  expect(job).toMatchObject({ status: 'running', unreadable: ['docs/sub/<private>.txt'] });
+  expect(panel.post).toHaveBeenCalledWith(expect.objectContaining({
+    c: 'ftReceive', files: [{ name: 'docs/ok.txt', size: 0, modifiedSec: 1 }],
+  }));
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftDone', id: job.id, fileNum: 1 });
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+  panel.onFtDone(job.id, 1);
+  panel.onFtDone(job.id, 1);
+  expect(job.status).toBe('partial');
+  expect(panel.opts.toast).toHaveBeenCalledOnce();
+  expect(panel.opts.toast).toHaveBeenCalledWith('Partially completed · 1 skipped');
+  expect(panel.el.jobsWrap.innerHTML).toContain('Partially completed · 1 skipped');
+  expect(panel.el.jobsWrap.innerHTML).toContain('docs/sub/&lt;private&gt;.txt');
+  expect(panel.el.jobsWrap.innerHTML).not.toContain('.hidden');
+});

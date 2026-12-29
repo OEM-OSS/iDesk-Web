@@ -77,7 +77,7 @@ type Job = {
   id: number;
   kind: 'download' | 'upload';
   label: string;
-  status: 'starting' | 'running' | 'done' | 'error' | 'cancelled';
+  status: 'starting' | 'running' | 'done' | 'partial' | 'error' | 'cancelled';
   error?: string;
   totalSize: number;
   doneBytes: number;
@@ -104,6 +104,7 @@ type Job = {
   writeChain?: Promise<void>;
   // upload state
   files?: UploadFile[];
+  unreadable?: string[];
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
   peerDone?: boolean;
@@ -1295,9 +1296,16 @@ export class FilePanel {
       // Peer's write side echoed done — upload fully flushed on the far end.
       job.peerDone = true;
       if (job.status === 'running' || job.status === 'starting') {
-        job.status = 'done';
-        this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
-        this.opts.toast(tl('sent_label', { label: job.label }));
+        if (job.unreadable?.length) {
+          job.status = 'partial';
+          const summary = this.completionText(job);
+          this.log(summary);
+          this.opts.toast(summary);
+        } else {
+          job.status = 'done';
+          this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
+          this.opts.toast(tl('sent_label', { label: job.label }));
+        }
         if (!this.remoteLoading) this.readRemote(this.remotePathValue);
       }
       this.renderJobs();
@@ -1329,6 +1337,10 @@ export class FilePanel {
       return;
     }
     if (/^skipped$/i.test(error) && job.kind === 'upload') {
+      if (job.unreadable?.length) {
+        this.onFtDone(id, fileNum);
+        return;
+      }
       job.status = 'done';
       this.renderJobs();
       return;
@@ -1350,38 +1362,53 @@ export class FilePanel {
     const ctx = this.remoteContext();
     if (!ctx) return;
     const files: UploadFile[] = [];
+    const unreadable: string[] = [];
     const selected = [...this.localSel].map((i) => this.localEntries[i]).filter((e): e is LocalEntry => !!e);
     for (const entry of selected) {
-      if (entry.kind === 'file') {
-        const f = entry.file ?? (entry.handle ? await (entry.handle as FileSystemFileHandle).getFile() : undefined);
-        if (f) files.push({ rel: entry.name, file: f });
+      if (entry.file) {
+        files.push({ rel: entry.name, file: entry.file });
+      } else if (entry.kind === 'dir' && entry.handle) {
+        await this.collectDir(entry.handle as FileSystemDirectoryHandle, entry.name, files, unreadable);
       } else if (entry.handle) {
-        await this.collectDir(entry.handle as FileSystemDirectoryHandle, entry.name, files);
+        await this.collectFile(entry.handle as FileSystemFileHandle, entry.name, files, unreadable);
+      } else {
+        unreadable.push(entry.name);
       }
     }
-    await this.uploadFiles(files, ctx);
+    await this.uploadFiles(files, ctx, unreadable);
   }
 
-  private async collectDir(dir: FileSystemDirectoryHandle, prefix: string, out: UploadFile[]): Promise<void> {
-    for await (const handle of dir.values()) {
-      if (!this.showHidden && handle.name.startsWith('.')) continue;
-      if (handle.kind === 'directory') {
-        await this.collectDir(handle as FileSystemDirectoryHandle, `${prefix}/${handle.name}`, out);
-      } else {
-        try {
-          out.push({ rel: `${prefix}/${handle.name}`, file: await (handle as FileSystemFileHandle).getFile() });
-        } catch {
-          this.log(tl('skipping_unreadable', { name: `${prefix}/${handle.name}` }));
+  private async collectFile(handle: FileSystemFileHandle, rel: string, out: UploadFile[], unreadable: string[]): Promise<void> {
+    try {
+      out.push({ rel, file: await handle.getFile() });
+    } catch {
+      unreadable.push(rel);
+    }
+  }
+
+  private async collectDir(dir: FileSystemDirectoryHandle, prefix: string, out: UploadFile[], unreadable: string[]): Promise<void> {
+    try {
+      for await (const handle of dir.values()) {
+        if (!this.showHidden && handle.name.startsWith('.')) continue;
+        const rel = `${prefix}/${handle.name}`;
+        if (handle.kind === 'directory') {
+          await this.collectDir(handle as FileSystemDirectoryHandle, rel, out, unreadable);
+        } else {
+          await this.collectFile(handle as FileSystemFileHandle, rel, out, unreadable);
         }
       }
+    } catch {
+      // Enumeration can fail after yielding some children. Keep those files.
+      unreadable.push(`${prefix}/`);
     }
   }
 
-  private async uploadFiles(files: UploadFile[], ctx = this.remoteContext()): Promise<void> {
-    if (!ctx || !files.length || !this.stillCurrent(ctx)) return;
+  private async uploadFiles(files: UploadFile[], ctx = this.remoteContext(), unreadable: string[] = []): Promise<void> {
+    const count = files.length + unreadable.length;
+    if (!ctx || !count || !this.stillCurrent(ctx)) return;
     const id = this.nextId++;
     const totalSize = files.reduce((s, f) => s + f.file.size, 0);
-    const label = files.length === 1 ? files[0]!.rel : tn('n_files', files.length);
+    const label = count === 1 ? files[0]?.rel ?? unreadable[0]! : tn('n_files', count);
     const job: Job = {
       id,
       kind: 'upload',
@@ -1390,15 +1417,26 @@ export class FilePanel {
       totalSize,
       doneBytes: 0,
       fileCount: files.length,
-      currentFile: files[0]!.rel,
+      currentFile: files[0]?.rel ?? '',
       policy: null,
       startMs: nowMs(),
       lastBytes: 0,
       lastSampleMs: nowMs(),
       speedBps: 0,
       files,
+      unreadable,
     };
     this.jobs.unshift(job);
+    for (const name of unreadable) this.log(tl('skipping_unreadable', { name }));
+    if (!files.length) {
+      job.status = 'error';
+      job.error = tl('upload_none_readable', { count });
+      const summary = tl('send_failed', { label, error: job.error });
+      this.log(summary);
+      this.opts.toast(summary);
+      this.renderJobs();
+      return;
+    }
     this.renderJobs();
     this.log(tl('sending_to', { label, path: ctx.path }));
 
@@ -1480,7 +1518,7 @@ export class FilePanel {
   }
 
   private jobStopped(job: Job): boolean {
-    return job.status === 'done' || job.status === 'cancelled' || job.status === 'error' || this.state !== 'streaming';
+    return job.status === 'done' || job.status === 'partial' || job.status === 'cancelled' || job.status === 'error' || this.state !== 'streaming';
   }
 
   // --- conflicts -------------------------------------------------------------
@@ -1600,6 +1638,7 @@ export class FilePanel {
   }
 
   private completionText(job: Job): string {
+    if (job.unreadable?.length) return tl('upload_partial', { count: job.unreadable.length });
     const size = formatBytes(job.doneBytes);
     return job.skippedCount
       ? tl('completed_skipped', { size, count: job.skippedCount, skipped: formatBytes(job.skippedBytes ?? 0) })
@@ -1642,24 +1681,30 @@ export class FilePanel {
     }
     wrap.innerHTML = this.jobs
       .map((j) => {
-        const pct = j.totalSize > 0 ? Math.min(100, Math.round(((j.doneBytes + (j.skippedBytes ?? 0)) / j.totalSize) * 100)) : j.status === 'done' ? 100 : 0;
+        const finished = j.status === 'done' || j.status === 'partial';
+        const pct = j.totalSize > 0 ? Math.min(100, Math.round(((j.doneBytes + (j.skippedBytes ?? 0)) / j.totalSize) * 100)) : finished ? 100 : 0;
         const dirIcon = j.kind === 'download' ? iconHtml('sendLeft') : iconHtml('sendRight');
         const status =
           j.status === 'running' || j.status === 'starting'
             ? tl('bytes_of', { done: formatBytes(j.doneBytes), total: j.totalSize ? formatBytes(j.totalSize) : '?' }) +
               (j.speedBps > 0 ? ` · ${formatBytes(j.speedBps)}/s` : '')
-            : j.status === 'done'
+            : finished
               ? this.completionText(j)
               : j.status === 'cancelled'
                 ? tl('cancelled')
                 : tl('failed_error', { error: j.error ?? tl('unknown_error') });
         const cancellable = j.status === 'running' || j.status === 'starting';
+        const details = !cancellable && j.unreadable?.length
+          ? `<details class="rd-ft-skips"><summary>${htl('upload_skipped_paths', { count: j.unreadable.length })}</summary>
+               <ul>${j.unreadable.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul></details>`
+          : '';
         return `<div class="rd-ft-job rd-ft-job-${j.status}">
           <span class="rd-ft-job-dir">${dirIcon}</span>
           <div class="rd-ft-job-main">
             <div class="rd-ft-job-top"><span class="rd-ft-job-name">${escapeHtml(j.label)}</span>
               <span class="rd-ft-job-status">${escapeHtml(status)}</span></div>
             <div class="rd-ft-bar"><div class="rd-ft-bar-fill" style="width:${pct}%"></div></div>
+            ${details}
           </div>
           ${cancellable ? `<button type="button" class="rd-btn rd-ft-job-cancel" data-job="${j.id}" title="${htl('cancel')}">${iconHtml('close')}</button>` : ''}
         </div>`;
