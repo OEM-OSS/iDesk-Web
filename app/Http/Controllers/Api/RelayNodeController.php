@@ -59,6 +59,9 @@ class RelayNodeController extends Controller
         }
         $credential->instance_uid = $instance;
         $credential->boot_id = $boot;
+        if ($boot !== null) {
+            $credential->reports_boot_id = $request->header('X-IDesk-Session-Boot-Capability') === '1';
+        }
         $credential->save();
         $node->key_fingerprint ??= $key;
         $node->registered_at ??= now();

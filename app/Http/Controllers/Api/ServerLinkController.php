@@ -132,11 +132,19 @@ class ServerLinkController extends Controller
 
         $node = $request->attributes->get('authenticated_relay');
         $boot = $request->header('X-IDesk-Boot-Id');
-        $late = $node && $node->credential->boot_id !== null
-            && ($boot === null || $boot !== $node->credential->boot_id);
-        DB::transaction(function () use ($data, $node, $late) {
+        $credential = $node?->credential;
+        // Older hbbr versions bind their heartbeat boot without tagging sessions.
+        $late = $credential?->boot_id !== null
+            && ($boot === null ? $credential->reports_boot_id : $boot !== $credential->boot_id);
+        DB::transaction(function () use ($data, $node, $late, $boot, $credential) {
             foreach ($data['sessions'] as $report) {
                 $this->storeSession($report, $node, $late);
+            }
+            // Nodes already running at upgrade can prove support with an
+            // accepted batch. VerifyRelayNode holds the credential lock.
+            if ($boot !== null && $boot === $credential?->boot_id && ! $credential->reports_boot_id) {
+                $credential->reports_boot_id = true;
+                $credential->save();
             }
         }, 3);
 

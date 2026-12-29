@@ -132,7 +132,32 @@ it('pins the first response through drain and rejects a changed controller until
     expect($this->node->refresh()->key_fingerprint)->toBe($new);
 });
 
-it('closes a bootless first report only after the relay has a bound boot', function () {
+it('keeps bootless reports open for a relay that tags only heartbeats', function () {
+    $headers = [
+        'X-IDesk-Boot-Id' => (string) Str::uuid(),
+        'X-IDesk-Heartbeat-Capability' => '1',
+    ] + $this->authHeaders;
+    expect(RelayNodeCredential::sole()->reports_boot_id)->toBeFalse();
+    $this->postJson('/api/relay-node/register', $this->registration, $headers)->assertOk();
+    $credential = RelayNodeCredential::sole();
+    expect($credential->boot_id)->toBe($headers['X-IDesk-Boot-Id'])
+        ->and($credential->reports_boot_id)->toBeFalse();
+
+    $report = '/api/relay-node/relay-sessions';
+    $session = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 16];
+    $this->postJson($report, ['sessions' => [$session]], $this->authHeaders)->assertOk();
+    $row = RelaySession::sole();
+    expect($row->ended_at)->toBeNull();
+    $this->postJson('/api/relay-node/register', $this->registration, $headers)->assertOk();
+    $this->postJson($report, ['sessions' => [['id' => 'other'] + $session]], $headers)->assertUnprocessable();
+    expect($credential->refresh()->reports_boot_id)->toBeFalse();
+    $this->postJson($report, ['sessions' => [['bytes' => 32] + $session]], $this->authHeaders)->assertOk();
+    expect($row->refresh()->ended_at)->toBeNull()->and($row->bytes)->toBe(32);
+    $this->postJson($report, ['sessions' => [['ended_at' => time()] + $session]], $this->authHeaders)->assertOk();
+    expect($row->refresh()->ended_at)->not->toBeNull()->and($row->bytes)->toBe(32);
+});
+
+it('closes missing or mismatched boot reports after the relay declares session boot support', function () {
     $url = '/api/relay-node/relay-sessions';
     $registration = '/api/relay-node/register';
     $row = ['id' => '123456', 'uuid' => (string) Str::uuid(), 'bytes' => 37];
@@ -140,14 +165,59 @@ it('closes a bootless first report only after the relay has a bound boot', funct
     $this->postJson($url, ['sessions' => [$row]], $this->authHeaders)->assertOk();
     expect(RelaySession::sole()->ended_at)->toBeNull();
 
-    $bound = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $bound = [
+        'X-IDesk-Boot-Id' => (string) Str::uuid(),
+        'X-IDesk-Heartbeat-Capability' => '1',
+        'X-IDesk-Session-Boot-Capability' => '1',
+    ] + $this->authHeaders;
     $this->postJson($registration, $this->registration, $bound)->assertOk();
+    expect(RelayNodeCredential::sole()->reports_boot_id)->toBeTrue();
     $row['uuid'] = (string) Str::uuid();
     $this->postJson($url, ['sessions' => [$row]], $this->authHeaders)->assertOk();
     $late = RelaySession::where('uuid', $row['uuid'])->sole();
     expect($late->ended_at)->not->toBeNull()->and($late->bytes)->toBe(37);
     $this->postJson($url, ['sessions' => [['bytes' => 99] + $row]], $this->authHeaders)->assertOk();
     expect($late->refresh()->ended_at)->not->toBeNull()->and($late->bytes)->toBe(99);
+
+    $row['uuid'] = (string) Str::uuid();
+    $wrong = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $this->postJson($url, ['sessions' => [$row]], $wrong)->assertOk();
+    expect(RelaySession::where('uuid', $row['uuid'])->sole()->ended_at)->not->toBeNull();
+    $row['uuid'] = (string) Str::uuid();
+    $this->postJson($url, ['sessions' => [$row]], $bound)->assertOk();
+    expect(RelaySession::where('uuid', $row['uuid'])->sole()->ended_at)->toBeNull();
+});
+
+it('closes delayed untagged reports when a boot-aware replacement takes over the same instance', function () {
+    $register = '/api/relay-node/register';
+    $report = '/api/relay-node/relay-sessions';
+    $old = [
+        'X-IDesk-Boot-Id' => (string) Str::uuid(),
+        'X-IDesk-Heartbeat-Capability' => '1',
+    ] + $this->authHeaders;
+    $new = [
+        'X-IDesk-Boot-Id' => (string) Str::uuid(),
+        'X-IDesk-Session-Boot-Capability' => '1',
+    ] + $old;
+    $this->postJson($register, $this->registration, $old)->assertOk();
+    $row = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 20];
+    $this->postJson($report, ['sessions' => [$row]], $this->authHeaders)->assertOk();
+    $previous = RelaySession::sole();
+    expect($previous->ended_at)->toBeNull();
+
+    $this->postJson($register, $this->registration, $new)->assertOk();
+    expect($previous->refresh()->ended_at)->not->toBeNull()
+        ->and(RelayNodeCredential::sole()->reports_boot_id)->toBeTrue();
+    $late = ['uuid' => (string) Str::uuid()] + $row;
+    $this->postJson($report, ['sessions' => [['bytes' => 60] + $row, $late]], $this->authHeaders)->assertOk();
+    expect($previous->refresh()->bytes)->toBe(60)->and($previous->ended_at)->not->toBeNull()
+        ->and(RelaySession::where('uuid', $late['uuid'])->sole()->ended_at)->not->toBeNull();
+
+    $current = ['uuid' => (string) Str::uuid()] + $row;
+    $headers = ['X-IDesk-Boot-Id' => $new['X-IDesk-Boot-Id']] + $this->authHeaders;
+    $this->postJson($report, ['sessions' => [$current]], $headers)->assertOk();
+    $this->postJson($register, $this->registration, $new)->assertOk();
+    expect(RelaySession::whereNull('ended_at')->sole()->uuid)->toBe($current['uuid']);
 });
 
 it('closes only prior boots and merges late totals without resurrecting old sessions', function () {
@@ -158,6 +228,7 @@ it('closes only prior boots and merges late totals without resurrecting old sess
     $session = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 90];
     $this->postJson($register, $this->registration, $old)->assertOk();
     $this->postJson($report, ['sessions' => [$session]], $old)->assertOk();
+    expect(RelayNodeCredential::sole()->reports_boot_id)->toBeTrue();
     $this->postJson($register, $this->registration, $old)->assertOk();
     expect(RelaySession::sole()->ended_at)->toBeNull();
     $other = RelaySession::create(['uuid' => (string) Str::uuid(), 'rustdesk_id' => '7654321']);
@@ -168,6 +239,10 @@ it('closes only prior boots and merges late totals without resurrecting old sess
         ['bytes' => 900] + $session, ['uuid' => (string) Str::uuid()] + $session,
     ]], $old)->assertOk();
     expect($row->refresh()->bytes)->toBe(900)->and(RelaySession::whereNull('ended_at')->count())->toBe(1);
+    expect(RelayNodeCredential::sole()->reports_boot_id)->toBeFalse();
     $this->postJson($report, ['sessions' => [['uuid' => (string) Str::uuid()] + $session]], $new)->assertOk();
+    expect(RelaySession::whereNull('ended_at')->count())->toBe(2);
+    expect(RelayNodeCredential::sole()->reports_boot_id)->toBeTrue();
+    $this->postJson($report, ['sessions' => [['uuid' => (string) Str::uuid()] + $session]], $this->authHeaders)->assertOk();
     expect(RelaySession::whereNull('ended_at')->count())->toBe(2);
 });
