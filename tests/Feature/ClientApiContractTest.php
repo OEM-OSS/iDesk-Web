@@ -314,6 +314,20 @@ it('signals mutation success with an EMPTY 200 body (spec §25.3)', function () 
     expect($peer->getContent())->toBe('');
 });
 
+it('returns a client conflict when the same peer is inserted twice without overwriting its credentials', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $url = "/api/ab/peer/add/{$book->guid}";
+    $this->postJson($url, ['id' => "bad\nid"], $headers)->assertOk()->assertJsonStructure(['error']);
+    $this->postJson($url, ['id' => '123456789', 'alias' => 'original', 'hash' => 'one'], $headers)
+        ->assertOk()->assertContent('');
+    $this->postJson($url, ['id' => '123456789', 'alias' => 'changed', 'hash' => 'two'], $headers)
+        ->assertStatus(409)->assertJsonPath('error', 'Peer already exists');
+    $entry = $book->entries()->sole();
+    expect($entry->alias)->toBe('original')->and($entry->hash)->toBe('one');
+});
+
 it('lists tags as a bare array with color always an int (spec §25.14)', function () {
     $user = apiUser();
     $headers = bearerFor($user);

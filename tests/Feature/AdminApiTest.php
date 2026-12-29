@@ -325,11 +325,11 @@ it('disables (soft-deletes) then re-enables a device', function () {
 // -------------------------------------------------------- user groups -------
 
 it('creates a user group and manages membership (happy) and denies without rw', function () {
-    $rw = apiTokenPlain(['group' => 'rw']);
+    $rw = apiTokenPlain(['group' => 'rw', 'user' => 'rw']);
     $user = User::factory()->create();
 
     $id = $this->postJson('/api/v1/user-groups', ['name' => 'Support'], apiHeaders($rw))
-        ->assertCreated()->json('data.id');
+        ->assertCreated()->assertJsonPath('data.users_count', 0)->json('data.id');
 
     $this->postJson("/api/v1/user-groups/{$id}/members", ['user_id' => $user->id], apiHeaders($rw))
         ->assertOk();
@@ -345,7 +345,7 @@ it('creates a user group and manages membership (happy) and denies without rw', 
 });
 
 it('requires authority over every shared book when a delegate changes group membership', function () {
-    $rights = ['token' => 'rw', 'group' => 'rw', 'address_book' => 'rw'];
+    $rights = ['token' => 'rw', 'group' => 'rw', 'user' => 'rw', 'address_book' => 'rw'];
     $role = Role::create(['name' => 'Group manager', 'permissions' => Role::normalizePermissions($rights)]);
     $actor = User::factory()->create(['role_id' => $role->id]);
     $member = User::factory()->create();
@@ -365,13 +365,13 @@ it('requires authority over every shared book when a delegate changes group memb
     $url = "/api/v1/user-groups/{$group->id}/members";
     $body = ['user_id' => $member->id];
     $headers = apiHeaders(apiTokenPlain($rights, $actor));
-    $limited = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+    $limited = apiHeaders(apiTokenPlain(['group' => 'rw', 'user' => 'rw'], $actor));
 
     $this->postJson($url, $body, $headers)->assertForbidden();
     $grant->update(['permission' => AddressBookRule::PERM_FULL]);
     $this->postJson($url, $body, $headers)->assertForbidden();
-    $adminGroupOnly = apiHeaders(apiTokenPlain(['group' => 'rw']));
-    $this->postJson($url, $body, $adminGroupOnly)->assertForbidden();
+    $adminWithoutBooks = apiHeaders(apiTokenPlain(['group' => 'rw', 'user' => 'rw']));
+    $this->postJson($url, $body, $adminWithoutBooks)->assertForbidden();
     $grant->update(['can_delegate' => true]);
     $this->postJson($url, $body, $limited)->assertForbidden();
     expect($member->userGroupIds())->toBe([]);
@@ -379,6 +379,35 @@ it('requires authority over every shared book when a delegate changes group memb
     $grant->delete();
     $this->deleteJson($url, $body, $headers)->assertForbidden();
     expect($member->userGroupIds())->toBe([$group->id]);
+});
+
+it('retains delegated group creators and requires both user write grants to change other members', function () {
+    $rights = ['token' => 'rw', 'group' => 'rw', 'user' => 'rw'];
+    $role = Role::create(['name' => 'Group editor', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $member = User::factory()->create();
+    $full = apiHeaders(apiTokenPlain($rights, $actor));
+    $read = apiHeaders(apiTokenPlain(['group' => 'rw', 'user' => 'r'], $actor));
+    $groups = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+    $url = '/api/v1/user-groups';
+    $id = $this->postJson($url, ['name' => 'Created by delegate'], $groups)
+        ->assertCreated()->assertJsonPath('data.users_count', 1)->json('data.id');
+    expect($actor->userGroupIds())->toBe([$id]);
+    $this->getJson("$url/$id", $groups)->assertOk()->assertJsonMissingPath('data.members');
+    $this->getJson("$url/$id", $read)->assertOk()->assertJsonPath('data.members.0.id', $actor->id);
+    $members = "$url/$id/members";
+    $this->postJson($members, ['user_id' => $member->id], $read)->assertForbidden();
+    expect($member->userGroupIds())->toBe([]);
+    $this->postJson($members, ['user_name' => $member->username], $full)->assertOk()->assertJsonCount(2, 'data.members');
+    $this->deleteJson($members, ['user_id' => $member->id], $groups)->assertForbidden();
+
+    $role->update(['permissions' => Role::normalizePermissions(['user' => 'r'] + $rights)]);
+    $this->deleteJson($members, ['user_name' => $member->username], $full)->assertForbidden();
+    $this->postJson($members, ['user_id' => User::factory()->create()->id], $full)->assertForbidden();
+    expect($member->userGroupIds())->toBe([$id]);
+    $role->update(['permissions' => Role::normalizePermissions($rights)]);
+    $this->deleteJson($members, ['user_id' => $member->id], $full)->assertOk();
+    expect($member->userGroupIds())->toBe([]);
 });
 
 // ------------------------------------------------------ device groups -------
@@ -403,6 +432,37 @@ it('creates a device group and adds a device member (happy) and denies without r
     $r = apiTokenPlain(['group' => 'r']);
     $this->getJson('/api/v1/device-groups', apiHeaders($r))->assertOk();
     $this->postJson('/api/v1/device-groups', ['name' => 'X'], apiHeaders($r))->assertForbidden();
+});
+
+it('limits device group details and membership responses to readable approved devices', function () {
+    $rights = ['token' => 'rw', 'group' => 'rw', 'device' => 'rw'];
+    $role = Role::create(['name' => 'Fleet editor', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $group = DeviceGroup::create(['name' => 'Fleet']);
+    $actor->deviceGroups()->attach($group->id);
+    $inside = apiMakeDevice(['device_group_id' => $group->id]);
+    $pending = apiMakeDevice(['device_group_id' => $group->id, 'status' => Device::STATUS_PENDING]);
+    $mine = apiMakeDevice(['user_id' => $actor->id]);
+    $outside = apiMakeDevice();
+    $full = apiHeaders(apiTokenPlain($rights, $actor));
+    $read = apiHeaders(apiTokenPlain(['group' => 'r', 'device' => 'r'], $actor));
+    $groups = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+    $url = "/api/v1/device-groups/{$group->id}";
+
+    $this->getJson($url, $groups)->assertOk()->assertJsonMissingPath('data.devices');
+    $this->getJson($url, $read)->assertOk()->assertJsonCount(1, 'data.devices')
+        ->assertJsonPath('data.devices_count', 1)->assertJsonPath('data.devices.0.id', $inside->id);
+    foreach ([$outside, $pending] as $hidden) {
+        $this->postJson("$url/members", ['device_id' => $hidden->id], $full)->assertNotFound();
+    }
+    $added = $this->postJson("$url/members", ['device_id' => $mine->id], $full)
+        ->assertOk()->assertJsonPath('data.devices_count', 2)->json('data.devices');
+    expect(array_column($added, 'id'))->toEqualCanonicalizing([$inside->id, $mine->id]);
+    $this->getJson('/api/v1/device-groups', $full)->assertOk()->assertJsonPath('data.0.devices_count', 2);
+    unset($rights['device']);
+    $role->update(['permissions' => Role::normalizePermissions($rights)]);
+    $this->getJson($url, $full)->assertOk()->assertJsonMissingPath('data.devices');
+    $this->postJson("$url/members", ['device_id' => $mine->id], $full)->assertForbidden();
 });
 
 // ------------------------------------------------------ address books -------
@@ -643,7 +703,8 @@ it('limits delegated group reads and writes to visible groups and gates membersh
     $this->getJson($url.'/'.$visible->id, $groups)->assertOk()->assertJsonMissingPath('data.members');
     $this->getJson($url.'/'.$visible->id, $full)->assertOk()->assertJsonPath('data.members.0.id', $actor->id);
     $this->postJson($url.'/'.$visible->id.'/members', ['user_id' => User::factory()->create()->id], $groups)
-        ->assertOk()->assertJsonMissingPath('data.members');
+        ->assertForbidden()->assertJsonMissingPath('data.members');
+    expect($visible->users()->count())->toBe(1);
     unset($rights['user']);
     $role->update(['permissions' => Role::normalizePermissions($rights)]);
     $this->getJson($url.'/'.$visible->id, $full)->assertOk()->assertJsonMissingPath('data.members');
@@ -658,4 +719,43 @@ it('returns a conflict on a duplicate address-book peer without replacing the fi
     $this->postJson($path, ['rustdesk_id' => '34567', 'alias' => 'Next'], $headers)
         ->assertStatus(409)->assertJsonPath('code', 409);
     expect($book->entries()->sole()->alias)->toBe('First');
+});
+
+it('rejects conflicting peer renames and control characters on both address-book writes', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'rw'], $admin));
+    $book = AddressBook::create(['name' => 'Peer editor', 'owner_user_id' => $admin->id]);
+    $first = $book->entries()->create(['rustdesk_id' => '123', 'alias' => 'First']);
+    $second = $book->entries()->create(['rustdesk_id' => '456', 'alias' => 'Second']);
+    $path = "/api/v1/address-books/{$book->id}/peers";
+    $this->putJson("$path/{$second->id}", ['rustdesk_id' => '123', 'alias' => 'Taken'], $headers)
+        ->assertStatus(409)->assertJsonPath('code', 409);
+    foreach (["a\0b", "a\nb", "a\x7fb", "a\u{2028}b", "a\u{2029}b"] as $id) {
+        $this->postJson($path, ['rustdesk_id' => $id], $headers)->assertUnprocessable();
+        $this->putJson("$path/{$second->id}", ['rustdesk_id' => $id], $headers)->assertUnprocessable();
+    }
+    expect($book->entries()->count())->toBe(2)
+        ->and($first->fresh()->alias)->toBe('First')
+        ->and($second->fresh()->only('rustdesk_id', 'alias'))->toBe(['rustdesk_id' => '456', 'alias' => 'Second'])
+        ->and(ConsoleAudit::where('action', 'address-book.peer-update')->count())->toBe(0);
+});
+
+it('deletes every reference to a tag only in its own address book', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'rw'], $admin));
+    $book = AddressBook::create(['name' => 'One', 'owner_user_id' => $admin->id]);
+    $other = AddressBook::create(['name' => 'Two', 'owner_user_id' => $admin->id]);
+    $drop = $book->tags()->create(['name' => 'Old']);
+    $keep = $book->tags()->create(['name' => 'Keep']);
+    $first = $book->entries()->create(['rustdesk_id' => '123', 'tag_ids' => [$drop->id, $keep->id, (string) $drop->id]]);
+    $second = $book->entries()->create(['rustdesk_id' => '456', 'tag_ids' => [$drop->id]]);
+    $foreign = $other->entries()->create(['rustdesk_id' => '123', 'tag_ids' => [$drop->id]]);
+
+    $this->deleteJson("/api/v1/address-books/{$other->id}/tags/{$drop->id}", [], $headers)->assertNotFound();
+    $this->deleteJson("/api/v1/address-books/{$book->id}/tags/{$drop->id}", [], $headers)->assertOk();
+    expect($book->tags()->sole()->id)->toBe($keep->id)
+        ->and($first->fresh()->tag_ids)->toBe([$keep->id])
+        ->and($second->fresh()->tag_ids)->toBe([])
+        ->and($foreign->fresh()->tag_ids)->toBe([$drop->id])
+        ->and(ConsoleAudit::where('action', 'address-book.tag-delete')->count())->toBe(1);
 });

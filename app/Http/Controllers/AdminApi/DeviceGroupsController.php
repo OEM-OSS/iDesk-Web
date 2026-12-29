@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\AdminApi;
 
+use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\DeviceGroup;
@@ -19,7 +20,7 @@ class DeviceGroupsController extends AdminApiController
         $actor = $this->token($request)->user;
         $groups = DeviceGroup::query()
             ->when(! $actor->is_admin, fn ($q) => $q->whereIn('id', $actor->accessibleDeviceGroupIds()))
-            ->withCount('devices')
+            ->withCount(['devices' => fn ($query) => $query->approved()])
             ->when($request->filled('name'), fn ($q) => $q
                 ->where('name', 'like', '%'.$request->query('name').'%'))
             ->orderBy('name')
@@ -28,9 +29,9 @@ class DeviceGroupsController extends AdminApiController
         return $this->paginated($groups, fn (DeviceGroup $g) => $this->serialize($g));
     }
 
-    public function show(DeviceGroup $deviceGroup): JsonResponse
+    public function show(Request $request, DeviceGroup $deviceGroup): JsonResponse
     {
-        return $this->ok($this->serialize($deviceGroup->loadCount('devices'), true));
+        return $this->ok($this->serialize($deviceGroup, $this->token($request)));
     }
 
     public function store(Request $request): JsonResponse
@@ -53,7 +54,7 @@ class DeviceGroupsController extends AdminApiController
 
         ConsoleAudit::record('group.create', 'Created device group '.$group->name.' (API)', 'group', $group->name);
 
-        return $this->created($this->serialize($group->loadCount('devices')), 'Device group created.');
+        return $this->created($this->serialize($group), 'Device group created.');
     }
 
     public function update(Request $request, DeviceGroup $deviceGroup): JsonResponse
@@ -67,7 +68,7 @@ class DeviceGroupsController extends AdminApiController
 
         ConsoleAudit::record('group.update', 'Updated device group '.$deviceGroup->name.' (API)', 'group', $deviceGroup->name);
 
-        return $this->ok($this->serialize($deviceGroup->loadCount('devices')), 'Device group updated.');
+        return $this->ok($this->serialize($deviceGroup), 'Device group updated.');
     }
 
     public function destroy(DeviceGroup $deviceGroup): JsonResponse
@@ -98,7 +99,7 @@ class DeviceGroupsController extends AdminApiController
 
         ConsoleAudit::record('group.update', 'Added device '.$device->rustdesk_id.' to '.$deviceGroup->name.' (API)', 'group', $deviceGroup->name);
 
-        return $this->ok($this->serialize($deviceGroup->loadCount('devices'), true), 'Device added.');
+        return $this->ok($this->serialize($deviceGroup, $this->token($request)), 'Device added.');
     }
 
     /** DELETE /api/v1/device-groups/{deviceGroup}/members — remove a device from this folder. */
@@ -133,17 +134,16 @@ class DeviceGroupsController extends AdminApiController
         return null;
     }
 
-    private function serialize(DeviceGroup $group, bool $withMembers = false): array
+    private function serialize(DeviceGroup $group, ?ApiToken $token = null): array
     {
         $out = [
             'id' => $group->id,
             'name' => $group->name,
             'note' => $group->note,
-            'devices_count' => $group->devices_count ?? $group->devices()->count(),
         ];
 
-        if ($withMembers) {
-            $out['devices'] = $group->devices()->orderBy('rustdesk_id')
+        if ($token?->allows('device', 'r') && $token->user->consoleAllows('device', 'r')) {
+            $out['devices'] = $group->devices()->visibleTo($token->user)->approved()->orderBy('rustdesk_id')
                 ->get(['id', 'rustdesk_id', 'alias', 'hostname'])
                 ->map(fn ($d) => [
                     'id' => $d->id,
@@ -151,6 +151,9 @@ class DeviceGroupsController extends AdminApiController
                     'alias' => $d->alias,
                     'hostname' => $d->hostname,
                 ])->all();
+            $out['devices_count'] = count($out['devices']);
+        } else {
+            $out['devices_count'] = $group->devices_count ?? $group->devices()->approved()->count();
         }
 
         return $out;

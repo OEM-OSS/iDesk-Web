@@ -158,6 +158,23 @@ it('falls back to the default when a saved sort is no longer permitted', functio
         ->assertSet('sortDirection', 'desc');
 });
 
+it('rejects direct client writes to device ordering', function (string $property, string $value) {
+    $admin = User::factory()->admin()->create();
+    $component = Livewire::actingAs($admin)->test(DeviceList::class);
+
+    expect(fn () => $component->set($property, $value))
+        ->toThrow(\Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException::class);
+})->with([['sortField', 'alias'], ['sortDirection', 'asc']]);
+
+it('normalizes invalid saved ordering before rendering the mobile action', function (string $field, string $direction) {
+    $admin = User::factory()->admin()->create(['devices_sort' => $field, 'devices_sort_direction' => $direction]);
+    Livewire::actingAs($admin)->test(DeviceList::class)
+        ->assertSet('sortField', 'last_seen')->assertSet('sortDirection', 'desc')
+        ->assertDontSeeHtml('invalid-marker')
+        ->call('selectSort', "id' invalid-marker")->assertSet('sortField', 'last_seen')
+        ->call('sortBy', 'alias')->assertSet('sortField', 'alias')->assertSet('sortDirection', 'asc');
+})->with([["id' invalid-marker", 'asc'], ['id', 'side']]);
+
 it('does not reverse when the mobile picker re-selects the current field', function () {
     $admin = User::factory()->admin()->create();
     sortDevice('100', alias: 'Alpha');

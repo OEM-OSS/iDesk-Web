@@ -159,7 +159,11 @@ class AddressBooksController extends AdminApiController
             }
         }
         $had = $peer->password_enc !== null;
-        $peer->update($data + $password);
+        try {
+            DB::transaction(fn () => $peer->update($data + $password));
+        } catch (UniqueConstraintViolationException) {
+            return $this->fail('Peer already in this address book.', 409, 409);
+        }
 
         $note = match (true) {
             $password === [] => '',
@@ -247,8 +251,26 @@ class AddressBooksController extends AdminApiController
     public function destroyTag(AddressBook $addressBook, Tag $tag): JsonResponse
     {
         abort_unless($tag->address_book_id === $addressBook->id, 404);
-        $name = $tag->name;
-        $tag->delete();
+        $name = DB::transaction(function () use ($addressBook, $tag) {
+            $locked = $addressBook->tags()->lockForUpdate()->findOrFail($tag->id);
+            $addressBook->entries()->whereNotNull('tag_ids')->lockForUpdate()
+                ->eachById(function (AddressBookEntry $entry) use ($locked) {
+                    $ids = $entry->tag_ids;
+                    if (! is_array($ids)) {
+                        return;
+                    }
+                    // Older clients also stored numeric strings and repeated IDs.
+                    $kept = array_values(array_filter($ids, static fn ($id) =>
+                        ! ((is_int($id) || is_string($id)) && (string) $id === (string) $locked->id)
+                    ));
+                    if ($kept !== $ids) {
+                        $entry->update(['tag_ids' => $kept]);
+                    }
+                });
+            $locked->delete();
+
+            return $locked->name;
+        }, 3);
 
         ConsoleAudit::record('address-book.tag-delete', 'Deleted tag '.$name.' (API)', 'address_book', $addressBook->guid);
 
@@ -341,7 +363,7 @@ class AddressBooksController extends AdminApiController
 
         return $request->validate([
             'password' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'rustdesk_id' => [$req, 'string', 'max:255'],
+            'rustdesk_id' => [$req, 'string', 'max:255', 'not_regex:/[\x00-\x1F\x7F\x{2028}\x{2029}]/u'],
             'alias' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:'.AddressBookEntry::NOTE_MAX],
             'hostname' => ['nullable', 'string', 'max:255'],

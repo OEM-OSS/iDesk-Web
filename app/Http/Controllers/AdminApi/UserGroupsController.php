@@ -41,7 +41,15 @@ class UserGroupsController extends AdminApiController
             'note' => ['nullable', 'string'],
         ]);
 
-        $group = UserGroup::create($data);
+        $actor = $this->token($request)->user;
+        $group = DB::transaction(function () use ($data, $actor) {
+            $group = UserGroup::create($data);
+            if (! $actor->is_admin) {
+                $group->users()->attach($actor->id);
+            }
+
+            return $group;
+        });
 
         ConsoleAudit::record('group.create', 'Created user group '.$group->name.' (API)', 'group', $group->name);
 
@@ -115,8 +123,10 @@ class UserGroupsController extends AdminApiController
 
     private function resolveUser(Request $request): ?User
     {
+        $token = $this->token($request);
+        abort_unless($token->allows('user', 'rw') && $token->user->consoleAllows('user', 'rw'), 403);
         $users = User::query();
-        if (! $this->token($request)->user->is_admin) {
+        if (! $token->user->is_admin) {
             $users->where('is_admin', false)->whereNull('role_id');
         }
         if ($request->filled('user_id')) {
