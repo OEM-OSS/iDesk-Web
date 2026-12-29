@@ -446,6 +446,8 @@ it('provisions an active account under the active policy', function () {
 
     expect($user->username)->toBe('ssouser')
         ->and($user->email)->toBe('ssouser@example.com')
+        ->and($user->browser_session_version)->toHaveLength(32)
+        ->and(session(User::BROWSER_SESSION))->toBe($user->browser_session_version)
         ->and($user->auth_provider)->toBe('oidc')
         ->and($user->oidc_status)->toBe('active')
         ->and($user->is_admin)->toBeFalse();

@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
@@ -44,16 +45,6 @@ class InvitationController extends Controller
             'password_confirmation.required' => __('messages.confirm_your_password'),
         ]);
 
-        // Re-check uniqueness at redemption, not just at invite time: the
-        // address or username may have been claimed while the invite sat in an
-        // inbox, and the unique indexes would otherwise surface as a 500.
-        if (User::usernameTaken($invitation->username)
-            || User::where('email', $invitation->email)->exists()) {
-            return back()->withErrors([
-                'password' => __('messages.account_exists'),
-            ]);
-        }
-
         $user = null;
 
         DB::transaction(function () use ($invitation, $validated, &$user) {
@@ -67,6 +58,11 @@ class InvitationController extends Controller
             abort_if(! $inviter->is_admin
                 && array_diff($invitation->device_group_ids ?? [], $inviter->accessibleDeviceGroupIds()) !== [],
                 403, __('messages.invite_invalid'));
+
+            // Either identifier may have been claimed since issuance.
+            if (User::usernameTaken($invitation->username) || User::emailTaken($invitation->email)) {
+                throw ValidationException::withMessages(['password' => __('messages.account_exists')]);
+            }
 
             // Claim the invitation FIRST with a conditional update. The write
             // only lands while the row is still unaccepted and unexpired, so a

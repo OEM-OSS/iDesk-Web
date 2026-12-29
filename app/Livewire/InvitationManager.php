@@ -7,8 +7,11 @@ use App\Mail\UserInvitation;
 use App\Models\ConsoleAudit;
 use App\Models\Invitation;
 use App\Models\User;
+use App\Models\UserGroup;
 use App\Services\MailSettings;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
 /**
@@ -62,13 +65,20 @@ class InvitationManager extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
+        [$invitation, $plain] = DB::transaction(fn () => $this->issueLocked(), 3);
+        $this->deliver($invitation, $plain);
+        $this->showModal = false;
+        $this->resetForm();
+    }
+
+    private function issueLocked(): array
+    {
+        $actor = $this->lockConsoleIssuer('user');
         $validated = $this->validate([
             'email' => [
                 'required', 'email', 'max:255',
                 Rule::unique('users', 'email'),
-                // A second live invite for the same address would race to the
-                // unique index at redemption; reject it here instead.
-                Rule::unique('invitations', 'email')->where($this->liveInvitation(...)),
+                User::emailFree(),
             ],
             'username' => [
                 'required', 'string', 'max:255',
@@ -86,34 +96,34 @@ class InvitationManager extends Component
             'email.unique' => __('messages.invite_email_taken'),
             'username.unique' => __('messages.invite_username_taken'),
         ]);
+        $this->checkPendingEmail($validated['email']);
 
         // Same escalation guards as UserList::save (PLAN D4): a delegated
         // user-manager may not invite an administrator, and may not pre-grant a
         // device group they cannot see themselves — an invitation is just a
         // deferred user creation and must not be a way around either rule.
-        $actor = auth()->user();
-        if (! $actor?->is_admin) {
+        if (! $actor->is_admin) {
             $validated['is_admin'] = false;
-            $validated['device_group_ids'] = $this->grantableDeviceGroupIds($validated['device_group_ids'] ?? []);
+            $validated['device_group_ids'] = array_intersect(
+                array_map('intval', $validated['device_group_ids'] ?? []), $actor->accessibleDeviceGroupIds(),
+            );
             // User groups carry folder grants of their own, so they need the
             // same clamp — otherwise "invite them into Finance staff" hands out
             // exactly what the line above refuses.
-            $validated['user_group_ids'] = $this->grantableUserGroupIds($validated['user_group_ids'] ?? []);
+            $validated['user_group_ids'] = UserGroup::grantableIds($actor, $validated['user_group_ids'] ?? []);
         }
 
         [$invitation, $plain] = Invitation::issue($validated, $actor);
-
-        $this->deliver($invitation, $plain);
 
         ConsoleAudit::record(
             'user.invite',
             'Invited '.$invitation->email.' as '.$invitation->username.($invitation->is_admin ? ' (administrator)' : ''),
             'invitation',
             (string) $invitation->id,
+            $actor,
         );
 
-        $this->showModal = false;
-        $this->resetForm();
+        return [$invitation, $plain];
     }
 
     /**
@@ -127,23 +137,41 @@ class InvitationManager extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
-        $invitation = Invitation::whereKey($id)->whereNull('accepted_at')->first();
+        $issued = DB::transaction(function () use ($id) {
+            $actor = $this->lockConsoleIssuer('user');
+            $invitation = Invitation::whereKey($id)->whereNull('accepted_at')->lockForUpdate()->first();
+            if (! $invitation) {
+                return null;
+            }
 
-        if (! $invitation) {
-            return;
+            $this->guardInvitation($invitation, $actor);
+            if (User::emailTaken($invitation->email)) {
+                throw ValidationException::withMessages(['email' => __('messages.invite_email_taken')]);
+            }
+            $this->checkPendingEmail($invitation->email, $invitation->id);
+            $plain = $invitation->rotate();
+            ConsoleAudit::record(
+                'user.invite-resend',
+                'Re-sent the invitation for '.$invitation->email,
+                'invitation',
+                (string) $invitation->id,
+                $actor,
+            );
+
+            return [$invitation, $plain];
+        }, 3);
+
+        if ($issued) {
+            $this->deliver(...$issued);
         }
+    }
 
-        $this->guardInvitation($invitation);
-
-        $plain = $invitation->rotate();
-        $this->deliver($invitation->refresh(), $plain);
-
-        ConsoleAudit::record(
-            'user.invite-resend',
-            'Re-sent the invitation for '.$invitation->email,
-            'invitation',
-            (string) $invitation->id,
-        );
+    private function checkPendingEmail(string $email, ?int $except = null): void
+    {
+        if (Invitation::live()->whereRaw('LOWER(email) = LOWER(?)', [$email])
+            ->when($except, fn ($q) => $q->whereKeyNot($except))->exists()) {
+            throw ValidationException::withMessages(['email' => __('messages.invite_email_taken')]);
+        }
     }
 
     public function revoke(int $id): void
@@ -156,7 +184,7 @@ class InvitationManager extends Component
             return;
         }
 
-        $this->guardInvitation($invitation);
+        $this->guardInvitation($invitation, auth()->user());
 
         $email = $invitation->email;
         $invitation->delete();
@@ -192,15 +220,15 @@ class InvitationManager extends Component
      * which is exactly what save() clamps to. revoke() gets the same guard so
      * one delegate cannot quietly cancel an administrator's onboarding.
      */
-    private function guardInvitation(Invitation $invitation): void
+    private function guardInvitation(Invitation $invitation, User $actor): void
     {
-        abort_unless($this->mayManage($invitation), 403);
+        abort_unless($this->mayManage($invitation, $actor), 403);
     }
 
     /** @see guardInvitation — the same question, asked without aborting. */
-    private function mayManage(Invitation $invitation): bool
+    private function mayManage(Invitation $invitation, User $actor): bool
     {
-        if (auth()->user()?->is_admin) {
+        if ($actor->is_admin) {
             return true;
         }
 
@@ -209,13 +237,13 @@ class InvitationManager extends Component
         }
 
         $deviceGroupIds = array_map('intval', $invitation->device_group_ids ?? []);
-        if (array_diff($deviceGroupIds, $this->grantableDeviceGroupIds($deviceGroupIds)) !== []) {
+        if ($deviceGroupIds && array_diff($deviceGroupIds, $actor->accessibleDeviceGroupIds()) !== []) {
             return false;
         }
 
         $userGroupIds = array_map('intval', $invitation->user_group_ids ?? []);
 
-        return array_diff($userGroupIds, $this->grantableUserGroupIds($userGroupIds)) === [];
+        return array_diff($userGroupIds, UserGroup::grantableIds($actor, $userGroupIds)) === [];
     }
 
     /** Narrow a uniqueness check to invitations that can still be accepted. */
@@ -258,7 +286,7 @@ class InvitationManager extends Component
             // (so "that address already has a pending invitation" makes sense),
             // but without the actions — the guard in resend()/revoke() is the
             // authority, this only keeps the screen honest.
-            'manageableIds' => $invitations->filter($this->mayManage(...))->pluck('id')->all(),
+            'manageableIds' => $invitations->filter(fn ($row) => $this->mayManage($row, auth()->user()))->pluck('id')->all(),
             'userGroups' => $this->grantableUserGroups(),
             'deviceGroups' => $this->grantableDeviceGroups(),
             'mailEnabled' => app(MailSettings::class)->isEnabled(),

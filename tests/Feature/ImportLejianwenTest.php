@@ -395,3 +395,12 @@ it('carries over unexpired client session tokens and drops expired ones', functi
     expect(ClientToken::where('token', 'dead-token-xyz')->exists())->toBeFalse()
         ->and(ClientToken::where('token', 'orphan-token')->exists())->toBeFalse();
 });
+
+it('imports a legacy account without taking another account email by case', function () {
+    $db = makeLejianwenDb(function (PDO $pdo) {
+        $pdo->exec("UPDATE users SET email = 'ALICE@example.com' WHERE username = 'bob'");
+    });
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    expect(User::where('username', 'alice')->sole()->email)->toBe('alice@example.com')
+        ->and(User::where('username', 'bob')->sole()->email)->toBeNull();
+});

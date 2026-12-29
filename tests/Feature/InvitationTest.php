@@ -158,6 +158,41 @@ it('keeps the invitation screen away from non-admins', function () {
 
 // --- Resend / revoke --------------------------------------------------------
 
+it('prevents a stale issuer from creating or rotating an invitation after logout', function (string $action) {
+    Mail::fake();
+    $admin = invitingAdmin();
+    [$invitation, $plain] = seedInvitation($admin);
+    $component = Livewire::test(InvitationManager::class)
+        ->set('email', 'next@example.com')->set('username', 'next');
+    $admin->fresh()->revokeBrowserSessions();
+    if ($action === 'resend') {
+        $component->call('resend', $invitation->id)->assertForbidden();
+    } else {
+        $component->call('save')->assertForbidden();
+    }
+    expect(Invitation::count())->toBe(1)
+        ->and(Invitation::findValid($plain)?->id)->toBe($invitation->id)
+        ->and(ConsoleAudit::whereIn('action', ['user.invite', 'user.invite-resend'])->exists())->toBeFalse();
+    Mail::assertNothingSent();
+})->with(['save', 'resend']);
+
+it('uses locked delegated grants when an administrator was demoted after opening the invitation form', function () {
+    Mail::fake();
+    $admin = invitingAdmin();
+    $folder = DeviceGroup::create(['name' => 'Private']);
+    $manager = Role::create(['name' => 'Manager', 'permissions' => Role::normalizePermissions(['user' => 'rw'])]);
+    [$existing] = seedInvitation($admin, ['is_admin' => true]);
+    $component = Livewire::test(InvitationManager::class)
+        ->set('email', 'next@example.com')->set('username', 'next')
+        ->set('is_admin', true)->set('device_group_ids', [$folder->id]);
+    User::whereKey($admin->id)->update(['is_admin' => false, 'role_id' => $manager->id]);
+    $component->call('save')->assertHasNoErrors();
+    $issued = Invitation::where('username', 'next')->firstOrFail();
+    expect($issued->is_admin)->toBeFalse()->and($issued->device_group_ids)->toBe([]);
+    $component->call('resend', $existing->id)->assertForbidden();
+    expect($existing->fresh()->token_hash)->toBe($existing->token_hash);
+});
+
 it('rotates the token on resend so the old link stops working', function () {
     Mail::fake();
     $admin = invitingAdmin();
@@ -217,6 +252,8 @@ it('creates the account, signs the invitee in and logs it', function () {
 
     expect($user)->not->toBeNull()
         ->and($user->email)->toBe('newbie@example.com')
+        ->and($user->browser_session_version)->toHaveLength(32)
+        ->and(session(User::BROWSER_SESSION))->toBe($user->browser_session_version)
         ->and($user->is_admin)->toBeFalse()
         ->and($user->groups()->pluck('user_groups.id')->all())->toBe([$userGroup->id])
         ->and($user->deviceGroups()->pluck('device_groups.id')->all())->toBe([$deviceGroup->id]);

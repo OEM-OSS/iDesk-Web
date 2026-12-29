@@ -50,7 +50,7 @@ class UsersController extends AdminApiController
         $data = $request->validate([
             'username' => ['required', 'string', 'max:255', Rule::unique('users', 'username'), User::usernameFree()],
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email'), User::emailFree()],
             'password' => ['required', 'string', 'min:8'],
             'is_active' => ['boolean'],
             'note' => ['nullable', 'string'],

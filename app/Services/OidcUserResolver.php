@@ -62,7 +62,11 @@ class OidcUserResolver
 
         // 2. First-time linking against an existing local account.
         if ($email !== '') {
-            $existing = User::query()->whereRaw('LOWER(email) = ?', [$email])->first();
+            $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$email])->limit(2)->get();
+            if ($matches->count() > 1) {
+                return $this->deny(__('messages.sso_linked_other'));
+            }
+            $existing = $matches->first();
 
             if ($existing) {
                 if (! $emailVerified) {
@@ -118,7 +122,7 @@ class OidcUserResolver
         }
 
         if ($email !== '' && strtolower((string) $user->email) !== $email) {
-            if (User::whereKeyNot($user->id)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            if (User::emailTaken($email, $user->id)) {
                 return $this->deny(__('messages.sso_linked_other'));
             }
             $updates['email'] = $email;

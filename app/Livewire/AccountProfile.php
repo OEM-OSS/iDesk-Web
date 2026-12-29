@@ -66,7 +66,7 @@ class AccountProfile extends Component
 
         $validated = $this->validate([
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id), User::emailFree($user->id)],
         ]);
 
         $user->forceFill([

@@ -122,6 +122,14 @@ it('streams sign-ins, and keeps a failed one\'s name only when it is an account'
         ->and($typo)->not->toHaveKey('user');
 });
 
+it('recognizes a failed login for an existing account regardless of username case', function () {
+    streamAdmin();
+    $read = streamToFile();
+    LoginLog::create(['username' => 'AUDITOR', 'client' => 'web', 'ip' => '192.0.2.66', 'successful' => false]);
+    expect($read()[0])->toMatchArray(['event' => 'login.failure', 'user' => 'AUDITOR'])
+        ->not->toHaveKey('unknown_user');
+});
+
 it('streams a session from open to close, with its path, without the uuid, guid or note', function () {
     $read = streamToFile();
 

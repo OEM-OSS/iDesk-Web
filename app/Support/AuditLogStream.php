@@ -287,6 +287,6 @@ class AuditLogStream
             return null;
         }
 
-        return $known || User::where('username', $name)->exists() ? $name : null;
+        return $known || User::usernameTaken($name) ? $name : null;
     }
 }

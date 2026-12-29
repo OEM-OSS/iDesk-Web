@@ -95,6 +95,23 @@ class User extends Authenticatable
         };
     }
 
+    /** Email is also a first-time SSO and password recovery identifier. */
+    public static function emailTaken(string $email, ?int $except = null): bool
+    {
+        return static::whereRaw('LOWER(email) = LOWER(?)', [$email])
+            ->when($except, fn ($q) => $q->whereKeyNot($except))
+            ->exists();
+    }
+
+    public static function emailFree(?int $except = null): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($except) {
+            if (is_string($value) && static::emailTaken($value, $except)) {
+                $fail('validation.unique')->translate();
+            }
+        };
+    }
+
     protected function casts(): array
     {
         return [
@@ -124,6 +141,9 @@ class User extends Authenticatable
     {
         static::creating(function (User $user) {
             $user->account_uid = (string) Str::uuid();
+            if (! is_string($user->browser_session_version) || $user->browser_session_version === '') {
+                $user->browser_session_version = Str::random(32);
+            }
         });
 
         // A personal address book is private to one user and readable by nobody

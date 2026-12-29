@@ -46,8 +46,14 @@ class PasswordResetController extends Controller
         $request->validate(['login' => ['required', 'string', 'max:255']]);
         $login = trim((string) $request->input('login'));
 
-        $user = User::forLogin($login)
-            ?? User::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($login)])->first();
+        $user = User::forLogin($login);
+        if (! $user) {
+            $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$login])->limit(2)->get();
+            $user = $matches->count() === 1 ? $matches->first() : null;
+        } elseif ($user->email && User::emailTaken($user->email, $user->id)) {
+            // A username must not bypass an ambiguous delivery address either.
+            $user = null;
+        }
 
         // Everything below returns the SAME message. Whether an account exists,
         // is disabled, has no address or signs in through SSO must not be

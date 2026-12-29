@@ -12,7 +12,9 @@ use App\Models\User;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Support\IceServers;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 
 /*
@@ -215,6 +217,32 @@ it('stops working when its creator loses access', function () {
 
     startShare($token)->assertNotFound();
 });
+
+it('rechecks the creator and device when a grant changes between token lookup and slot claim', function (string $change) {
+    $owner = User::factory()->create();
+    $this->device->forceFill(['user_id' => $owner->id])->save();
+    [, $token] = makeShare($owner, $this->device);
+    $role = Role::create(['name' => 'Viewer', 'permissions' => Role::normalizePermissions(['device' => 'r'])]);
+    $changed = false;
+    // The preflight check already passed. Simulate a handover or revocation
+    // visible to the first locking read in the claim transaction.
+    Event::listen(TransactionBeginning::class, function () use ($owner, $role, $change, &$changed) {
+        if ($changed) {
+            return;
+        }
+        $changed = true;
+        match ($change) {
+            'handover' => Device::whereKey($this->device->id)->update(['user_id' => $this->admin->id]),
+            'disable' => User::whereKey($owner->id)->update(['is_active' => false]),
+            'downgrade' => User::whereKey($owner->id)->update(['role_id' => $role->id]),
+        };
+    });
+
+    startShare($token)->assertStatus(409)->assertJsonMissingPath('client.signalToken');
+    expect($changed)->toBeTrue()
+        ->and(DeviceShareSession::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'device.share.open')->exists())->toBeFalse();
+})->with(['handover', 'disable', 'downgrade']);
 
 it('holds the viewer limit, and a lapsed viewer does not come back over it', function () {
     [, $token] = makeShare($this->admin, $this->device);

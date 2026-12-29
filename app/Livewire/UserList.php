@@ -200,7 +200,7 @@ class UserList extends Component
         $validated = $this->validate([
             'username' => ['required', 'string', 'max:255', Rule::unique('users', 'username')->ignore($this->editing), User::usernameFree($this->editing)],
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->editing)],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->editing), User::emailFree($this->editing)],
             'user_group_ids' => ['array'],
             'user_group_ids.*' => [Rule::exists('user_groups', 'id')],
             'is_admin' => ['boolean'],

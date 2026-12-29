@@ -155,12 +155,17 @@ class ShareController extends Controller
     {
         try {
             DB::transaction(function () use ($share, $session) {
-                // Keep device-before-share lock order with device identity changes.
+                // Match issuance/offboarding order. Both relations from the
+                // initial token lookup may be stale by the time we get here.
+                $creator = $share->user()->lockForUpdate()->first();
                 $device = $share->device()->lockForUpdate()->first();
                 $locked = DeviceShare::query()->whereKey($share->id)->lockForUpdate()->first();
                 if (! $device || $device->trashed() || ! $locked || (int) $locked->device_id !== $device->id
                     || $locked->revoked_at || ! $locked->expires_at?->isFuture()
                     || ! hash_equals($locked->token_hash, $share->token_hash)
+                    || ! $creator?->is_active || $creator->isSsoPending() || (int) $locked->user_id !== $creator->id
+                    || ! $creator->consoleAllows('device', 'rw')
+                    || ! Device::query()->visibleTo($creator)->whereKey($device->id)->exists()
                     || ($session->exists && ! $locked->sessions()->whereKey($session->id)
                         ->whereNull('ended_at')->lockForUpdate()->first())) {
                     throw new \OverflowException('share link ended');
@@ -169,6 +174,7 @@ class ShareController extends Controller
                 if ($locked->sessions()->live()->count() > $locked->max_viewers) {
                     throw new \OverflowException('share link full');
                 }
+                $share->setRelation('device', $device)->setRelation('user', $creator);
             });
         } catch (\OverflowException) {
             return false;

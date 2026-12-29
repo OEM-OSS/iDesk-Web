@@ -5,13 +5,10 @@ namespace Database\Seeders;
 use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
     public function run(): void
     {
         User::create([
@@ -21,6 +18,13 @@ class DatabaseSeeder extends Seeder
             'is_admin' => true,
         ]);
 
+        // Only sample devices skip model events. The administrator needs the
+        // account UID and browser version assigned by User::creating.
+        Device::withoutEvents(fn () => $this->seedSampleDevices());
+    }
+
+    private function seedSampleDevices(): void
+    {
         $groups = collect(['Office', 'Servers', 'Field Laptops'])
             ->map(fn ($name) => DeviceGroup::create(['name' => $name]));
 
