@@ -368,7 +368,7 @@ idesk_select_storage() {
         fi
     fi
     # Only a committed restore can replace a missing or mis-mounted DB.
-    if ! IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction; then
+    if ! IDESK_AS_ROOT=0 IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction; then
         if [ "$_peer_state" = invalid ] && [ -s "$_peers-journal" ]; then
             idesk_error 'Could not verify the peer database with a pending journal. Keep the database and journal together and verify recovery on an offline copy.'
         fi

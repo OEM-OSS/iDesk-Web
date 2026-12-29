@@ -95,6 +95,16 @@ rm -f /etc/supervisor.d/idesk-server.conf /etc/supervisor.d/idesk-hbbs.conf /etc
 export IDESK_RELAY_SERVER_DERIVED=0
 idesk_check_database
 idesk_select_storage /data
+# Verify the selected SQLite files before writing the installation marker.
+if [ "$_external_db" = 0 ]; then
+    for _f in "$DB_DATABASE" "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
+        [ ! -L "$_f" ] || idesk_error 'Unexpected SQLite file symlink.'
+        [ -e "$_f" ] || continue
+        [ -f "$_f" ] && [ "$(stat -c %h "$_f")" = 1 ] || idesk_error 'Expected a private SQLite file.'
+        chown www-data:www-data "$_f"
+    done
+fi
+
 idesk_begin_install /data
 if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
     APP_KEY="$(cat /data/.app_key)"
@@ -109,14 +119,6 @@ idesk_db_artisan() {
         php artisan "$@"
     fi
 }
-if [ "$_external_db" = 0 ]; then
-    for _f in "$DB_DATABASE" "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
-        [ ! -L "$_f" ] || idesk_error 'Unexpected SQLite file symlink.'
-        [ -e "$_f" ] || continue
-        [ -f "$_f" ] && [ "$(stat -c %h "$_f")" = 1 ] || idesk_error 'Expected a private SQLite file.'
-        chown www-data:www-data "$_f"
-    done
-fi
 
 # A wrong external schema must not become a fresh console during an upgrade.
 if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ]; then

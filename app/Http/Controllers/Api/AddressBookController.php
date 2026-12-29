@@ -108,7 +108,7 @@ class AddressBookController extends Controller
         }
 
         $id = trim(DeviceId::fromInput($request->input('id')));
-        if ($id === '' || strlen($id) > 255 || preg_match('/[\x00-\x1F\x7F\x{2028}\x{2029}]/u', $id)) {
+        if ($id === '' || strlen($id) > 255 || preg_match('/[\x00-\x1F\x7F\x{2028}\x{2029}]/u', $id) !== 0) {
             return response()->json(['error' => 'id is required']);
         }
 
