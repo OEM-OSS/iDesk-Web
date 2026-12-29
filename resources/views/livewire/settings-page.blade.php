@@ -847,7 +847,7 @@
                                                 <input class="form-check-input" type="checkbox" id="event-{{ str_replace('.', '-', $event) }}" wire:model="appriseEvents.{{ $eventKey }}">
                                                 <label class="form-check-label" for="event-{{ str_replace('.', '-', $event) }}">{{ $label }}</label>
                                             </div>
-                                            @if (in_array($event, \App\Services\AppriseNotifications::SCOPED_EVENTS, true))
+                                            @if (auth()->user()?->is_admin && in_array($event, \App\Services\AppriseNotifications::SCOPED_EVENTS, true))
                                                 <select class="form-select form-select-sm mt-2" wire:model.live="appriseScopes.{{ $eventKey }}">
                                                     <option value="all">{{ __('settings.all_approved_devices') }}</option>
                                                     <option value="selected">{{ __('settings.selected_groups_or_devices') }}</option>
@@ -892,7 +892,6 @@
                             </div>
                         </div>
                         </div>
-                    @endif
                     <div class="card">
                         <div class="card-header"><h5 class="card-title mb-0">{{ __('settings.recent_deliveries') }}</h5></div>
                         <div class="card-body">
@@ -926,6 +925,7 @@
                             @endforelse
                         </div>
                     </div>
+                    @endif
                 </div>
             </div>
         </div>

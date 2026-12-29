@@ -269,7 +269,8 @@ class SettingsPage extends Component
         $this->twoFactorRequired = Setting::get('two_factor_required', '0') === '1';
         $this->twoFactorRequiredAdmins = Setting::get('two_factor_required_admins', '0') === '1';
 
-        if (auth()->user()->is_admin) {
+        $isAdmin = (bool) auth()->user()->is_admin;
+        if ($isAdmin) {
             $this->oidcEnabled = Setting::get('oidc_enabled', '0') === '1';
             $this->oidcDiscoveryUrl = Setting::get('oidc_discovery_url', '') ?? '';
             $this->oidcPublicBaseUrl = Setting::get('oidc_public_base_url', '') ?? '';
@@ -310,6 +311,9 @@ class SettingsPage extends Component
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
             $suffix = str_replace('.', '_', $event);
             $this->appriseEvents[$suffix] = Setting::get('apprise_event_'.$suffix, '0') === '1';
+            if (! $isAdmin) {
+                continue;
+            }
             $this->appriseScopes[$suffix] = Setting::get('apprise_scope_'.$suffix, 'all') === 'selected' ? 'selected' : 'all';
             $this->appriseScopeGroups[$suffix] = json_decode((string) Setting::get('apprise_scope_groups_'.$suffix, '[]'), true) ?: [];
             $this->appriseScopeDevices[$suffix] = json_decode((string) Setting::get('apprise_scope_devices_'.$suffix, '[]'), true) ?: [];
@@ -609,6 +613,9 @@ class SettingsPage extends Component
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
             $suffix = str_replace('.', '_', $event);
             Setting::put('apprise_event_'.$suffix, ! empty($this->appriseEvents[$suffix]) ? '1' : '0');
+            if (! $actor->is_admin) {
+                continue;
+            }
             $scope = ($this->appriseScopes[$suffix] ?? 'all') === 'selected' ? 'selected' : 'all';
             Setting::put('apprise_scope_'.$suffix, $scope);
             Setting::put('apprise_scope_groups_'.$suffix, json_encode(array_values(array_unique(array_map('intval', $this->appriseScopeGroups[$suffix] ?? [])))));
@@ -912,6 +919,10 @@ class SettingsPage extends Component
     public function render()
     {
         $isAdmin = (bool) auth()->user()?->is_admin;
+        // Applies to URL hydration and subsequent Livewire tab changes alike.
+        if (! $isAdmin && in_array($this->tab, ['sso', 'backups'], true)) {
+            $this->tab = 'server';
+        }
         $pool = app(RelayPool::class);
 
         return view('livewire.settings-page', [

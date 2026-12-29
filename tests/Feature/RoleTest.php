@@ -202,6 +202,29 @@ it('refuses a view-only settings role any mutating settings action', function ()
     expect(Setting::get('online_window'))->not->toBe('111');
 });
 
+it('protects admin notification scopes and redirects restricted settings tabs for delegates', function (string $tab) {
+    $manager = userWithRole(['setting' => 'rw']);
+    Setting::put('apprise_scope_device_offline', 'selected');
+    Setting::put('apprise_scope_groups_device_offline', '[12]');
+    Setting::put('apprise_scope_devices_device_offline', '[34]');
+
+    Livewire::actingAs($manager)->withQueryParams(['tab' => $tab])->test(SettingsPage::class)
+        ->assertSet('tab', 'server')
+        ->assertSet('appriseScopes', [])->assertSet('appriseScopeGroups', [])->assertSet('appriseScopeDevices', [])
+        ->assertDontSeeHtml('wire:model.live="appriseScopes.device_offline"')
+        ->assertDontSee(__('settings.recent_deliveries'))->assertDontSee(__('settings.no_delivery_attempts_yet'))
+        ->assertDontSee(__('settings.send_that_times_out_cannot'))
+        ->set('tab', 'notifications')->assertSet('tab', 'notifications')
+        ->set('appriseScopes.device_offline', 'all')
+        ->set('appriseScopeGroups.device_offline', [55])->set('appriseScopeDevices.device_offline', [66])
+        ->set('onlineWindow', 92)->call('save')->assertHasNoErrors();
+
+    expect(Setting::get('apprise_scope_device_offline'))->toBe('selected')
+        ->and(Setting::get('apprise_scope_groups_device_offline'))->toBe('[12]')
+        ->and(Setting::get('apprise_scope_devices_device_offline'))->toBe('[34]')
+        ->and(Setting::get('online_window'))->toBe('92');
+})->with(['sso', 'backups']);
+
 it('lets a manage-level settings role save', function () {
     $manager = userWithRole(['setting' => 'rw']);
 
