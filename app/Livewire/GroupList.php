@@ -50,6 +50,12 @@ class GroupList extends Component
     public function boot(): void
     {
         $this->authorizeConsole('group', 'r');
+        $this->tab = $this->validType($this->tab);
+    }
+
+    public function mount(): void
+    {
+        $this->tab = $this->validType($this->tab);
     }
 
     public function setTab(string $tab): void
@@ -222,6 +228,7 @@ class GroupList extends Component
 
     public function render()
     {
+        $this->tab = $this->validType($this->tab);
         $devices = $this->grantableDeviceGroups()->loadCount('devices');
 
         return view('livewire.group-list', [

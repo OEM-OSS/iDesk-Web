@@ -285,27 +285,29 @@ class SettingsPage extends Component
             $this->oidcRequireVerifiedEmail = Setting::get('oidc_require_verified_email', '0') === '1';
             $this->oidcLogoutEnabled = Setting::get('oidc_logout_enabled', '0') === '1';
             $this->oidcDisableLocalLogin = Setting::get('oidc_disable_local_login', '0') === '1';
+
+            $this->smtpEnabled = Setting::get('smtp_enabled', '0') === '1';
+            $this->smtpHost = Setting::get('smtp_host', '') ?? '';
+            $this->smtpPort = (int) (Setting::get('smtp_port', '587') ?: 587);
+            $this->smtpEncryption = Setting::get('smtp_encryption', 'starttls') ?? 'starttls';
+            $this->smtpUsername = Setting::get('smtp_username', '') ?? '';
+            $this->smtpSkipCertCheck = Setting::get('smtp_skip_cert_check', '0') === '1';
+            $this->smtpPasswordSet = trim((string) Setting::get('smtp_password', '')) !== '';
+            $this->smtpFromAddress = Setting::get('smtp_from_address', '') ?? '';
+            $this->smtpFromName = Setting::get('smtp_from_name', '') ?? '';
+            $this->smtpFooter = Setting::get('smtp_footer', '') ?? '';
+            $this->smtpTestTo = (string) (auth()->user()?->email ?: '');
+
+            $this->appriseEnabled = Setting::get('apprise_enabled', '0') === '1';
+            $this->appriseMode = Setting::get('apprise_delivery_mode', 'config') === 'urls' ? 'urls' : 'config';
+            $this->appriseEndpointSet = trim((string) Setting::get('apprise_endpoint', '')) !== '';
+            $this->appriseConfigKeySet = trim((string) Setting::get('apprise_config_key', '')) !== '';
+            $this->appriseUrlsSet = trim((string) Setting::get('apprise_urls', '')) !== '';
         }
 
-        $this->smtpEnabled = Setting::get('smtp_enabled', '0') === '1';
-        $this->smtpHost = Setting::get('smtp_host', '') ?? '';
-        $this->smtpPort = (int) (Setting::get('smtp_port', '587') ?: 587);
-        $this->smtpEncryption = Setting::get('smtp_encryption', 'starttls') ?? 'starttls';
-        $this->smtpUsername = Setting::get('smtp_username', '') ?? '';
-        $this->smtpSkipCertCheck = Setting::get('smtp_skip_cert_check', '0') === '1';
-        $this->smtpPasswordSet = trim((string) Setting::get('smtp_password', '')) !== '';
-        $this->smtpFromAddress = Setting::get('smtp_from_address', '') ?? '';
-        $this->smtpFromName = Setting::get('smtp_from_name', '') ?? '';
-        $this->smtpFooter = Setting::get('smtp_footer', '') ?? '';
-        $this->smtpTestTo = (string) (auth()->user()?->email ?: '');
         $this->emailLoginVerification = Setting::get('email_login_verification', '0') === '1';
         $this->emailTrustedDeviceDays = (int) (Setting::get('email_trusted_device_days', '30') ?: 30);
 
-        $this->appriseEnabled = Setting::get('apprise_enabled', '0') === '1';
-        $this->appriseMode = Setting::get('apprise_delivery_mode', 'config') === 'urls' ? 'urls' : 'config';
-        $this->appriseEndpointSet = trim((string) Setting::get('apprise_endpoint', '')) !== '';
-        $this->appriseConfigKeySet = trim((string) Setting::get('apprise_config_key', '')) !== '';
-        $this->appriseUrlsSet = trim((string) Setting::get('apprise_urls', '')) !== '';
         $this->appriseCooldownMinutes = (int) (Setting::get('apprise_cooldown_minutes', '15') ?: 15);
         $this->appriseOfflineGraceMinutes = (int) (Setting::get('apprise_offline_grace_minutes', '0') ?: 0);
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
@@ -437,17 +439,19 @@ class SettingsPage extends Component
                 'relayServer' => 'nullable|string|max:255',
                 'publicKey' => 'nullable|string|max:255',
                 'onlineWindow' => 'required|integer|min:20|max:600',
-                'rdgenUrl' => 'nullable|url|max:255',
+                'rdgenUrl' => 'nullable|url:http,https|max:255',
                 'clientUrlScheme' => 'nullable|string|max:64',
-                'logRetentionDays' => self::retentionRules(0),
+                ...($actor->consoleAllows('audit', 'rw') ? [
+                    'logRetentionDays' => self::retentionRules(0),
+                ] : []),
                 'defaultDeviceGroupId' => 'required|integer|min:0',
                 'serverAccessMode' => 'required|in:'.ServerLink::MODE_OPEN.','.ServerLink::MODE_APPROVED,
                 'relayServers' => 'array',
                 'relayServers.*.address' => 'nullable|string|max:255',
                 'relayServers.*.geo' => 'nullable|string|max:64',
                 ...($actor->is_admin ? [
-                    'oidcDiscoveryUrl' => 'nullable|url|max:255',
-                    'oidcPublicBaseUrl' => 'nullable|url|max:255',
+                    'oidcDiscoveryUrl' => 'nullable|url:http,https|max:255',
+                    'oidcPublicBaseUrl' => 'nullable|url:http,https|max:255',
                     'oidcClientId' => 'nullable|string|max:255',
                     'oidcClientSecret' => 'nullable|string|max:512',
                     'oidcScopes' => 'nullable|string|max:255',
@@ -455,20 +459,20 @@ class SettingsPage extends Component
                     'oidcNewUserPolicy' => 'required|in:deny,pending,active',
                     'oidcDefaultGroupId' => 'nullable|integer|min:0',
                     'oidcAllowedDomains' => 'nullable|string|max:512',
+                    'smtpHost' => 'nullable|string|max:255',
+                    'smtpPort' => 'required|integer|min:1|max:65535',
+                    'smtpEncryption' => 'required|in:starttls,ssl,none',
+                    'smtpUsername' => 'nullable|string|max:255',
+                    'smtpPassword' => 'nullable|string|max:512',
+                    'smtpFromAddress' => 'nullable|email|max:255',
+                    'smtpFromName' => 'nullable|string|max:64',
+                    'smtpFooter' => 'nullable|string|max:500',
+                    'appriseEndpoint' => 'nullable|url:http,https|max:2048',
+                    'appriseMode' => 'required|in:config,urls',
+                    'appriseConfigKey' => 'nullable|string|max:255',
+                    'appriseUrls' => 'nullable|string|max:10000',
                 ] : []),
-                'smtpHost' => 'nullable|string|max:255',
-                'smtpPort' => 'required|integer|min:1|max:65535',
-                'smtpEncryption' => 'required|in:starttls,ssl,none',
-                'smtpUsername' => 'nullable|string|max:255',
-                'smtpPassword' => 'nullable|string|max:512',
-                'smtpFromAddress' => 'nullable|email|max:255',
-                'smtpFromName' => 'nullable|string|max:64',
-                'smtpFooter' => 'nullable|string|max:500',
                 'emailTrustedDeviceDays' => 'required|integer|min:1|max:365',
-                'appriseEndpoint' => 'nullable|url:http,https|max:2048',
-                'appriseMode' => 'required|in:config,urls',
-                'appriseConfigKey' => 'nullable|string|max:255',
-                'appriseUrls' => 'nullable|string|max:10000',
                 'appriseCooldownMinutes' => 'required|integer|min:0|max:1440',
                 'appriseOfflineGraceMinutes' => 'required|integer|min:0|max:1440',
             ]);
@@ -521,7 +525,7 @@ class SettingsPage extends Component
 
         // Switching email on without somewhere to send from would silently
         // swallow every invitation and sign-in code.
-        if ($this->smtpEnabled && (trim($this->smtpHost) === '' || trim($this->smtpFromAddress) === '')) {
+        if ($actor->is_admin && $this->smtpEnabled && (trim($this->smtpHost) === '' || trim($this->smtpFromAddress) === '')) {
             $this->tab = 'email';
             $this->addError('smtpHost', __('messages.smtp_fields_required'));
 
@@ -548,8 +552,10 @@ class SettingsPage extends Component
             $this->displayClientScheme($scheme);
         }
         Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
-        Setting::put('log_retention_days', (string) $this->logRetentionDays);
-        $this->prunePreview = null;
+        if ($actor->consoleAllows('audit', 'rw')) {
+            Setting::put('log_retention_days', (string) $this->logRetentionDays);
+            $this->prunePreview = null;
+        }
         Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
@@ -593,21 +599,47 @@ class SettingsPage extends Component
                 $this->oidcClientSecretSet = true;
             }
             app(OidcService::class)->forgetCaches();
+
+            Setting::put('smtp_enabled', $this->smtpEnabled ? '1' : '0');
+            Setting::put('smtp_host', trim($this->smtpHost));
+            Setting::put('smtp_port', (string) $this->smtpPort);
+            Setting::put('smtp_encryption', $this->smtpEncryption);
+            Setting::put('smtp_username', trim($this->smtpUsername));
+            Setting::put('smtp_skip_cert_check', $this->smtpSkipCertCheck ? '1' : '0');
+            Setting::put('smtp_from_address', trim($this->smtpFromAddress));
+            Setting::put('smtp_from_name', trim($this->smtpFromName));
+            Setting::put('smtp_footer', trim($this->smtpFooter));
+
+            Setting::put('apprise_enabled', $this->appriseEnabled ? '1' : '0');
+            Setting::put('apprise_delivery_mode', $this->appriseMode);
+            if ($this->appriseEndpoint !== '') {
+                Setting::put('apprise_endpoint', Crypt::encryptString(trim($this->appriseEndpoint)));
+                $this->appriseEndpoint = '';
+                $this->appriseEndpointSet = true;
+            }
+            if ($this->appriseConfigKey !== '') {
+                Setting::put('apprise_config_key', Crypt::encryptString(trim($this->appriseConfigKey)));
+                $this->appriseConfigKey = '';
+                $this->appriseConfigKeySet = true;
+            }
+            if ($this->appriseUrls !== '') {
+                $urls = preg_split('/[\r\n]+/', trim($this->appriseUrls)) ?: [];
+                Setting::put('apprise_urls', Crypt::encryptString(json_encode(array_values(array_filter(array_map('trim', $urls))))));
+                $this->appriseUrls = '';
+                $this->appriseUrlsSet = true;
+            }
+
+            // Blank means "leave the stored password alone" — same rule as the SSO
+            // client secret above.
+            if ($this->smtpPassword !== '') {
+                Setting::put('smtp_password', Crypt::encryptString($this->smtpPassword));
+                $this->smtpPassword = '';
+                $this->smtpPasswordSet = true;
+            }
         }
 
-        Setting::put('smtp_enabled', $this->smtpEnabled ? '1' : '0');
-        Setting::put('smtp_host', trim($this->smtpHost));
-        Setting::put('smtp_port', (string) $this->smtpPort);
-        Setting::put('smtp_encryption', $this->smtpEncryption);
-        Setting::put('smtp_username', trim($this->smtpUsername));
-        Setting::put('smtp_skip_cert_check', $this->smtpSkipCertCheck ? '1' : '0');
-        Setting::put('smtp_from_address', trim($this->smtpFromAddress));
-        Setting::put('smtp_from_name', trim($this->smtpFromName));
-        Setting::put('smtp_footer', trim($this->smtpFooter));
         Setting::put('email_trusted_device_days', (string) $this->emailTrustedDeviceDays);
 
-        Setting::put('apprise_enabled', $this->appriseEnabled ? '1' : '0');
-        Setting::put('apprise_delivery_mode', $this->appriseMode);
         Setting::put('apprise_cooldown_minutes', (string) $this->appriseCooldownMinutes);
         Setting::put('apprise_offline_grace_minutes', (string) $this->appriseOfflineGraceMinutes);
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
@@ -620,30 +652,6 @@ class SettingsPage extends Component
             Setting::put('apprise_scope_'.$suffix, $scope);
             Setting::put('apprise_scope_groups_'.$suffix, json_encode(array_values(array_unique(array_map('intval', $this->appriseScopeGroups[$suffix] ?? [])))));
             Setting::put('apprise_scope_devices_'.$suffix, json_encode(array_values(array_unique(array_map('intval', $this->appriseScopeDevices[$suffix] ?? [])))));
-        }
-        if ($this->appriseEndpoint !== '') {
-            Setting::put('apprise_endpoint', Crypt::encryptString(trim($this->appriseEndpoint)));
-            $this->appriseEndpoint = '';
-            $this->appriseEndpointSet = true;
-        }
-        if ($this->appriseConfigKey !== '') {
-            Setting::put('apprise_config_key', Crypt::encryptString(trim($this->appriseConfigKey)));
-            $this->appriseConfigKey = '';
-            $this->appriseConfigKeySet = true;
-        }
-        if ($this->appriseUrls !== '') {
-            $urls = preg_split('/[\r\n]+/', trim($this->appriseUrls)) ?: [];
-            Setting::put('apprise_urls', Crypt::encryptString(json_encode(array_values(array_filter(array_map('trim', $urls))))));
-            $this->appriseUrls = '';
-            $this->appriseUrlsSet = true;
-        }
-
-        // Blank means "leave the stored password alone" — same rule as the SSO
-        // client secret above.
-        if ($this->smtpPassword !== '') {
-            Setting::put('smtp_password', Crypt::encryptString($this->smtpPassword));
-            $this->smtpPassword = '';
-            $this->smtpPasswordSet = true;
         }
 
         // Emailed sign-in codes can only be armed once email actually works —
@@ -671,6 +679,7 @@ class SettingsPage extends Component
     public function pruneNow(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->authorizeConsole('audit', 'rw');
         $this->pruneResult = '';
         $this->prunePreview = null;
         $this->validate(['logRetentionDays' => self::retentionRules(1)]);
@@ -690,6 +699,7 @@ class SettingsPage extends Component
     public function confirmPrune(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->authorizeConsole('audit', 'rw');
         $preview = $this->prunePreview;
         $this->prunePreview = null;
         $this->validate(['logRetentionDays' => self::retentionRules(1)]);
@@ -745,6 +755,7 @@ class SettingsPage extends Component
     public function sendTestEmail(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $mail = app(MailSettings::class);
 
@@ -803,6 +814,7 @@ class SettingsPage extends Component
     public function sendTestNotification(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $delivery = app(AppriseNotifications::class)->test();
         $this->appriseTestOk = $delivery->status === NotificationDelivery::STATUS_SENT;
         $this->appriseTestMessage = $this->appriseTestOk
@@ -920,7 +932,11 @@ class SettingsPage extends Component
     {
         $isAdmin = (bool) auth()->user()?->is_admin;
         // Applies to URL hydration and subsequent Livewire tab changes alike.
-        if (! $isAdmin && in_array($this->tab, ['sso', 'backups'], true)) {
+        $tabs = ['server', 'client', 'security', 'notifications', 'maintenance'];
+        if ($isAdmin) {
+            array_push($tabs, 'sso', 'email', 'backups');
+        }
+        if (! in_array($this->tab, $tabs, true)) {
             $this->tab = 'server';
         }
         $pool = app(RelayPool::class);

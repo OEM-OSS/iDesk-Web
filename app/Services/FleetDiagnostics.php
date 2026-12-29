@@ -57,9 +57,9 @@ class FleetDiagnostics
         $database = $this->databaseIsAvailable();
 
         $versions = Device::query()->approved()
-            ->selectRaw("COALESCE(NULLIF(version, ''), 'unknown') as version, COUNT(*) as count")
-            ->groupBy('version')->orderByDesc('count')->get()
-            ->map(fn ($row) => ['version' => (string) $row->version, 'count' => (int) $row->count])->all();
+            ->selectRaw("COALESCE(NULLIF(version, ''), 'unknown') as v, COUNT(*) as count")
+            ->groupBy('v')->orderByDesc('count')->get()
+            ->map(fn ($row) => ['version' => (string) $row->v, 'count' => (int) $row->count])->all();
         $known = array_values(array_filter(array_column($versions, 'version'), fn ($version) => $version !== 'unknown'));
         usort($known, 'version_compare');
         $newest = $known === [] ? null : end($known);

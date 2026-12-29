@@ -9,9 +9,11 @@ use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Tag;
 use App\Services\BookGrants;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -133,7 +135,11 @@ class AddressBooksController extends AdminApiController
             return response()->json(['code' => 409, 'data' => null, 'message' => 'Peer already in this address book.'], 409);
         }
 
-        $peer = AddressBookEntry::create($data + $password);
+        try {
+            $peer = DB::transaction(fn () => AddressBookEntry::create($data + $password));
+        } catch (UniqueConstraintViolationException) {
+            return $this->fail('Peer already in this address book.', 409, 409);
+        }
 
         ConsoleAudit::record('address-book.peer-add', 'Added peer '.$peer->rustdesk_id.' to '.$addressBook->name.(! empty($password['password_enc']) ? ', password set' : '').' (API'.($addOnly ? ', add-only token' : '').')', 'address_book', $addressBook->guid);
 

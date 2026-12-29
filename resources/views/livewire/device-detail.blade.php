@@ -31,7 +31,7 @@
                         <a href="{{ \App\Support\ClientLink::to($device->rustdesk_id) }}" class="btn btn-sm btn-outline-light"
                            title="{{ __('common.connect_with_rustdesk', ['client' => \App\Support\ClientLink::label()]) }}"><i class="ri-links-line me-1"></i>{{ \App\Support\ClientLink::label() }}</a>
                         @if (config('idesk.native_webclient'))
-                            <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}"
+                            <a href="{{ route('webclient') }}?id={{ urlencode($device->rustdesk_id) }}"
                                target="idesk-webclient" rel="noopener" class="btn btn-sm btn-primary">
                                 <i class="ri-remote-control-line me-1"></i>{{ __('devices.connect') }}</a>
                         @endif
@@ -333,7 +333,7 @@
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <h5 class="card-title mb-0">{{ __('devices.recent_connections') }}</h5>
-                    <a href="{{ route('logs.connections') }}?search={{ $device->rustdesk_id }}" class="fs-13">{{ __('common.all') }}</a>
+                    <a href="{{ route('logs.connections') }}?search={{ urlencode($device->rustdesk_id) }}" class="fs-13">{{ __('common.all') }}</a>
                 </div>
                 <div class="card-body">
                     @forelse ($connections as $c)
@@ -384,7 +384,7 @@
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center">
                             <h5 class="card-title mb-0">{{ __('devices.recent_file_transfers') }}</h5>
-                            <a href="{{ route('logs.file-transfers') }}?search={{ $device->rustdesk_id }}" class="fs-13">{{ __('common.all') }}</a>
+                            <a href="{{ route('logs.file-transfers') }}?search={{ urlencode($device->rustdesk_id) }}" class="fs-13">{{ __('common.all') }}</a>
                         </div>
                         <div class="card-body">
                             @forelse ($transfers as $t)
@@ -423,7 +423,7 @@
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center">
                             <h5 class="card-title mb-0">{{ __('common.alarms') }}</h5>
-                            <a href="{{ route('logs.alarms') }}?search={{ $device->rustdesk_id }}" class="fs-13">{{ __('common.all') }}</a>
+                            <a href="{{ route('logs.alarms') }}?search={{ urlencode($device->rustdesk_id) }}" class="fs-13">{{ __('common.all') }}</a>
                         </div>
                         <div class="card-body">
                             @forelse ($alarms as $a)

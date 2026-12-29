@@ -76,7 +76,7 @@ trait EditsDevices
         $this->authorizeConsole('device', 'rw');
 
         $data = $this->validate([
-            'formRustdeskId' => 'required|string|max:100',
+            'formRustdeskId' => ['required', 'string', 'max:100', 'not_regex:/[\x00-\x1F\x7F\x{2028}\x{2029}]/u'],
             'formAlias' => 'nullable|string|max:255',
             'formNote' => 'nullable|string|max:500',
             'formGroupId' => 'integer',

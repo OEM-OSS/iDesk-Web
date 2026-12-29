@@ -115,8 +115,13 @@ class ApiTokenCan
             }
         }
         $group = $request->route('userGroup');
-        if ($group !== null && $level === 'rw') {
-            return $group instanceof UserGroup && UserGroup::grantableIds($actor, [$group->id], $token) !== [];
+        if ($group !== null) {
+            if (! $group instanceof UserGroup
+                || (! $actor->is_admin && ! in_array($group->id, $actor->visibleUserGroupIds(), true))) {
+                return false;
+            }
+
+            return $level === 'r' || UserGroup::grantableIds($actor, [$group->id], $token) !== [];
         }
 
         return true;

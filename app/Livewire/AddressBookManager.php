@@ -495,6 +495,7 @@ class AddressBookManager extends Component
             $this->validate([
                 'entryRustdeskId' => [
                     'required', 'string', 'max:255',
+                    'not_regex:/[\x00-\x1F\x7F\x{2028}\x{2029}]/u',
                     Rule::unique('address_book_entries', 'rustdesk_id')->where('address_book_id', $book->id),
                 ],
                 'entryAlias' => 'nullable|string|max:255',

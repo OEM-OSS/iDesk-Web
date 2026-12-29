@@ -244,7 +244,7 @@ class AuditConnection extends Model
 
         $heartbeating = Device::query()
             ->where('last_online_at', '>=', $cutoff)
-            ->pluck('rustdesk_id');
+            ->whereNotNull('rustdesk_id')->select('rustdesk_id');
 
         return self::closeInBulk(static::query()
             ->whereNull('closed_at')

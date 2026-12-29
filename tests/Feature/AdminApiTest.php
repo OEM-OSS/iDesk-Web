@@ -350,6 +350,8 @@ it('requires authority over every shared book when a delegate changes group memb
     $actor = User::factory()->create(['role_id' => $role->id]);
     $member = User::factory()->create();
     $group = UserGroup::create(['name' => 'Project']);
+    // Visibility alone must not confer authority to grant the group's books.
+    $group->users()->attach($actor->id);
     $mine = AddressBook::create(['name' => 'Mine', 'owner_user_id' => $actor->id]);
     $other = AddressBook::create(['name' => 'Other', 'owner_user_id' => $member->id]);
     foreach ([$mine, $other] as $book) {
@@ -622,4 +624,38 @@ it('only accepts integer tag IDs owned by the selected book on create and update
     $this->deleteJson("$path/$id", [], $headers)->assertOk();
     $this->deleteJson("$path/$id", [], $headers)->assertNotFound();
     expect(\App\Models\ConsoleAudit::where('action', 'address-book.peer-delete')->count())->toBe(1);
+});
+
+it('limits delegated group reads and writes to visible groups and gates membership on both user grants', function () {
+    $rights = ['token' => 'rw', 'group' => 'rw', 'user' => 'r'];
+    $role = Role::create(['name' => 'Directory', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $visible = UserGroup::create(['name' => 'Team']);
+    $hidden = UserGroup::create(['name' => 'Elsewhere']);
+    $visible->users()->attach($actor->id);
+    $full = apiHeaders(apiTokenPlain($rights, $actor));
+    $groups = apiHeaders(apiTokenPlain(['group' => 'rw'], $actor));
+    $url = '/api/v1/user-groups';
+
+    $this->getJson($url, $groups)->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $visible->id);
+    $this->getJson($url.'/'.$hidden->id, $full)->assertForbidden();
+    $this->putJson($url.'/'.$hidden->id, ['name' => 'Changed'], $full)->assertForbidden();
+    $this->getJson($url.'/'.$visible->id, $groups)->assertOk()->assertJsonMissingPath('data.members');
+    $this->getJson($url.'/'.$visible->id, $full)->assertOk()->assertJsonPath('data.members.0.id', $actor->id);
+    $this->postJson($url.'/'.$visible->id.'/members', ['user_id' => User::factory()->create()->id], $groups)
+        ->assertOk()->assertJsonMissingPath('data.members');
+    unset($rights['user']);
+    $role->update(['permissions' => Role::normalizePermissions($rights)]);
+    $this->getJson($url.'/'.$visible->id, $full)->assertOk()->assertJsonMissingPath('data.members');
+});
+
+it('returns a conflict on a duplicate address-book peer without replacing the first entry', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'rw'], $admin));
+    $book = AddressBook::create(['name' => 'Shared', 'owner_user_id' => $admin->id]);
+    $path = "/api/v1/address-books/{$book->id}/peers";
+    $this->postJson($path, ['rustdesk_id' => '34567', 'alias' => 'First'], $headers)->assertCreated();
+    $this->postJson($path, ['rustdesk_id' => '34567', 'alias' => 'Next'], $headers)
+        ->assertStatus(409)->assertJsonPath('code', 409);
+    expect($book->entries()->sole()->alias)->toBe('First');
 });

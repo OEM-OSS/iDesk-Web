@@ -16,7 +16,9 @@ class UserGroupsController extends AdminApiController
     /** GET /api/v1/user-groups. */
     public function index(Request $request): JsonResponse
     {
+        $actor = $this->token($request)->user;
         $groups = UserGroup::query()
+            ->when(! $actor->is_admin, fn ($q) => $q->whereIn('id', $actor->visibleUserGroupIds()))
             ->withCount('users')
             ->when($request->filled('name'), fn ($q) => $q
                 ->where('name', 'like', '%'.$request->query('name').'%'))
@@ -27,9 +29,9 @@ class UserGroupsController extends AdminApiController
     }
 
     /** GET /api/v1/user-groups/{userGroup} — includes membership. */
-    public function show(UserGroup $userGroup): JsonResponse
+    public function show(Request $request, UserGroup $userGroup): JsonResponse
     {
-        return $this->ok($this->serialize($userGroup->loadCount('users'), true));
+        return $this->ok($this->serialize($userGroup->loadCount('users'), $this->canListMembers($request)));
     }
 
     public function store(Request $request): JsonResponse
@@ -86,7 +88,7 @@ class UserGroupsController extends AdminApiController
 
         ConsoleAudit::record('group.update', 'Added '.$user->username.' to user group '.$userGroup->name.' (API)', 'group', $userGroup->name);
 
-        return $this->ok($this->serialize($userGroup->loadCount('users'), true), 'Member added.');
+        return $this->ok($this->serialize($userGroup->loadCount('users'), $this->canListMembers($request)), 'Member added.');
     }
 
     /** DELETE /api/v1/user-groups/{userGroup}/members — remove by user_id or user_name. */
@@ -102,6 +104,13 @@ class UserGroupsController extends AdminApiController
         ConsoleAudit::record('group.update', 'Removed '.$user->username.' from user group '.$userGroup->name.' (API)', 'group', $userGroup->name);
 
         return $this->ok(null, 'Member removed.');
+    }
+
+    private function canListMembers(Request $request): bool
+    {
+        $token = $this->token($request);
+
+        return $token->allows('user', 'r') && $token->user->consoleAllows('user', 'r');
     }
 
     private function resolveUser(Request $request): ?User
