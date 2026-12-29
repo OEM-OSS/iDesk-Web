@@ -20,8 +20,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Lang;
 use Livewire\Livewire;
 
-$deviceLogPages = [ConnectionLog::class, FileTransferLog::class, AlarmLogList::class];
-$sensitiveLogPages = [LoginLogList::class, ConsoleAuditList::class];
+$deviceLogPages = [
+    'connections' => [ConnectionLog::class],
+    'transfers' => [FileTransferLog::class],
+    'alarms' => [AlarmLogList::class],
+];
+$sensitiveLogPages = [
+    'logins' => [LoginLogList::class],
+    'console' => [ConsoleAuditList::class],
+];
 $logPages = [...$deviceLogPages, ...$sensitiveLogPages];
 
 function deletionLogRow(string $page, string $target = '731001'): Model
