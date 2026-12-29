@@ -228,6 +228,7 @@ interface Rig {
 }
 
 function makeRig(opts?: {
+  forward?: (emit: (data: Uint8Array, key: boolean) => void) => void;
   openWs?: (url: string) => Promise<Transport>;
   cursorToPng?: (c: CursorData) => Promise<{ pngDataUrl: string; hotx: number; hoty: number }>;
   decodeClipboard?: (c: Clipboard) => string | null;
@@ -266,6 +267,10 @@ function makeRig(opts?: {
       const s = new FakeSession(sinks);
       sessions.push(s);
       return s;
+    },
+    createForwardingVideoPipeline: (emit, refresh) => {
+      opts?.forward?.(emit);
+      return new FakeVideo(refresh, () => {});
     },
     createVideoPipeline: (_canvas, onAck, onNeedRefresh, onStats) => {
       const v = new FakeVideo(onNeedRefresh, onStats);
@@ -313,6 +318,57 @@ async function connectWithRelay(rig: Rig): Promise<void> {
 }
 
 describe('connect flow', () => {
+  it.each([
+    { count: 1, failed: 0, fast: false }, { count: 2, failed: 1, fast: false },
+    { count: 3, failed: 1, fast: true }, { count: 4, failed: 2, fast: false },
+  ])('reserves fast pairing for a usable alternative %o', async ({ count, failed, fast }) => {
+    vi.useFakeTimers();
+    try {
+      const rig = makeRig();
+      const relayCandidates = Array.from({ length: count }, (_, i) => ({
+        uid: String(i), relay_server: 'edge' + i + '.test', ws_url: 'wss://edge' + i + '.test',
+      }));
+      const excludedRelays = relayCandidates.slice(0, failed).map(row => row.uid);
+      rig.host.handle({ c: 'connectFile', config: { ...CONFIG, relayCandidates, excludedRelays } });
+      await vi.advanceTimersByTimeAsync(0);
+      const node = relayCandidates[failed]!;
+      rig.session().sinks.openRelay(node.relay_server, node.ws_url);
+      await vi.advanceTimersByTimeAsync(5501);
+      expect(rig.transports[1]!.closed).toBe(fast);
+      rig.host.handle({ c: 'disconnect' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('transfers each MSE frame and terminal slice without detaching sibling views', async () => {
+    vi.stubGlobal('MediaSource', { isTypeSupported: () => true });
+    vi.stubGlobal('VideoDecoder', undefined);
+    try {
+      let emit!: (data: Uint8Array, key: boolean) => void;
+      const rig = makeRig({ forward: sink => { emit = sink; } });
+      await connect(rig);
+      const packet = Uint8Array.of(1, 2, 3, 4, 5, 6);
+      const transferLast = (expected: number[]) => {
+        const transfer = rig.transfers.at(-1)!;
+        expect(transfer).toHaveLength(1);
+        const event = structuredClone(rig.posts.at(-1)!, { transfer }) as { data: Uint8Array };
+        expect(Array.from(event.data)).toEqual(expected);
+        expect(event.data.buffer.byteLength).toBe(expected.length);
+        expect(packet.byteLength).toBe(6);
+      };
+      emit(packet.subarray(0, 2), true);
+      transferLast([1, 2]);
+      emit(packet.subarray(2, 4), false);
+      transferLast([3, 4]);
+      rig.session().sinks.emit({ t: 'terminalData', terminalId: 1, data: packet.subarray(4), compressed: false });
+      transferLast([5, 6]);
+      rig.host.handle({ c: 'disconnect' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uses the file channel catalog for both the timeout and its connection stage', async () => {
     vi.useFakeTimers();
     try {

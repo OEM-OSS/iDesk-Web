@@ -170,3 +170,18 @@ it('counts all batches for a full clear by a delegate with both write grants', f
         ->assertSee(__('settings.cleared_total', ['count' => 10_001]));
     expect(DB::table('login_logs')->count())->toBe(0)->and(ConsoleAudit::sole()->user_id)->toBe($user->id);
 });
+
+it('deletes only eligible primary keys in bounded batches on every database', function () {
+    $row = ['rustdesk_id' => '111', 'uuid' => 'u', 'typ' => 0, 'info' => '{}', 'created_at' => now()];
+    for ($i = 0; $i < 11; $i++) {
+        DB::table('alarm_logs')->insert(array_fill(0, 100, $row));
+    }
+    DB::table('alarm_logs')->insert(['rustdesk_id' => '222'] + $row);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $deleted = PruneLogs::deleteInBatches(DB::table('alarm_logs')->where('rustdesk_id', '111')->orderByDesc('id'));
+    $queries = collect(DB::getQueryLog())->filter(fn ($q) => preg_match('/^\s*delete\b/i', $q['query']));
+    DB::disableQueryLog();
+    expect($queries)->toHaveCount(2)->and($deleted)->toBe(1100)
+        ->and(AlarmLog::sole()->rustdesk_id)->toBe('222');
+});

@@ -1128,6 +1128,7 @@ export class RdApp {
     }
     if (!this.terminalPanel) {
       this.terminalPanel = new TerminalPanel({
+        storageIdentity: this.cfg,
         root: this.el.root,
         workerUrl: this.workerUrl,
         tickets: this.tickets,

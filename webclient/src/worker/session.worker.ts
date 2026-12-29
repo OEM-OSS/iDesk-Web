@@ -518,7 +518,11 @@ export class WorkerHost {
         let firstDraw = true;
         const video = useMse
           ? this.deps.createForwardingVideoPipeline(
-              (data, key) => this.deps.post({ t: 'h264', data, key }, [data.buffer]),
+              (data, key) => {
+                // Several frames may be views into one decoded protobuf packet.
+                const frame = data.slice();
+                this.deps.post({ t: 'h264', data: frame, key }, [frame.buffer]);
+              },
               () => this.session?.refresh(),
             )
           : this.deps.createVideoPipeline(
@@ -657,6 +661,9 @@ export class WorkerHost {
               });
               return;
             }
+            if (!(data.buffer instanceof ArrayBuffer && data.byteOffset === 0 && data.byteLength === data.buffer.byteLength)) {
+              data = data.slice();
+            }
             this.deps.post(
               { ...ev, data, compressed: false },
               [data.buffer as ArrayBuffer],
@@ -670,7 +677,9 @@ export class WorkerHost {
         onAudioFrame: (d) => this.audio?.pushFrame(d),
         openRelay: (_address, mappedUrl) => {
           // The TCP address from signaling is never a dial target.
-          if (mappedUrl && (config.relayCandidates?.length ?? 0) > 1) {
+          const unexcludedCandidates = config.relayCandidates?.filter(row => !config.excludedRelays?.includes(row.uid)) ?? [];
+          clearTimeout(this.pairTimer);
+          if (mappedUrl && unexcludedCandidates.length > 1 && (config.excludedRelays?.length ?? 0) < 2) {
             this.pairTimer = setTimeout(() => {
               if (this.session !== session || this.tornDown || this.relayClosedByUs) return;
               this.opening?.abort();

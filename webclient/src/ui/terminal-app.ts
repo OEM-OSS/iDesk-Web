@@ -107,6 +107,7 @@ export class TerminalApp {
       });
     }
     this.panel = new TerminalPanel({
+      storageIdentity: this.cfg,
       root: this.el.viewport,
       workerUrl,
       tickets: this.tickets,

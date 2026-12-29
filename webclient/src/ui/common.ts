@@ -147,7 +147,7 @@ export function cursorCss(pngDataUrl: string, hotx: number, hoty: number): strin
   return `url("${pngDataUrl}") ${x} ${y}, auto`;
 }
 
-type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share' | 'accountUid' | 'ticketRefresh'>;
+export type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share' | 'accountUid' | 'ticketRefresh'>;
 
 // A saved login hash or persistent terminal belongs to one signed-in viewer on
 // one server. Old device-only keys have no owner, so never fall back to them.

@@ -33,7 +33,7 @@ class PruneLogs extends Command
         'notification_deliveries',
     ];
 
-    private const CHUNK = 10_000;
+    private const CHUNK = 1000;
 
     public function handle(): int
     {
@@ -113,10 +113,17 @@ class PruneLogs extends Command
     public static function deleteInBatches(Builder $query): int
     {
         $deleted = 0;
+        $after = null;
         do {
-            $batch = (clone $query)->limit(self::CHUNK)->delete();
-            $deleted += $batch;
-        } while ($batch === self::CHUNK);
+            $ids = (clone $query)->when($after !== null, fn ($q) => $q->where('id', '>', $after))
+                ->reorder('id')->limit(self::CHUNK)->pluck('id');
+            if ($ids->isEmpty()) {
+                break;
+            }
+            // Recheck eligibility in the DELETE and avoid SQLite's parameter limit.
+            $deleted += (clone $query)->reorder()->whereIntegerInRaw('id', $ids)->delete();
+            $after = $ids->last();
+        } while ($ids->count() === self::CHUNK);
 
         return $deleted;
     }
