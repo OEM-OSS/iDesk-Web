@@ -78,27 +78,6 @@ body.rd-auth-bg::before {
     background-blend-mode: luminosity;
 }
 
-/* The release row sits below the scrolling sidebar menu. */
-.rd-sidebar-foot {
-    padding: 14px 14px 12px;
-    background: var(--rd-shell-bg);
-    border-top: 1px solid var(--rd-shell-border);
-}
-
-.rd-sidebar-version {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-}
-.rd-sidebar-version-num {
-    color: var(--rd-shell-ink-muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-/* The condensed (icons-only) sidebar hides it: no room for the label (see
-   shell.css). The scrolling menu above it is sized in shell.css too, so its
-   last entry never ends up underneath this footer (issue #21). */
-
 /* =========================================================================
    IDESK DESIGN SYSTEM — FOUNDATION
    =========================================================================
@@ -215,12 +194,9 @@ body.rd-auth-bg::before {
     --rd-tone: var(--rd-accent);
     --rd-tone-rgb: var(--rd-accent-rgb);
 
-    /* --- Shell ----------------------------------------------------------
-       The sidebar and topbar are dark in BOTH themes: they carry the light
-       wordmark — which is white, so a white sidebar would swallow half the
-       brand. These tokens keep the chrome on the dark ramp while the
-       content area follows the theme. In dark mode they are aliases and
-       change nothing. */
+    /* Both themes resolve these aliases on the root element. */
+    --rd-shell-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+    --rd-shell-backdrop: rgba(0, 0, 0, 0.52);
     --rd-shell-bg: var(--rd-surface);
     --rd-shell-2: var(--rd-surface-2);
     --rd-shell-border: var(--rd-border);
@@ -228,7 +204,7 @@ body.rd-auth-bg::before {
     --rd-shell-ink: var(--rd-ink);
     --rd-shell-ink-muted: var(--rd-ink-muted);
     --rd-shell-ink-dim: var(--rd-ink-dim);
-    --rd-shell-accent: #62c4ff;
+    --rd-shell-accent: var(--rd-accent-ink);
     --rd-shell-accent-soft: var(--rd-accent-soft);
     --rd-shell-green: var(--rd-green);
     --rd-shell-amber: var(--rd-amber);
@@ -275,20 +251,8 @@ html[data-bs-theme="light"] {
 
     --rd-shadow: 0 1px 2px rgba(13, 22, 33, 0.08);
 
-    /* The chrome stays dark — see the note in the dark block. These are the
-       dark values written out, because the tokens they alias have flipped. */
-    --rd-shell-bg: #131a22;
-    --rd-shell-2: #1f2731;
-    --rd-shell-border: rgba(255, 255, 255, 0.07);
-    --rd-shell-border-strong: rgba(255, 255, 255, 0.12);
-    --rd-shell-ink: #e6edf3;
-    --rd-shell-ink-muted: #8b949e;
-    --rd-shell-ink-dim: #6e7781;
-    --rd-shell-accent: #62c4ff;
-    --rd-shell-accent-soft: rgba(2, 148, 233, 0.16);
-    --rd-shell-green: #3fb950;
-    --rd-shell-amber: #d29922;
-    --rd-shell-amber-rgb: 210, 153, 34;
+    --rd-shell-shadow: 0 6px 20px rgba(13, 22, 33, 0.14);
+    --rd-shell-backdrop: rgba(13, 22, 33, 0.36);
 }
 
 
@@ -419,18 +383,15 @@ hr {
 /* =========================================================================
    4. SHELL — sidebar + topbar
    =========================================================================
-   Layout and metrics are in shell.css; this is the look of the chrome. The
-   sidebar and topbar read the --rd-shell-* tokens, which stay dark in both
-   themes.
+   Layout and metrics are in shell.css. Shell and content share a palette.
    ========================================================================= */
 
-/* Section headings: 11px, wide tracking, dim. */
 .rd-nav .rd-nav-title {
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.08em;
-    color: var(--rd-shell-ink-dim);
-    padding-top: 20px;
+    color: var(--rd-shell-ink-muted);
+    padding-top: 16px;
     padding-bottom: 8px;
 }
 
@@ -438,15 +399,13 @@ hr {
     padding-top: 8px;
 }
 
-/* Items: rounded chip, inset from the sidebar edge. Margins are symmetric so
-   the condensed (icons-only) sidebar stays centred. */
 .rd-nav .rd-nav-link {
-    margin: 2px 8px;
     border-radius: var(--rd-radius-sm);
 }
 
 .rd-nav .rd-nav-link:hover,
-.rd-nav .rd-nav-link:focus {
+.rd-nav .rd-nav-link:focus-visible,
+.rd-nav .rd-flyout > .rd-nav-link {
     background-color: var(--rd-shell-2);
 }
 
@@ -463,29 +422,12 @@ hr {
 .rd-nav .rd-current > .rd-nav-link::before {
     content: "";
     position: absolute;
-    left: -8px;
+    left: calc(-1 * var(--rd-nav-inset));
     top: 4px;
     bottom: 4px;
     width: 3px;
     border-radius: 0 3px 3px 0;
     background-color: var(--rd-shell-accent);
-}
-
-/* Condensed (icons-only) sidebar.
-   There is no label to sit beside, so the link becomes a centred square: the
-   accent bar is dropped (it would push the glyph off-centre in a 2-3 character
-   wide chip) and the horizontal margin is equalised. Without this the icon
-   drifts right of centre, because the expanded layout reserves space to the
-   left of the label. */
-html[data-rd-sidebar="condensed"] .rd-nav .rd-nav-link {
-    margin-inline: 6px;
-    padding-inline: 0;
-    justify-content: center;
-    text-align: center;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav .rd-nav-link > i {
-    margin: 0;
 }
 
 html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
@@ -502,35 +444,42 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     color: var(--rd-shell-accent);
 }
 
-/* Release status row in the sidebar footer (see .rd-sidebar-foot further
-   up): status and running version on one line, or the version and its
-   upgrade badge. */
+/* Keep short release labels on one row. Long versions and an unavailable
+   release check may wrap without widening the sidebar. */
+.rd-sidebar-foot {
+    flex: none;
+    padding: 12px;
+    background: var(--rd-shell-bg);
+    border-top: 1px solid var(--rd-shell-border);
+}
+
 .rd-sidebar-version {
-    flex-wrap: wrap;
-    row-gap: 6px;
-    column-gap: 10px;
+    display: flex;
+    align-items: center;
     justify-content: space-between;
-    padding: 0 2px;
-    color: var(--rd-shell-ink-dim);
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.rd-sidebar-version > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .rd-sidebar-version-num {
     color: var(--rd-shell-ink-muted);
 }
 
-/* Status in the sidebar footer. The icon inherits the line's colour, so the
-   state is set by a modifier on the line: the bootstrap text-* utilities are
-   no use here because their light-theme values are tuned for a white surface
-   and this block sits on the dark chrome in both themes. */
 .rd-sidebar-status {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--rd-shell-ink) 6%, transparent);
-    font-size: 12px;
-    font-weight: 500;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: var(--rd-radius-pill);
+    background: var(--rd-shell-2);
+    color: var(--rd-shell-ink-muted);
 }
 
 .rd-sidebar-status > i[class^="ri-"] {
@@ -544,31 +493,17 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
 }
 
 .rd-sidebar-status-ok {
-    background: color-mix(in srgb, var(--rd-shell-green) 14%, transparent);
+    background: color-mix(in srgb, var(--rd-shell-green) 8%, var(--rd-shell-bg));
     color: var(--rd-shell-green);
 }
 
-.rd-sidebar-status-unknown {
-    color: var(--rd-shell-ink-dim);
-}
-
-/* The dot is the only coloured thing on the line; the label stays ink. */
-.rd-sidebar-status-label {
-    color: var(--rd-shell-ink);
-}
-
-.rd-sidebar-status-unknown .rd-sidebar-status-label {
-    color: var(--rd-shell-ink-muted);
-}
-
-/* An amber badge that lives on the dark chrome (sidebar footer, topbar). */
 .rd-shell-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 0.4em 0.6em;
     border-radius: 6px;
-    background-color: rgba(var(--rd-shell-amber-rgb), 0.16);
+    background-color: rgba(var(--rd-shell-amber-rgb), 0.08);
     color: var(--rd-shell-amber);
     font-size: 11px;
     font-weight: 600;
@@ -576,12 +511,9 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     text-decoration: none;
 }
 
-.rd-shell-badge:hover,
-.rd-shell-badge:focus-visible {
-    background-color: rgba(var(--rd-shell-amber-rgb), 0.24);
-    color: var(--rd-shell-amber);
+html[data-bs-theme="light"] .rd-shell-badge {
+    color: color-mix(in srgb, var(--rd-shell-amber) 85%, var(--rd-shell-ink));
 }
-
 
 /* --- Topbar --------------------------------------------------------------
    shell.css stretches every topbar item to the full height of the bar. That
@@ -598,9 +530,11 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     justify-content: center;
     border-radius: var(--rd-radius-sm);
     font-size: 19px;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    border: 0;
+    background: transparent;
 }
 
+.rd-topbar-menu .nav-link.rd-topbar-btn.show,
 .rd-topbar-menu .nav-link.rd-topbar-btn:hover,
 .rd-topbar-menu .nav-link.rd-topbar-btn:focus-visible {
     background-color: var(--rd-shell-2);
@@ -614,7 +548,6 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
 
 /* User chip. */
 .rd-topbar-menu .nav-link.rd-user-chip {
-    min-height: 0;
     height: 42px;
     gap: 10px;
     padding: 0 12px;
@@ -625,12 +558,12 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
 }
 
 .rd-topbar-menu .nav-link.rd-user-chip:hover,
+.rd-topbar-menu .nav-link.rd-user-chip:focus-visible,
 .rd-topbar-menu .nav-link.rd-user-chip.show {
     border-color: var(--rd-shell-border-strong);
 }
 
-/* The avatar sits on the dark chrome, so it takes the shell accent rather
-   than the theme's (which is darkened for a white surface). */
+/* Match the active navigation accent on both surfaces. */
 .rd-topbar .rd-avatar {
     --rd-tone: var(--rd-shell-accent);
     --rd-tone-rgb: var(--rd-accent-rgb);
@@ -655,8 +588,7 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     margin: 0;
 }
 
-/* The dropdown hangs below the chrome onto a normal surface, so its header
-   uses the theme's inks, not the shell's. */
+/* Profile dropdown header. */
 .rd-menu-name {
     font-size: 13px;
     font-weight: 600;
@@ -694,6 +626,12 @@ html[data-rd-sidebar="condensed"] .rd-nav .rd-current > .rd-nav-link::before {
     background: transparent;
     font-size: 13px;
     text-align: left;
+}
+
+.rd-profile-menu .dropdown-item:hover,
+.rd-profile-menu .dropdown-item:focus-visible {
+    background: var(--rd-shell-2);
+    color: var(--rd-shell-ink);
 }
 
 .rd-profile-menu .dropdown-item i {
@@ -2929,14 +2867,14 @@ a.rd-mini-sub:hover {
     /* Sidebar rows in the off-canvas drawer. Below 768px the sidebar is
        always off-canvas (shell.js), so this is the only sidebar a phone
        ever sees. */
-    .rd-nav .rd-nav-link {
+    .rd-nav .rd-nav-link,
+    .rd-nav-sub li a,
+    .rd-topbar-menu .nav-link {
         min-height: 44px;
     }
 
-    .rd-nav-sub li a {
-        min-height: 40px;
-        display: flex;
-        align-items: center;
+    .rd-topbar-menu .nav-link.rd-topbar-btn {
+        width: 44px;
     }
 
     /* The range switch on Overview. Three 12px pills are a fine desktop
@@ -3610,7 +3548,6 @@ button.rd-sidebar-status {
 }
 button.rd-sidebar-version-num {
     padding: 2px 4px;
-    margin-left: -4px;
     border-radius: 4px;
     background: none;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -3624,8 +3561,20 @@ button.rd-sidebar-status {
     font-size: 12px;
     font-weight: 500;
 }
-button.rd-sidebar-status:hover {
-    filter: brightness(1.15);
+button.rd-sidebar-status:hover,
+button.rd-sidebar-status:focus-visible {
+    color: var(--rd-shell-ink);
+    box-shadow: inset 0 0 0 1px var(--rd-shell-border-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .rd-menu-toggle,
+    .rd-topbar-menu .nav-link,
+    .rd-nav .rd-nav-link,
+    .rd-nav-sub li a,
+    .rd-sidebar-version button {
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
 }
 
 .rd-about-dialog {

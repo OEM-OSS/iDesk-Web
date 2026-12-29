@@ -8,7 +8,7 @@
  * without it, such as the sign-in page, use the last choice made in this
  * browser (localStorage "rd-theme"). "system" follows prefers-color-scheme.
  *
- * Sidebar: the width class depends only on the viewport (see shell.js).
+ * Only wide screens restore the user's last desktop sidebar choice.
  */
 (function () {
     'use strict';
@@ -36,5 +36,15 @@
     }
 
     var width = window.innerWidth;
-    html.setAttribute('data-rd-sidebar', width < 768 ? 'offcanvas' : (width <= 1140 ? 'condensed' : 'expanded'));
+    var state = width < 768 ? 'offcanvas' : (width <= 1140 ? 'condensed' : 'expanded');
+    if (width > 1140) {
+        try {
+            if (window.localStorage.getItem('rd-sidebar') === 'condensed') {
+                state = 'condensed';
+            }
+        } catch (e) {
+            // Storage blocked: use the viewport default.
+        }
+    }
+    html.setAttribute('data-rd-sidebar', state);
 })();

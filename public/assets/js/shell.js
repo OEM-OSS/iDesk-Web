@@ -8,51 +8,156 @@
  *   condensed  icon rail; labels fly out on hover (768-1140px, or toggled)
  *   offcanvas  hidden off-screen; the menu button slides it in over a
  *              backdrop (phones, below 768px)
- * The menu button switches between expanded and condensed for the current
- * page only. A resize re-derives the state from the width, as before.
+ * Only manual choices above 1140px persist. Smaller screens always start
+ * from their viewport default (see theme-init.js).
  */
 (function () {
     'use strict';
 
     var html = document.documentElement;
     var OPEN = 'rd-sidebar-open';
+    var scroller;
+    var flyout = null;
+    var wideChoice;
 
     function widthState() {
         var w = window.innerWidth;
-        if (w < 768) {
-            return 'offcanvas';
+        if (w <= 1140) {
+            return w < 768 ? 'offcanvas' : 'condensed';
         }
-        return w <= 1140 ? 'condensed' : 'expanded';
+        if (!wideChoice) {
+            try {
+                wideChoice = window.localStorage.getItem('rd-sidebar') || 'expanded';
+            } catch (e) {
+                // Keep manual choices in memory if storage is disabled.
+                wideChoice = 'expanded';
+            }
+        }
+        return wideChoice === 'condensed' ? 'condensed' : 'expanded';
     }
 
-    function setSidebar(state) {
-        html.setAttribute('data-rd-sidebar', state);
-        if (state !== 'offcanvas') {
-            closeOffcanvas();
+    function setSidebar(state, open) {
+        closeFlyout();
+        var drawer = state === 'offcanvas' && !!open;
+        if (drawer !== html.classList.contains(OPEN)) {
+            html.classList.toggle(OPEN, drawer);
+            // Keep keyboard navigation inside the drawer, too.
+            document.querySelectorAll('.rd-app > .rd-topbar, .rd-app > .rd-main').forEach(function (el) {
+                if (drawer) {
+                    el.setAttribute('inert', '');
+                } else {
+                    el.removeAttribute('inert');
+                }
+            });
+        }
+        if (html.getAttribute('data-rd-sidebar') !== state) {
+            html.setAttribute('data-rd-sidebar', state);
+            revealCurrent();
+        }
+        var toggle = document.querySelector('[data-rd-toggle="sidebar"]');
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', String(state === 'expanded' || drawer));
+        }
+        var logs = document.querySelector('[aria-controls="sidebarLogs"]');
+        if (logs) {
+            // The flyout owns this same submenu on the rail. Preserve the
+            // Bootstrap collapse state for the next expanded view.
+            if (state === 'condensed') {
+                logs.removeAttribute('data-bs-toggle');
+            } else {
+                logs.setAttribute('data-bs-toggle', 'collapse');
+            }
+            var expanded = state !== 'condensed' && document.getElementById('sidebarLogs').classList.contains('show');
+            logs.setAttribute('aria-expanded', String(expanded));
         }
     }
 
-    // --- Off-canvas sidebar (phones) ------------------------------------
+    function revealCurrent() {
+        var current = scroller.querySelector('.rd-current .show .rd-current > a');
+        if (!current || !current.offsetHeight) {
+            current = scroller.querySelector('.rd-current > .rd-nav-link');
+        }
+        if (current) {
+            var y = current.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+            if (y < 0 || y + current.offsetHeight > scroller.clientHeight) {
+                scroller.scrollTop += y - scroller.clientHeight / 2;
+            }
+        }
+    }
 
-    function openOffcanvas() {
-        if (html.classList.contains(OPEN)) {
+    // Fixed descendants escape the scroll clip. Anchor only the open item,
+    // placing its submenu on the side with more vertical space.
+    function positionFlyout() {
+        if (!flyout) {
             return;
         }
-        html.classList.add(OPEN);
-        var shade = document.createElement('div');
-        shade.className = 'rd-sidebar-backdrop';
-        shade.addEventListener('click', closeOffcanvas);
-        document.body.appendChild(shade);
-        document.body.style.overflow = 'hidden';
+        var rect = flyout.firstElementChild.getBoundingClientRect();
+        var height = window.innerHeight;
+        if (rect.bottom <= scroller.getBoundingClientRect().top || rect.top >= height) {
+            closeFlyout();
+            return;
+        }
+        var y = Math.max(0, Math.min(rect.top, height - rect.height));
+        flyout.style.setProperty('--rd-flyout-y', y + 'px');
+        flyout.classList.toggle('rd-flyout-up', y + rect.height / 2 > height / 2);
+    }
+
+    function closeFlyout() {
+        if (!flyout) {
+            return;
+        }
+        if (flyout.firstElementChild.hasAttribute('aria-controls')) {
+            flyout.firstElementChild.setAttribute('aria-expanded', 'false');
+        }
+        flyout.classList.remove('rd-flyout', 'rd-flyout-up');
+        flyout.style.removeProperty('--rd-flyout-y');
+        flyout = null;
+    }
+
+    function bindFlyout(item) {
+        var link = item.querySelector('.rd-nav-link');
+        function show(event) {
+            if (html.getAttribute('data-rd-sidebar') !== 'condensed' || flyout === item) {
+                return;
+            }
+            if (event.type === 'mouseenter' && flyout && flyout.querySelector('.rd-nav-sub :focus')) {
+                return;
+            }
+            closeFlyout();
+            flyout = item;
+            item.classList.add('rd-flyout');
+            if (link.hasAttribute('aria-controls')) {
+                link.setAttribute('aria-expanded', 'true');
+            }
+            positionFlyout();
+        }
+        function leave(event) {
+            if (event.type === 'mouseleave' && item.querySelector('.rd-nav-sub :focus')) {
+                return;
+            }
+            if (flyout === item && !item.contains(event.relatedTarget)) {
+                closeFlyout();
+            }
+        }
+        item.addEventListener('mouseenter', show);
+        item.addEventListener('focusin', show);
+        item.addEventListener('mouseleave', leave);
+        item.addEventListener('focusout', leave);
+        if (link.hasAttribute('aria-controls')) {
+            link.addEventListener('click', function (event) {
+                if (html.getAttribute('data-rd-sidebar') === 'condensed') {
+                    event.preventDefault();
+                    show(event);
+                }
+            });
+        }
     }
 
     function closeOffcanvas() {
-        html.classList.remove(OPEN);
-        var shade = document.querySelector('.rd-sidebar-backdrop');
-        if (shade) {
-            shade.remove();
+        if (html.classList.contains(OPEN)) {
+            setSidebar('offcanvas');
+            document.querySelector('[data-rd-toggle="sidebar"]').focus();
         }
-        document.body.style.overflow = '';
     }
 
     function onMenuButton() {
@@ -61,11 +166,21 @@
             if (html.classList.contains(OPEN)) {
                 closeOffcanvas();
             } else {
-                openOffcanvas();
+                setSidebar(state, true);
+                document.querySelector('.rd-sidebar-close').focus();
             }
             return;
         }
-        setSidebar(state === 'condensed' ? 'expanded' : 'condensed');
+        var next = state === 'condensed' ? 'expanded' : 'condensed';
+        if (window.innerWidth > 1140) {
+            wideChoice = next;
+            try {
+                window.localStorage.setItem('rd-sidebar', next);
+            } catch (e) {
+                // The current page can still switch.
+            }
+        }
+        setSidebar(next);
     }
 
     // --- Theme ------------------------------------------------------------
@@ -82,9 +197,19 @@
         return pref === 'light' ? 'light' : 'dark';
     }
 
+    function paintTheme(pref) {
+        var theme = resolveTheme(pref);
+        if (html.getAttribute('data-bs-theme') !== theme) {
+            html.setAttribute('data-bs-theme', theme);
+        }
+    }
+
     function applyTheme(pref) {
+        paintTheme(pref);
+        if (html.getAttribute('data-rd-theme-pref') === pref) {
+            return;
+        }
         html.setAttribute('data-rd-theme-pref', pref);
-        html.setAttribute('data-bs-theme', resolveTheme(pref));
         try {
             window.localStorage.setItem('rd-theme', pref);
         } catch (e) {
@@ -115,13 +240,28 @@
     function toggleTheme() {
         var next = html.getAttribute('data-bs-theme') === 'light' ? 'dark' : 'light';
         applyTheme(next);
-        saveTheme(next);
+        // On My Account, use the same Livewire binding as the radio group.
+        // One change, one writer, even when the current preference is system.
+        var radio = document.getElementById('theme-' + next);
+        if (radio && window.Livewire && radio.getAttribute('wire:model.live') === 'theme') {
+            radio.click();
+        } else {
+            saveTheme(next);
+        }
     }
+
+    document.addEventListener('change', function (event) {
+        var radio = event.target;
+        if (radio.checked && radio.getAttribute('wire:model.live') === 'theme' &&
+            radio.id === 'theme-' + radio.value) {
+            applyTheme(radio.value);
+        }
+    });
 
     if (systemLight && systemLight.addEventListener) {
         systemLight.addEventListener('change', function () {
             if (html.getAttribute('data-rd-theme-pref') === 'system') {
-                html.setAttribute('data-bs-theme', resolveTheme('system'));
+                paintTheme('system');
             }
         });
     }
@@ -204,18 +344,30 @@
             });
         }
 
-        // Bring the current page's menu entry into view when the menu is
-        // taller than the window (a phone, or a short laptop screen): an
-        // entry more than 400px down is scrolled to sit 300px from the top.
-        var scroller = document.querySelector('.rd-sidebar-scroll');
-        var entries = scroller ? scroller.querySelectorAll('.rd-current > a') : [];
-        var current = entries.length ? entries[entries.length - 1] : null;
-        if (current) {
-            var offset = current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-            if (offset - 300 > 100) {
-                scroller.scrollTop = offset - 300;
-            }
+        scroller = document.querySelector('.rd-sidebar-scroll');
+        if (!scroller) {
+            return;
         }
+        scroller.querySelectorAll('.rd-nav-item').forEach(bindFlyout);
+        scroller.addEventListener('scroll', positionFlyout);
+        setSidebar(widthState());
+        revealCurrent();
+
+        document.addEventListener('show.bs.modal', closeOffcanvas);
+        document.addEventListener('click', function (event) {
+            if (flyout && !flyout.contains(event.target)) {
+                closeFlyout();
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                if (flyout && flyout.contains(document.activeElement)) {
+                    flyout.firstElementChild.focus();
+                }
+                closeFlyout();
+                closeOffcanvas();
+            }
+        });
 
         var lastWidth = window.innerWidth;
         window.addEventListener('resize', function () {
@@ -223,8 +375,13 @@
             // means the layout should be re-derived.
             if (window.innerWidth !== lastWidth) {
                 lastWidth = window.innerWidth;
-                setSidebar(widthState());
+                var state = widthState();
+                if (state !== html.getAttribute('data-rd-sidebar')) {
+                    setSidebar(state);
+                    return;
+                }
             }
+            positionFlyout();
         });
     }
 

@@ -1,17 +1,18 @@
-<div class="rd-sidebar">
+<div class="rd-sidebar" id="rd-sidebar">
 
     <a href="{{ route('overview') }}" class="rd-sidebar-logo">
         <span class="rd-logo-lg">
-            <img src="{{ \App\Support\Asset::url('assets/images/idesk-logo-light.svg') }}" alt="iDesk" height="24"/>
+            <img src="{{ \App\Support\Asset::url('assets/images/idesk-logo-light.svg') }}" alt="iDesk" height="28" class="rd-wordmark-light"/>
+            <img src="{{ \App\Support\Asset::url('assets/images/idesk-logo-dark.svg') }}" alt="iDesk" height="28" class="rd-wordmark-dark"/>
         </span>
         <span class="rd-logo-sm">
-            <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" height="52" class="mx-auto d-block"/>
+            <img src="{{ \App\Support\Asset::url('assets/images/idesk-sm.svg') }}" alt="iDesk" height="28"/>
         </span>
     </a>
 
-    <div class="rd-sidebar-close" data-rd-dismiss="sidebar" role="button" aria-label="{{ __('nav.close_menu') }}">
-        <i class="ri-close-fill align-middle"></i>
-    </div>
+    <button type="button" class="rd-sidebar-close" data-rd-dismiss="sidebar" aria-label="{{ __('nav.close_menu') }}">
+        <i class="ri-close-fill" aria-hidden="true"></i>
+    </button>
 
     <div class="rd-sidebar-scroll">
 
@@ -35,9 +36,9 @@
         <ul class="rd-nav">
 
             <li class="rd-nav-item {{ request()->routeIs('overview') ? 'rd-current' : '' }}">
-                <a href="{{ route('overview') }}" class="rd-nav-link {{ request()->routeIs('overview') ? 'active' : '' }}">
-                    <i class="ri-home-4-line"></i>
-                    <span> {{ __('common.overview') }} </span>
+                <a href="{{ route('overview') }}" class="rd-nav-link {{ request()->routeIs('overview') ? 'active' : '' }}" title="{{ __('common.overview') }}">
+                    <i class="ri-home-4-line" aria-hidden="true"></i>
+                    <span class="rd-nav-label">{{ __('common.overview') }}</span>
                 </a>
             </li>
 
@@ -47,52 +48,52 @@
 
             @if ($canDevices)
                 <li class="rd-nav-item {{ request()->routeIs('devices') ? 'rd-current' : '' }}">
-                    <a href="{{ route('devices') }}" class="rd-nav-link {{ request()->routeIs('devices') ? 'active' : '' }}">
-                        <i class="ri-computer-line"></i>
-                        <span> {{ __('common.devices') }} </span>
+                    <a href="{{ route('devices') }}" class="rd-nav-link {{ request()->routeIs('devices') ? 'active' : '' }}" title="{{ __('common.devices') }}">
+                        <i class="ri-computer-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.devices') }}</span>
                     </a>
                 </li>
             @endif
 
             @if ($canAddressBooks)
                 <li class="rd-nav-item {{ request()->routeIs('address-books') ? 'rd-current' : '' }}">
-                    <a href="{{ route('address-books') }}" class="rd-nav-link {{ request()->routeIs('address-books') ? 'active' : '' }}">
-                        <i class="ri-contacts-book-2-line"></i>
-                        <span> {{ __('common.address_books') }} </span>
+                    <a href="{{ route('address-books') }}" class="rd-nav-link {{ request()->routeIs('address-books') ? 'active' : '' }}" title="{{ __('common.address_books') }}">
+                        <i class="ri-contacts-book-2-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.address_books') }}</span>
                     </a>
                 </li>
             @endif
 
             @if (config('idesk.native_webclient'))
                 <li class="rd-nav-item">
-                    <a href="{{ route('webclient') }}" target="idesk-webclient" rel="noopener" class="rd-nav-link">
-                        <i class="ri-global-line"></i>
-                        <span> {{ __('common.web_client') }} </span>
+                    <a href="{{ route('webclient') }}" target="idesk-webclient" rel="noopener" class="rd-nav-link" title="{{ __('common.web_client') }}">
+                        <i class="ri-global-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.web_client') }}</span>
                     </a>
                 </li>
             @elseif (config('idesk.webclient_url'))
                 <li class="rd-nav-item">
-                    <a href="{{ config('idesk.webclient_url') }}" target="_blank" rel="noopener" class="rd-nav-link">
-                        <i class="ri-global-line"></i>
-                        <span> {{ __('common.web_client') }} </span>
+                    <a href="{{ config('idesk.webclient_url') }}" target="_blank" rel="noopener" class="rd-nav-link" title="{{ __('common.web_client') }}">
+                        <i class="ri-global-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.web_client') }}</span>
                     </a>
                 </li>
             @endif
 
             @if ($canGroups)
                 <li class="rd-nav-item {{ request()->routeIs('groups') ? 'rd-current' : '' }}">
-                    <a href="{{ route('groups') }}" class="rd-nav-link {{ request()->routeIs('groups') ? 'active' : '' }}">
-                        <i class="ri-group-line"></i>
-                        <span> {{ __('common.groups') }} </span>
+                    <a href="{{ route('groups') }}" class="rd-nav-link {{ request()->routeIs('groups') ? 'active' : '' }}" title="{{ __('common.groups') }}">
+                        <i class="ri-group-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.groups') }}</span>
                     </a>
                 </li>
             @endif
 
             @if ($canUsers)
                 <li class="rd-nav-item {{ request()->routeIs('users') ? 'rd-current' : '' }}">
-                    <a href="{{ route('users') }}" class="rd-nav-link {{ request()->routeIs('users') ? 'active' : '' }}">
-                        <i class="ri-user-settings-line"></i>
-                        <span> {{ __('common.users') }} </span>
+                    <a href="{{ route('users') }}" class="rd-nav-link {{ request()->routeIs('users') ? 'active' : '' }}" title="{{ __('common.users') }}">
+                        <i class="ri-user-settings-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.users') }}</span>
                     </a>
                 </li>
             @endif
@@ -101,18 +102,18 @@
                  roles could grant themselves anything (PLAN D4). --}}
             @if ($canRoles)
                 <li class="rd-nav-item {{ request()->routeIs('roles') ? 'rd-current' : '' }}">
-                    <a href="{{ route('roles') }}" class="rd-nav-link {{ request()->routeIs('roles') ? 'active' : '' }}">
-                        <i class="ri-shield-user-line"></i>
-                        <span> {{ __('common.roles') }} </span>
+                    <a href="{{ route('roles') }}" class="rd-nav-link {{ request()->routeIs('roles') ? 'active' : '' }}" title="{{ __('common.roles') }}">
+                        <i class="ri-shield-user-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.roles') }}</span>
                     </a>
                 </li>
             @endif
 
             @if ($canStrategies)
                 <li class="rd-nav-item {{ request()->routeIs('strategies') ? 'rd-current' : '' }}">
-                    <a href="{{ route('strategies') }}" class="rd-nav-link {{ request()->routeIs('strategies') ? 'active' : '' }}">
-                        <i class="ri-shield-keyhole-line"></i>
-                        <span> {{ __('common.strategies') }} </span>
+                    <a href="{{ route('strategies') }}" class="rd-nav-link {{ request()->routeIs('strategies') ? 'active' : '' }}" title="{{ __('common.strategies') }}">
+                        <i class="ri-shield-keyhole-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.strategies') }}</span>
                     </a>
                 </li>
             @endif
@@ -121,10 +122,10 @@
                 <li class="rd-nav-title">{{ __('nav.monitor') }}</li>
 
                 <li class="rd-nav-item {{ request()->routeIs('logs.*') ? 'rd-current' : '' }}">
-                    <a data-bs-toggle="collapse" href="#sidebarLogs" aria-expanded="{{ request()->routeIs('logs.*') ? 'true' : 'false' }}" aria-controls="sidebarLogs" class="rd-nav-link">
-                        <i class="ri-file-list-3-line"></i>
-                        <span> {{ __('common.logs') }} </span>
-                        <span class="rd-nav-arrow"></span>
+                    <a data-bs-toggle="collapse" href="#sidebarLogs" aria-expanded="{{ request()->routeIs('logs.*') ? 'true' : 'false' }}" aria-controls="sidebarLogs" class="rd-nav-link" title="{{ __('common.logs') }}">
+                        <i class="ri-file-list-3-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.logs') }}</span>
+                        <span class="rd-nav-arrow" aria-hidden="true"></span>
                     </a>
                     <div class="collapse {{ request()->routeIs('logs.*') ? 'show' : '' }}" id="sidebarLogs">
                         <ul class="rd-nav-sub">
@@ -145,30 +146,30 @@
                 <li class="rd-nav-title">{{ __('common.system') }}</li>
 
                 <li class="rd-nav-item {{ request()->routeIs('settings') ? 'rd-current' : '' }}">
-                    <a href="{{ route('settings') }}" class="rd-nav-link {{ request()->routeIs('settings') ? 'active' : '' }}">
-                        <i class="ri-settings-3-line"></i>
-                        <span> {{ __('common.settings') }} </span>
+                    <a href="{{ route('settings') }}" class="rd-nav-link {{ request()->routeIs('settings') ? 'active' : '' }}" title="{{ __('common.settings') }}">
+                        <i class="ri-settings-3-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.settings') }}</span>
                     </a>
                 </li>
 
                 <li class="rd-nav-item {{ request()->routeIs('relay-nodes') ? 'rd-current' : '' }}">
-                    <a href="{{ route('relay-nodes') }}" class="rd-nav-link {{ request()->routeIs('relay-nodes') ? 'active' : '' }}">
-                        <i class="ri-router-line"></i>
-                        <span> {{ __('relays.title') }} </span>
+                    <a href="{{ route('relay-nodes') }}" class="rd-nav-link {{ request()->routeIs('relay-nodes') ? 'active' : '' }}" title="{{ __('relays.title') }}">
+                        <i class="ri-router-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('relays.title') }}</span>
                     </a>
                 </li>
 
                 <li class="rd-nav-item {{ request()->routeIs('diagnostics*') ? 'rd-current' : '' }}">
-                    <a href="{{ route('diagnostics') }}" class="rd-nav-link {{ request()->routeIs('diagnostics*') ? 'active' : '' }}">
-                        <i class="ri-pulse-line"></i>
-                        <span> {{ __('nav.diagnostics') }} </span>
+                    <a href="{{ route('diagnostics') }}" class="rd-nav-link {{ request()->routeIs('diagnostics*') ? 'active' : '' }}" title="{{ __('nav.diagnostics') }}">
+                        <i class="ri-pulse-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('nav.diagnostics') }}</span>
                     </a>
                 </li>
 
                 <li class="rd-nav-item {{ request()->routeIs('client-downloads') ? 'rd-current' : '' }}">
-                    <a href="{{ route('client-downloads') }}" class="rd-nav-link {{ request()->routeIs('client-downloads') ? 'active' : '' }}">
-                        <i class="ri-download-cloud-line"></i>
-                        <span> {{ __('common.client_downloads') }} </span>
+                    <a href="{{ route('client-downloads') }}" class="rd-nav-link {{ request()->routeIs('client-downloads') ? 'active' : '' }}" title="{{ __('common.client_downloads') }}">
+                        <i class="ri-download-cloud-line" aria-hidden="true"></i>
+                        <span class="rd-nav-label">{{ __('common.client_downloads') }}</span>
                     </a>
                 </li>
 
@@ -177,9 +178,9 @@
                 @endphp
                 @if ($rdgenUrl)
                     <li class="rd-nav-item">
-                        <a href="{{ $rdgenUrl }}" target="_blank" rel="noopener" class="rd-nav-link">
-                            <i class="ri-install-line"></i>
-                            <span> {{ __('common.build_installers') }} </span>
+                        <a href="{{ $rdgenUrl }}" target="_blank" rel="noopener" class="rd-nav-link" title="{{ __('common.build_installers') }}">
+                            <i class="ri-install-line" aria-hidden="true"></i>
+                            <span class="rd-nav-label">{{ __('common.build_installers') }}</span>
                         </a>
                     </li>
                 @endif
@@ -220,3 +221,4 @@
         </div>
     @endif
 </div>
+<div class="rd-sidebar-backdrop" data-rd-dismiss="sidebar" aria-hidden="true"></div>

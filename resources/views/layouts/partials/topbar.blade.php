@@ -9,7 +9,7 @@
                 </a>
             </div>
 
-            <button type="button" class="rd-menu-toggle" data-rd-toggle="sidebar" aria-label="{{ __('nav.toggle_menu') }}">
+            <button type="button" class="rd-menu-toggle" data-rd-toggle="sidebar" aria-controls="rd-sidebar" aria-label="{{ __('nav.toggle_menu') }}">
                 <i class="ri-menu-2-fill"></i>
             </button>
         </div>
@@ -25,9 +25,9 @@
                  light palette unreachable on a phone — the one screen size where
                  someone is most likely to be outdoors and want it. --}}
             <li>
-                <div class="nav-link rd-topbar-btn rd-theme-toggle" data-rd-toggle="theme" data-bs-toggle="tooltip" data-bs-placement="bottom" title="{{ __('nav.theme_mode') }}">
-                    <i class="ri-moon-line"></i>
-                </div>
+                <button type="button" class="nav-link rd-topbar-btn rd-theme-toggle" aria-label="{{ __('nav.theme_mode') }}" data-rd-toggle="theme" data-bs-toggle="tooltip" data-bs-placement="bottom" title="{{ __('nav.theme_mode') }}">
+                    <i class="ri-moon-line" aria-hidden="true"></i>
+                </button>
             </li>
 
             <li class="dropdown">

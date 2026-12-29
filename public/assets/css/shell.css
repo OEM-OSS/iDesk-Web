@@ -25,11 +25,14 @@
 :root {
     /* Shell metrics. */
     --rd-topbar-height: 70px;
-    --rd-sidebar-width: 240px;
+    --rd-sidebar-width: 200px;
     --rd-sidebar-width-sm: 70px;
     --rd-nav-font-size: 0.875rem;
     --rd-nav-icon-size: 1.125rem;
-    --rd-nav-icon-width: 40px;
+    --rd-nav-icon-width: 20px;
+    --rd-nav-gap: 10px;
+    --rd-nav-inset: 8px;
+    --rd-rail-row: 44px;
     --rd-nav-pad-x: 8px;
     --rd-nav-pad-y: 8px;
 }
@@ -846,9 +849,8 @@ textarea.form-control {
        .rd-main > .rd-content             page
 
    <html data-rd-sidebar> picks the sidebar form: expanded, condensed or
-   offcanvas (theme-init.js / shell.js). The sidebar and topbar sit on the
-   dark chrome in both themes; their colours come from the --rd-shell-*
-   tokens in idesk.css.
+   offcanvas (theme-init.js / shell.js). The chrome follows the palette
+   defined in idesk.css. Desktop width changes take a single layout pass.
    ========================================================================= */
 
 .rd-app {
@@ -865,8 +867,7 @@ textarea.form-control {
     min-height: var(--rd-topbar-height);
     margin-left: var(--rd-sidebar-width);
     background: var(--rd-shell-bg);
-    border-bottom: 1px solid var(--bs-border-color);
-    transition: all 0.25s ease-in-out;
+    border-bottom: 1px solid var(--rd-shell-border);
 }
 
 .rd-topbar-inner {
@@ -879,6 +880,7 @@ textarea.form-control {
 
 .rd-topbar-menu {
     position: relative;
+    padding-left: 0;
     margin-bottom: 0;
     list-style: none;
 }
@@ -905,7 +907,9 @@ textarea.form-control {
 .rd-menu-toggle {
     position: relative;
     z-index: 1;
-    width: 60px;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--rd-radius-sm);
     border: 0;
     background: transparent;
     color: var(--rd-shell-ink-muted);
@@ -913,7 +917,9 @@ textarea.form-control {
     cursor: pointer;
 }
 
-.rd-menu-toggle:hover {
+.rd-menu-toggle:hover,
+.rd-menu-toggle:focus-visible {
+    background: var(--rd-shell-2);
     color: var(--rd-shell-ink);
 }
 
@@ -967,54 +973,51 @@ textarea.form-control {
     position: fixed;
     top: 0;
     bottom: 0;
-    z-index: 1000;
+    left: 0;
+    z-index: 1030;
     width: var(--rd-sidebar-width);
-    min-width: var(--rd-sidebar-width);
     display: flex;
     flex-direction: column;
     background: var(--rd-shell-bg);
-    border-right: 1px solid var(--bs-border-color);
-    box-shadow: var(--bs-box-shadow);
-    transition: all 0.25s ease-in-out;
+    border-right: 1px solid var(--rd-shell-border);
 }
 
 .rd-sidebar-logo {
-    position: sticky;
-    top: 0;
+    display: flex;
+    align-items: center;
+    flex: 0 0 var(--rd-topbar-height);
+    /* Account for the SVG's transparent inset. The word starts at x=46.6. */
+    padding-left: calc(var(--rd-nav-inset) + var(--rd-nav-pad-x) - 1px);
+}
+
+.rd-sidebar-logo img {
     display: block;
-    padding: 0 0 0 18px;
-    line-height: var(--rd-topbar-height);
-    text-align: left;
-    transition: all 0.25s ease-in-out;
+    height: 28px;
+    width: auto;
 }
 
-.rd-sidebar-logo .rd-logo-lg {
-    display: block;
-}
-
-.rd-sidebar-logo .rd-logo-lg img {
-    height: 40px;
-}
-
-.rd-sidebar-logo .rd-logo-sm {
+.rd-sidebar-logo .rd-logo-sm,
+.rd-sidebar-logo .rd-wordmark-dark,
+html[data-bs-theme="light"] .rd-sidebar-logo .rd-wordmark-light {
     display: none;
 }
 
-.rd-sidebar-logo .rd-logo-sm img {
-    height: 22px;
+html[data-bs-theme="light"] .rd-sidebar-logo .rd-wordmark-dark {
+    display: block;
 }
 
 /* Close button, shown only on the off-canvas sidebar. */
 .rd-sidebar-close {
     position: absolute;
-    top: 0;
-    right: 19.6px;
-    z-index: 1;
+    top: calc((var(--rd-topbar-height) - 44px) / 2);
+    right: 6px;
+    width: 44px;
+    height: 44px;
     display: none;
+    border: 0;
+    background: transparent;
     color: var(--rd-shell-ink-muted);
     font-size: var(--rd-nav-icon-size);
-    line-height: var(--rd-topbar-height);
-    cursor: pointer;
 }
 
 .rd-sidebar-close:hover {
@@ -1027,6 +1030,7 @@ textarea.form-control {
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--rd-shell-border-strong) transparent;
 }
@@ -1049,7 +1053,7 @@ textarea.form-control {
 }
 
 .rd-nav-title {
-    padding: var(--rd-nav-pad-y) calc(var(--rd-nav-pad-x) * 2);
+    padding: var(--rd-nav-pad-y) calc(var(--rd-nav-inset) + var(--rd-nav-pad-x));
     color: var(--rd-shell-ink-dim);
     font-size: 11px;
     font-weight: 600;
@@ -1060,14 +1064,15 @@ textarea.form-control {
     cursor: default;
 }
 
-.rd-nav-link {
+.rd-nav .rd-nav-link {
     position: relative;
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: var(--rd-nav-gap);
+    margin: 2px var(--rd-nav-inset);
     padding: var(--rd-nav-pad-y) var(--rd-nav-pad-x);
     color: var(--rd-shell-ink-muted);
     font-size: var(--rd-nav-font-size);
-    white-space: nowrap;
-    transition: all 0.25s ease-in-out;
 }
 
 .rd-nav-link:hover,
@@ -1076,28 +1081,25 @@ textarea.form-control {
     color: var(--rd-shell-ink);
 }
 
-.rd-nav-link span {
-    vertical-align: middle;
-}
-
 .rd-nav-link i {
-    display: inline-block;
-    width: var(--rd-nav-icon-width);
+    flex: 0 0 var(--rd-nav-icon-width);
     font-size: var(--rd-nav-icon-size);
-    line-height: var(--rd-nav-icon-size);
+    line-height: 1;
     text-align: center;
-    vertical-align: middle;
 }
 
-/* Chevron on an entry that opens a sub-list; turns down when open. */
+.rd-nav-label,
+.rd-nav-sub li a {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Keep the chevron in flow so it can never cover a label. */
 .rd-nav-arrow {
-    position: absolute;
-    top: 50%;
-    right: calc(var(--rd-nav-pad-x) * 1.5);
-    display: inline-block;
+    flex: none;
+    margin-left: auto;
     font-size: calc(var(--rd-nav-font-size) * 1.18);
     line-height: var(--rd-nav-icon-size);
-    transform: translate(-50%, -50%);
     transition: transform 0.15s;
 }
 
@@ -1108,7 +1110,7 @@ textarea.form-control {
 
 .rd-nav-item > a[aria-expanded="true"] > .rd-nav-arrow,
 .rd-nav-item.rd-current > a:not(.collapsed) > .rd-nav-arrow {
-    transform: translate(-50%, -50%) rotate(90deg);
+    transform: rotate(90deg);
 }
 
 .rd-nav-item.rd-current > a {
@@ -1116,24 +1118,25 @@ textarea.form-control {
     font-weight: 500;
 }
 
-.rd-nav-sub {
-    margin-top: calc(var(--rd-nav-pad-y) * -0.5);
-    padding-left: var(--rd-nav-icon-width) !important;
+/* Start sub-items on the same text column as their parent. */
+.rd-nav .rd-nav-sub {
+    padding-left: calc(var(--rd-nav-inset) + var(--rd-nav-icon-width) + var(--rd-nav-gap));
+    margin-right: var(--rd-nav-inset);
 }
 
 .rd-nav-sub li a {
-    position: relative;
-    display: block;
-    padding: calc(var(--rd-nav-pad-y) * 0.6) calc(var(--rd-nav-pad-x) * 1.5);
+    display: flex;
+    align-items: center;
+    padding: 6px var(--rd-nav-pad-x);
+    border-radius: var(--rd-radius-sm);
     color: var(--rd-shell-ink-muted);
     font-size: calc(var(--rd-nav-font-size) * 0.95);
-    white-space: nowrap;
-    transition: all 0.25s ease-in-out;
 }
 
 .rd-nav-sub li a:hover,
 .rd-nav-sub li a:focus,
 .rd-nav-sub li a:active {
+    background: var(--rd-shell-2);
     color: var(--rd-shell-ink);
 }
 
@@ -1149,7 +1152,6 @@ textarea.form-control {
     min-height: calc(100vh - var(--rd-topbar-height) - 2px);
     margin-left: var(--rd-sidebar-width);
     padding: 0 0.75rem 24px;
-    transition: all 0.25s ease-in-out;
 }
 
 .rd-page-title {
@@ -1181,155 +1183,171 @@ textarea.form-control {
     }
 }
 
-/* --- Condensed: icon rail --------------------------------------------------
-   The rail scrolls with the page instead of on its own, so a hovered entry
-   can fly its label (and a sub-list) out past the rail's edge. */
+/* --- Condensed: the rail scrolls independently of the page. -------------
+   The label and the existing Bootstrap submenu are viewport-positioned
+   descendants. No transform on the desktop rail or the scroll container. */
 
-html[data-rd-sidebar="condensed"] .rd-topbar {
-    z-index: 1005;
-    margin-left: var(--rd-sidebar-width-sm);
-}
-
+html[data-rd-sidebar="condensed"] .rd-topbar,
 html[data-rd-sidebar="condensed"] .rd-main {
-    min-height: 1500px;
     margin-left: var(--rd-sidebar-width-sm);
 }
 
 html[data-rd-sidebar="condensed"] .rd-sidebar {
-    position: absolute;
     width: var(--rd-sidebar-width-sm);
-    min-width: var(--rd-sidebar-width-sm);
 }
 
 html[data-rd-sidebar="condensed"] .rd-sidebar-scroll {
-    overflow: visible;
+    scrollbar-gutter: stable both-edges;
 }
 
 html[data-rd-sidebar="condensed"] .rd-sidebar-logo {
-    z-index: 1;
-    padding: 10px 0 0;
-    background: var(--rd-shell-bg);
-    text-align: center;
+    justify-content: center;
+    padding-left: 0;
 }
 
-html[data-rd-sidebar="condensed"] .rd-sidebar-logo .rd-logo-lg {
-    display: none;
-}
-
-html[data-rd-sidebar="condensed"] .rd-sidebar-logo .rd-logo-sm {
+html[data-rd-sidebar="condensed"] .rd-logo-sm {
     display: block;
 }
 
+html[data-rd-sidebar="condensed"] .rd-logo-lg,
 html[data-rd-sidebar="condensed"] .rd-nav-title,
-html[data-rd-sidebar="condensed"] .rd-sidebar-foot {
+html[data-rd-sidebar="condensed"] .rd-sidebar-foot,
+html[data-rd-sidebar="condensed"] .rd-nav-arrow,
+html[data-rd-sidebar="condensed"] .rd-nav-label,
+html[data-rd-sidebar="condensed"] .rd-nav-item > .collapse,
+html[data-rd-sidebar="condensed"] .rd-nav-item > .collapsing {
     display: none;
 }
 
-html[data-rd-sidebar="condensed"] .rd-nav .collapse,
-html[data-rd-sidebar="condensed"] .rd-nav .collapsing {
-    display: none;
-    height: inherit !important;
-    transition: none !important;
+html[data-rd-sidebar="condensed"] .rd-nav .rd-nav-link {
+    width: var(--rd-rail-row);
+    height: var(--rd-rail-row);
+    margin-inline: auto;
+    padding: 0;
+    justify-content: center;
 }
 
-html[data-rd-sidebar="condensed"] .rd-nav-item {
-    position: relative;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item .rd-nav-link {
-    padding: calc(var(--rd-nav-pad-y) + 4px) var(--rd-nav-pad-x);
-    transition: none;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item .rd-nav-link i {
-    min-width: calc(var(--rd-sidebar-width-sm) - var(--rd-nav-pad-x) * 2);
+html[data-rd-sidebar="condensed"] .rd-nav-link i {
     font-size: 1.25rem;
 }
 
-html[data-rd-sidebar="condensed"] .rd-nav-item .rd-nav-link span {
-    visibility: hidden;
+html[data-rd-sidebar="condensed"] .rd-flyout {
+    /* shell.js sets the visible row's viewport offset on this item only. */
+    --rd-flyout-y: 0px;
 }
 
-html[data-rd-sidebar="condensed"] .rd-nav-item .rd-nav-link .rd-nav-arrow {
-    transform: translate(-50%, -50%) rotate(90deg);
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover .rd-nav-link {
-    position: relative;
+html[data-rd-sidebar="condensed"] .rd-flyout .rd-nav-label,
+html[data-rd-sidebar="condensed"] .rd-flyout > .collapse,
+html[data-rd-sidebar="condensed"] .rd-flyout > .collapsing {
+    position: fixed;
+    left: calc(var(--rd-sidebar-width-sm) - 1px);
     width: var(--rd-sidebar-width);
-    background: var(--rd-shell-2);
-    color: #fff;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover .rd-nav-link span {
-    visibility: visible;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover .rd-nav-link span:not(.badge) {
-    margin-left: var(--rd-nav-pad-x);
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapse,
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapsing {
-    display: block !important;
-    transition: none !important;
-}
-
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapse > ul,
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapsing > ul {
-    position: absolute;
-    left: var(--rd-sidebar-width-sm);
-    display: block !important;
-    width: calc(var(--rd-sidebar-width) - var(--rd-sidebar-width-sm));
-    margin-top: 0;
-    padding: 0 !important;
+    z-index: 1;
+    color: var(--rd-shell-ink);
     background: var(--rd-shell-bg);
-    box-shadow: 0 0 45px 0 rgba(var(--bs-body-color-rgb), 0.2);
+    border: 1px solid var(--rd-shell-border-strong);
+    border-radius: var(--rd-radius-sm);
+    box-shadow: var(--rd-shell-shadow);
 }
 
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapse > ul a,
-html[data-rd-sidebar="condensed"] .rd-nav-item:hover > .collapsing > ul a {
-    width: calc(var(--rd-sidebar-width) - var(--rd-sidebar-width-sm));
-    padding: calc(var(--rd-nav-pad-y) * 0.9) calc(var(--rd-nav-pad-x) * 2);
+html[data-rd-sidebar="condensed"] .rd-flyout .rd-nav-label {
+    top: var(--rd-flyout-y);
+    display: flex;
+    align-items: center;
+    height: var(--rd-rail-row);
+    padding: 0 14px;
+}
+
+/* Bridge the scrollbar gutter when moving from an icon into its flyout. */
+html[data-rd-sidebar="condensed"] .rd-flyout .rd-nav-label::before {
+    content: "";
+    position: absolute;
+    inset: 0 100% 0 auto;
+    width: 16px;
+}
+
+html[data-rd-sidebar="condensed"] .rd-flyout > .collapse,
+html[data-rd-sidebar="condensed"] .rd-flyout > .collapsing {
+    display: block;
+    top: calc(var(--rd-flyout-y) + var(--rd-rail-row) - 1px);
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    height: auto !important;
+    max-height: calc(100vh - var(--rd-flyout-y) - var(--rd-rail-row) - 6px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    transition: none;
+}
+
+html[data-rd-sidebar="condensed"] .rd-flyout-up > .collapse,
+html[data-rd-sidebar="condensed"] .rd-flyout-up > .collapsing {
+    top: auto;
+    bottom: calc(100vh - var(--rd-flyout-y) - 1px);
+    max-height: calc(var(--rd-flyout-y) - 6px);
+    border-radius: var(--rd-radius-sm) var(--rd-radius-sm) 0 0;
+}
+
+html[data-rd-sidebar="condensed"] .rd-flyout [aria-controls] .rd-nav-label {
+    z-index: 2;
+    border-radius: var(--rd-radius-sm) var(--rd-radius-sm) 0 0;
     box-shadow: none;
 }
 
-/* --- Off-canvas: phones ------------------------------------------------------ */
-
-html[data-rd-sidebar="offcanvas"] .rd-topbar {
-    margin-left: 0;
+html[data-rd-sidebar="condensed"] .rd-flyout-up [aria-controls] .rd-nav-label {
+    border-radius: 0 0 var(--rd-radius-sm) var(--rd-radius-sm);
 }
 
-html[data-rd-sidebar="offcanvas"] .rd-topbar-logo {
-    display: inline-block;
+html[data-rd-sidebar="condensed"] .rd-nav .rd-nav-sub {
+    margin: 0;
+    padding: 5px;
 }
 
+html[data-rd-sidebar="condensed"] .rd-nav-sub li a {
+    min-height: 36px;
+}
+
+/* --- Off-canvas: phones ------------------------------------------------ */
+
+html[data-rd-sidebar="offcanvas"] .rd-topbar,
 html[data-rd-sidebar="offcanvas"] .rd-main {
     margin-left: 0;
 }
 
-html[data-rd-sidebar="offcanvas"] .rd-sidebar {
-    margin-left: calc(var(--rd-sidebar-width) * -1);
-    border-color: transparent;
-    opacity: 0;
-}
-
+html[data-rd-sidebar="offcanvas"] .rd-topbar-logo,
 html[data-rd-sidebar="offcanvas"] .rd-sidebar-close {
     display: block;
 }
 
+html[data-rd-sidebar="offcanvas"] .rd-sidebar {
+    z-index: 1045;
+    visibility: hidden;
+    transform: translate3d(-100%, 0, 0);
+    transition: transform 180ms cubic-bezier(0.2, 0, 0, 1), visibility 0s 180ms;
+}
+
 html[data-rd-sidebar="offcanvas"].rd-sidebar-open .rd-sidebar {
-    z-index: 1055;
-    margin-left: 0;
-    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0);
+    transition-delay: 0s;
+}
+
+html[data-rd-sidebar="offcanvas"].rd-sidebar-open body {
+    overflow: hidden;
 }
 
 .rd-sidebar-backdrop {
     position: fixed;
     inset: 0;
     z-index: 1040;
-    background-color: var(--bs-emphasis-color);
-    opacity: 0.5;
+    background: var(--rd-shell-backdrop);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-rd-sidebar="offcanvas"].rd-sidebar-open .rd-sidebar-backdrop {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 @media (max-width: 767.98px) {
@@ -1339,16 +1357,21 @@ html[data-rd-sidebar="offcanvas"].rd-sidebar-open .rd-sidebar {
 }
 
 @media (max-width: 375px) {
-    .rd-menu-toggle {
-        width: auto;
-    }
-
     html[data-rd-sidebar="offcanvas"] .rd-topbar-logo {
         display: none;
     }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    html[data-rd-sidebar="offcanvas"] .rd-sidebar,
+    .rd-sidebar-backdrop,
+    .rd-nav-arrow {
+        transition: none;
+    }
+}
+
 @media print {
+    .rd-sidebar-backdrop,
     .rd-sidebar,
     .rd-topbar,
     .rd-page-head {
