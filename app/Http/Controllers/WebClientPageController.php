@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\BookAccess;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
@@ -14,6 +15,15 @@ use Illuminate\View\View;
 
 class WebClientPageController extends Controller
 {
+    private function viewer(Request $request): User
+    {
+        $user = $request->user()?->fresh();
+        abort_unless($user?->is_active && ! $user->isSsoPending()
+            && ($user->consoleAllows('device') || $user->consoleAllows('address_book')), 403);
+
+        return $user;
+    }
+
     /**
      * Full-screen native web client page. WebSocket endpoints come from
      * explicit config when set, otherwise from the address this console is
@@ -23,7 +33,7 @@ class WebClientPageController extends Controller
     {
         [$wsIdUrl] = self::wsUrls($request);
 
-        $user = $request->user();
+        $user = $this->viewer($request);
 
         // The web client's own strings: the active language over English, so a
         // key missing from a translation still shows readable text.
@@ -73,14 +83,13 @@ class WebClientPageController extends Controller
     /** A stale page must never start a connection as a different account. */
     public function ticket(Request $request): JsonResponse
     {
-        $user = $request->user();
-        abort_unless($user && $user->is_active && $request->input('my_id') === 'web-'.$user->id, 403);
+        $user = $this->viewer($request);
+        abort_unless($request->input('my_id') === 'web-'.$user->id, 403);
 
         if ($request->has('book')) {
             $data = $request->validate(['book' => ['required', 'uuid'], 'id' => ['required', 'string', 'max:100']]);
-            $current = $user->fresh();
-            abort_unless($current?->consoleAllows('address_book'), 403);
-            BookAccess::connection($current, $data['book'], $data['id']);
+            abort_unless($user->consoleAllows('address_book'), 403);
+            BookAccess::connection($user, $data['book'], $data['id']);
         }
 
         return response()->json(['signal_token' => ServerLink::webTicket($user)] + self::relayRoute($request))

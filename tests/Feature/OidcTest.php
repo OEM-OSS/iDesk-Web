@@ -1044,3 +1044,16 @@ it('flags a multi-tenant placeholder issuer in Test connection and at sign-in (#
     expect(session('errors')->first('username'))->toContain('multi-tenant');
     $this->assertGuest();
 });
+
+it('refuses a linked identity whose updated address is already taken', function () {
+    $owner = User::factory()->create(['email' => 'taken@example.org']);
+    $user = User::factory()->create(['email' => 'old@example.org']);
+    $claims = ['oidc_sub' => 'linked', 'oidc_iss' => 'https://id.example.org'];
+    $user->forceFill($claims)->save();
+    $result = app(\App\Services\OidcUserResolver::class)->resolve([
+        'iss' => $claims['oidc_iss'], 'sub' => 'linked', 'email' => 'TAKEN@example.org', 'email_verified' => true,
+    ]);
+    expect($result['status'])->toBe('denied')
+        ->and($user->fresh()->email)->toBe('old@example.org')
+        ->and($owner->fresh()->email)->toBe('taken@example.org');
+});

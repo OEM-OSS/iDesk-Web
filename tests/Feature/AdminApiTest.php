@@ -592,3 +592,34 @@ it('lists orphaned personal books for cleanup but not those of other active user
         ->assertOk()->assertJsonPath('data.0.id', $orphan->id);
     $this->getJson('/api/v1/address-books', $headers)->assertOk()->assertJsonPath('total', 1);
 });
+
+it('purges both kinds of group access when a group is deleted through the API', function (string $type) {
+    $headers = apiHeaders(apiTokenPlain(['group' => 'rw', 'device' => 'rw', 'user' => 'rw', 'address_book' => 'rw']));
+    $user = UserGroup::create(['name' => 'Deployers']);
+    $device = DeviceGroup::create(['name' => 'Fleet']);
+    \App\Models\GroupAccess::syncAccessors('device_group', $device->id, [$user->id]);
+    expect(\App\Models\GroupAccess::count())->toBe(1);
+    $id = $type === 'user' ? $user->id : $device->id;
+    $this->deleteJson("/api/v1/{$type}-groups/{$id}", [], $headers)->assertOk();
+    expect(\App\Models\GroupAccess::count())->toBe(0);
+})->with(['user', 'device']);
+
+it('only accepts integer tag IDs owned by the selected book on create and update', function () {
+    $admin = User::factory()->admin()->create();
+    $headers = apiHeaders(apiTokenPlain(['address_book' => 'rw'], $admin));
+    $book = AddressBook::create(['name' => 'One', 'owner_user_id' => $admin->id]);
+    $other = AddressBook::create(['name' => 'Two', 'owner_user_id' => $admin->id]);
+    $local = $book->tags()->create(['name' => 'local']);
+    $foreign = $other->tags()->create(['name' => 'foreign']);
+    $path = "/api/v1/address-books/{$book->id}/peers";
+    $peer = ['rustdesk_id' => '123456'];
+    $this->postJson($path, $peer + ['tag_ids' => [$foreign->id]], $headers)->assertUnprocessable();
+    $id = $this->postJson($path, $peer + ['tag_ids' => [$local->id]], $headers)->assertCreated()->json('data.id');
+    foreach ([$foreign->id, 'bad', ['x'], true] as $bad) {
+        $this->putJson("$path/$id", ['tag_ids' => [$bad]], $headers)->assertUnprocessable();
+    }
+    expect($book->entries()->sole()->tag_ids)->toBe([$local->id]);
+    $this->deleteJson("$path/$id", [], $headers)->assertOk();
+    $this->deleteJson("$path/$id", [], $headers)->assertNotFound();
+    expect(\App\Models\ConsoleAudit::where('action', 'address-book.peer-delete')->count())->toBe(1);
+});

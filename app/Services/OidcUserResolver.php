@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Setting;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -117,11 +118,19 @@ class OidcUserResolver
         }
 
         if ($email !== '' && strtolower((string) $user->email) !== $email) {
+            if (User::whereKeyNot($user->id)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+                return $this->deny(__('messages.sso_linked_other'));
+            }
             $updates['email'] = $email;
         }
 
         if ($updates !== []) {
-            $user->forceFill($updates)->save();
+            try {
+                $user->forceFill($updates)->save();
+            } catch (UniqueConstraintViolationException) {
+                // Another account claimed the address between the check and save.
+                return $this->deny(__('messages.sso_linked_other'));
+            }
         }
 
         return ['status' => 'ok', 'user' => $user, 'message' => ''];

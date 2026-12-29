@@ -527,9 +527,9 @@ class AddressBookManager extends Component
         }
 
         $entry = AddressBookEntry::where('address_book_id', $book->id)->findOrFail($id);
-        $book->removeEntries(auth()->user(), [$entry->id]);
-
-        ConsoleAudit::record('address-book.peer-delete', 'Removed peer '.$entry->rustdesk_id.' from address book '.$book->name, 'address-book', $book->name);
+        if ($book->removeEntries(auth()->user(), [$entry->id]) > 0) {
+            ConsoleAudit::record('address-book.peer-delete', 'Removed peer '.$entry->rustdesk_id.' from address book '.$book->name, 'address-book', $book->name);
+        }
     }
 
     /* ---------------------------------------------------------------------
@@ -708,7 +708,7 @@ class AddressBookManager extends Component
                         ->orWhere('alias', 'like', $term)
                         ->orWhere('username', 'like', $term));
                 })
-                ->orderByRaw('CASE WHEN hostname IS NULL OR hostname = "" THEN 1 ELSE 0 END')
+                ->orderByRaw("CASE WHEN hostname IS NULL OR hostname = '' THEN 1 ELSE 0 END")
                 ->orderBy('hostname')
                 ->orderBy('rustdesk_id')
                 ->paginate(15)

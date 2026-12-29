@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\AdminApi;
 
 use App\Models\ConsoleAudit;
+use App\Models\GroupAccess;
 use App\Models\User;
 use App\Models\UserGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class UserGroupsController extends AdminApiController
@@ -61,8 +63,11 @@ class UserGroupsController extends AdminApiController
     public function destroy(UserGroup $userGroup): JsonResponse
     {
         $name = $userGroup->name;
-        $userGroup->users()->detach();
-        $userGroup->delete();
+        DB::transaction(function () use ($userGroup) {
+            GroupAccess::purgeFor(GroupAccess::ACCESSOR_USER_GROUP, $userGroup->id);
+            $userGroup->users()->detach();
+            $userGroup->delete();
+        });
 
         ConsoleAudit::record('group.delete', 'Deleted user group '.$name.' (API)', 'group', $name);
 

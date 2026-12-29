@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AdminApi;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\DeviceGroup;
+use App\Models\GroupAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -73,9 +74,12 @@ class DeviceGroupsController extends AdminApiController
     {
         $name = $deviceGroup->name;
         // Detach devices (keep them), then remove the folder.
-        $deviceGroup->devices()->update(['device_group_id' => null]);
-        $deviceGroup->userGroups()->detach();
-        $deviceGroup->delete();
+        DB::transaction(function () use ($deviceGroup) {
+            GroupAccess::purgeFor(GroupAccess::TARGET_DEVICE_GROUP, $deviceGroup->id);
+            $deviceGroup->devices()->update(['device_group_id' => null]);
+            $deviceGroup->userGroups()->detach();
+            $deviceGroup->delete();
+        });
 
         ConsoleAudit::record('group.delete', 'Deleted device group '.$name.' (API)', 'group', $name);
 
