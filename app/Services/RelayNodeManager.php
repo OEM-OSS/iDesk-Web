@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\RelayNode;
+use App\Models\RelaySession;
 use App\Models\Setting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -207,6 +208,7 @@ class RelayNodeManager
             $row = $this->locked($node);
             abort_unless($row->kind === 'managed', 422);
             $row->credential()->update(['revoked_at' => now(), 'boot_id' => null, 'instance_uid' => null]);
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             $row->fill(RelayNode::RESET)->save();
             $this->pool->bump();
         });
@@ -218,6 +220,7 @@ class RelayNodeManager
             $row = $this->locked($node);
             abort_if($row->kind === 'embedded', 422);
             $row->credential()->delete();
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             if (Setting::get(RelayPool::WEB) === $row->node_uid) {
                 Setting::put(RelayPool::WEB, null);
             }
