@@ -46,6 +46,33 @@ function requestReset(string $login): ?string
     return $token;
 }
 
+it('retires only unused pre-upgrade links and never revives them on rollback', function () {
+    $user = User::factory()->create();
+    [$used] = PasswordReset::issue($user);
+    expect($used->claim())->toBeTrue();
+    [, $live] = PasswordReset::issue($user);
+    [, $other] = PasswordReset::issue(User::factory()->create());
+    $expired = PasswordReset::create([
+        'user_id' => $user->id, 'token_hash' => hash('sha256', 'expired-before-upgrade'),
+        'expires_at' => now()->subMinute(),
+    ]);
+    expect(PasswordReset::findValid($live))->not->toBeNull()
+        ->and(PasswordReset::findValid($other))->not->toBeNull();
+
+    $migration = require database_path('migrations/2026_12_29_000004_retire_unused_password_resets.php');
+    $migration->up();
+    $migration->up();
+    expect(PasswordReset::findValid($live))->toBeNull()
+        ->and(PasswordReset::findValid($other))->toBeNull()
+        ->and($expired->fresh())->toBeNull()
+        ->and($used->fresh()->used_at)->not->toBeNull();
+    [, $new] = PasswordReset::issue($user);
+    $migration->down();
+    expect(PasswordReset::findValid($new))->not->toBeNull()
+        ->and(PasswordReset::findValid($other))->toBeNull()
+        ->and($used->fresh()->used_at)->not->toBeNull();
+});
+
 // --- Availability ----------------------------------------------------------
 
 it('discards all unused recovery links on access revocation, password change or mailbox replacement', function (string $change) {

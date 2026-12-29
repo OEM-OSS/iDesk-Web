@@ -180,7 +180,7 @@ echo "An installed volume refused missing, empty and unrelated peer databases."
 docker run --rm -i --network none --volumes-from "$container" -u www-data \
     -e DB_DATABASE=/data/idesk.sqlite --entrypoint /bin/sh idesk-local:restore-test -es <<'SH'
 export APP_KEY="$(cat /data/.app_key)"
-php artisan migrate:rollback --force --step=10 \
+php artisan migrate:rollback --force --step=12 \
     --path=database/migrations/2026_12_22_000001_add_browser_session_version_to_users.php \
     --path=database/migrations/2026_12_22_000002_create_pending_server_restores_table.php \
     --path=database/migrations/2026_12_27_000001_create_relay_nodes_table.php \
@@ -190,7 +190,9 @@ php artisan migrate:rollback --force --step=10 \
     --path=database/migrations/2026_12_28_000002_add_account_uid_to_users.php \
     --path=database/migrations/2026_12_28_000003_link_address_books_and_add_capabilities.php \
     --path=database/migrations/2026_12_29_000001_backfill_browser_session_versions.php \
-    --path=database/migrations/2026_12_29_000002_fix_implicit_timestamp_updates.php
+    --path=database/migrations/2026_12_29_000002_fix_implicit_timestamp_updates.php \
+    --path=database/migrations/2026_12_29_000003_add_reports_boot_id_to_relay_node_credentials.php \
+    --path=database/migrations/2026_12_29_000004_retire_unused_password_resets.php
 php <<'PHP'
 <?php
 $db = new PDO('sqlite:/data/idesk.sqlite');
@@ -203,6 +205,10 @@ if ($db->query("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name IN ('
     || $db->exec("UPDATE users SET name='Before upgrade'") !== 1) {
     throw new RuntimeException('Unexpected pre-upgrade fixture.');
 }
+$insert = $db->prepare("INSERT INTO password_resets (user_id,token_hash,used_at,expires_at)
+    SELECT id, ?, ?, datetime('now','+1 hour') FROM users");
+$insert->execute([hash('sha256', 'upgrade-unused'), null]);
+$insert->execute([hash('sha256', 'upgrade-used'), gmdate('Y-m-d H:i:s')]);
 PHP
 SH
 docker start "$container" >/dev/null
@@ -221,11 +227,18 @@ $service = app(App\Services\Backups\BackupService::class);
 // change its selected columns to rowid and invalidate the next read.
 $users = static fn () => Illuminate\Support\Facades\DB::table('users');
 if ($users()->value('name') !== 'Before upgrade' || ! $users()->value('browser_session_version') || ! $users()->value('account_uid')
+    || ! Illuminate\Support\Facades\Schema::hasColumn('relay_node_credentials', 'reports_boot_id')
     || ! Illuminate\Support\Facades\Schema::hasColumns('address_book_rules', ['can_view','can_connect','can_use_credential','can_manage_credential','can_delegate'])
     || ! Illuminate\Support\Facades\Schema::hasColumns('address_book_entries', ['device_id','device_linked'])
     || Illuminate\Support\Facades\DB::table('pending_server_restores')->count() !== 0) {
     throw new RuntimeException('Upgrade did not preserve the account and initialize its identity.');
 }
+$resets = static fn () => Illuminate\Support\Facades\DB::table('password_resets');
+if ($resets()->where('token_hash', hash('sha256', 'upgrade-unused'))->exists()
+    || ! $resets()->where('token_hash', hash('sha256', 'upgrade-used'))->whereNotNull('used_at')->exists()) {
+    throw new RuntimeException('Upgrade did not retire only unused password resets.');
+}
+echo "Upgrade retired unused password resets and preserved used records.\n";
 echo "SQLite fixture upgraded with the original account and public identity.\n";
 $users()->update(['name' => 'Before backup']);
 App\Models\Setting::put('server_access_mode', 'approved');
