@@ -1,14 +1,19 @@
 <?php
 
+use App\Livewire\AccountProfile;
+use App\Livewire\UserList;
 use App\Mail\PasswordResetLink;
+use App\Models\ApiToken;
 use App\Models\ClientToken;
 use App\Models\ConsoleAudit;
 use App\Models\LoginLog;
 use App\Models\PasswordReset;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\OidcUserResolver;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Livewire\Livewire;
 
 /*
 |--------------------------------------------------------------------------
@@ -42,6 +47,77 @@ function requestReset(string $login): ?string
 }
 
 // --- Availability ----------------------------------------------------------
+
+it('discards all unused recovery links on access revocation, password change or mailbox replacement', function (string $change) {
+    $user = User::factory()->create(['email' => 'old@example.com', 'password' => 'old-password-123']);
+    [$used] = PasswordReset::issue($user);
+    expect($used->claim())->toBeTrue();
+    [, $plain] = PasswordReset::issue($user);
+    PasswordReset::create([
+        'user_id' => $user->id, 'token_hash' => hash('sha256', 'expired-link'),
+        'expires_at' => now()->subMinute(),
+    ]);
+    [, $other] = PasswordReset::issue(User::factory()->create());
+    $client = ClientToken::issue($user);
+    [$api] = ApiToken::issue($user, 'Automation', ['device' => 'r']);
+
+    switch ($change) {
+        case 'revocation':
+            $user->revokeAllAccess();
+            break;
+        case 'password':
+            Livewire::actingAs($user)->test(AccountProfile::class)
+                ->set('currentPassword', 'old-password-123')
+                ->set('password', 'changed-password-456')->set('passwordConfirmation', 'changed-password-456')
+                ->call('updatePassword')->assertHasNoErrors()->assertSet('passwordSaved', true);
+            break;
+        case 'profile':
+            Livewire::actingAs($user)->test(AccountProfile::class)
+                ->set('email', 'new@example.com')->call('saveProfile')->assertHasNoErrors();
+            break;
+        case 'administrator':
+            Livewire::actingAs(User::factory()->admin()->create())->test(UserList::class)
+                ->call('edit', $user->id)->set('email', 'new@example.com')->call('save')->assertHasNoErrors();
+            break;
+        case 'directory':
+            $user->forceFill(['oidc_iss' => 'https://issuer.test', 'oidc_sub' => 'known'])->save();
+            $result = app(OidcUserResolver::class)->resolve([
+                'iss' => 'https://issuer.test', 'sub' => 'known', 'email' => 'new@example.com',
+            ]);
+            expect($result['status'])->toBe('ok');
+            break;
+    }
+    expect(PasswordReset::findValid($plain))->toBeNull()
+        ->and(PasswordReset::where('user_id', $user->id)->whereNull('used_at')->count())->toBe(0)
+        ->and($used->fresh()->used_at)->not->toBeNull()
+        ->and(PasswordReset::findValid($other))->not->toBeNull()
+        ->and($client->fresh() !== null)->toBe($change !== 'revocation')
+        ->and($api->fresh() !== null)->toBe($change !== 'revocation');
+    if (in_array($change, ['profile', 'administrator', 'directory'], true)) {
+        expect($user->fresh()->email)->toBe('new@example.com');
+    }
+})->with(['revocation', 'password', 'profile', 'administrator', 'directory']);
+
+it('preserves recovery links for a display name change alone', function () {
+    $user = User::factory()->create(['email' => 'kept@example.com']);
+    [, $plain] = PasswordReset::issue($user);
+    Livewire::actingAs($user)->test(AccountProfile::class)
+        ->set('name', 'New display name')->call('saveProfile')->assertHasNoErrors();
+    expect(PasswordReset::findValid($plain))->not->toBeNull();
+});
+
+it('does not issue a link to a mailbox changed after the recovery lookup', function () {
+    $user = User::factory()->create(['username' => 'lookup', 'email' => 'old@example.com']);
+    User::retrieved(function (User $found) use ($user) {
+        if ($found->is($user) && $found->email === 'old@example.com') {
+            User::whereKey($found->id)->update(['email' => 'new@example.com']);
+        }
+    });
+    $this->post(route('password.email'), ['login' => $user->username])
+        ->assertSessionHas('status', __('messages.reset_neutral'));
+    expect(PasswordReset::count())->toBe(0);
+    Mail::assertNothingSent();
+});
 
 it('is not offered when email is unconfigured', function () {
     Setting::put('smtp_enabled', '0');

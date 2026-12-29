@@ -12,7 +12,7 @@
     @endif
     {{-- Only shown to someone who can actually fix it. Everything listed here
          is a feature that exists and silently cannot run without a relay. --}}
-    @if (auth()->user()?->consoleAllows('setting', 'rw') && ! app(\App\Services\MailSettings::class)->isEnabled())
+    @if (auth()->user()?->is_admin && ! app(\App\Services\MailSettings::class)->isEnabled())
         <div class="alert alert-warning d-flex align-items-start gap-2">
             <i class="ri-mail-close-line fs-20"></i>
             <div class="flex-grow-1">

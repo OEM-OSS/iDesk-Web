@@ -3,6 +3,7 @@
 use App\Livewire\SettingsPage;
 use App\Mail\TestMessage;
 use App\Models\ConsoleAudit;
+use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\MailSettings;
@@ -302,6 +303,19 @@ it('lets an administrator in to repair it', function () {
 
     $this->assertAuthenticated();
     expect(session('mail_repair'))->toBeTrue();
+});
+
+it('keeps a delegated settings writer out when email verification cannot run', function () {
+    brokenRelay();
+    $role = Role::create(['name' => 'Settings writer', 'permissions' => ['setting' => 'rw']]);
+    $user = User::factory()->create([
+        'username' => 'writer', 'email' => 'writer@example.com', 'password' => 'pw-123456',
+        'is_admin' => false, 'role_id' => $role->id,
+    ]);
+    expect($user->consoleAllows('setting', 'rw'))->toBeTrue();
+    $this->post(route('login.attempt'), ['username' => 'writer', 'password' => 'pw-123456'])
+        ->assertSessionHasErrors('username')->assertSessionMissing('mail_repair');
+    $this->assertGuest();
 });
 
 it('walks that administrator to the mail settings', function () {

@@ -173,6 +173,35 @@ it('refuses to hand a token to a different device', function () {
 
 // --- The full round trip ----------------------------------------------------
 
+it('cuts off an in-flight client flow when SSO is switched off before callback', function () {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    Setting::put('oidc_enabled', '0');
+    completeClientFlow($pending)->assertForbidden();
+    Illuminate\Support\Facades\Http::assertNothingSent();
+    expect($user->fresh()->oidc_sub)->toBeNull()
+        ->and(ClientToken::count())->toBe(0)
+        ->and(Device::count())->toBe(0);
+});
+
+it('retires the unclaimed client credential when SSO is disabled before polling', function () {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    completeClientFlow($pending)->assertOk();
+    $issued = ClientToken::sole();
+    $other = ClientToken::issue($user);
+    Setting::put('oidc_enabled', '0');
+    $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
+    $this->getJson($url)->assertOk()->assertExactJson(['error' => 'Single sign-on is not enabled on this server.']);
+    expect($issued->fresh())->toBeNull()->and($other->fresh())->not->toBeNull();
+    Setting::put('oidc_enabled', '1');
+    $this->getJson($url)->assertOk()->assertExactJson(['error' => 'No authed oidc is found']);
+});
+
 it('completes the flow and returns a usable AuthBody', function () {
     configureOidc();
     fakeProvider();

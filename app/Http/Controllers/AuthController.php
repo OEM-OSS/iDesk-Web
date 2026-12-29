@@ -603,13 +603,12 @@ class AuthController extends Controller
     /**
      * May this user be let in while sign-in verification is unusable?
      *
-     * Only someone who can actually change the mail settings — otherwise the
-     * break-glass is just a way around the control. is_admin is checked
-     * explicitly because a super-admin outranks the role matrix.
+     * Only a super-admin can change the mail relay, even when a delegated
+     * role may write other settings.
      */
     private function mayRepairMail(User $user): bool
     {
-        return $user->is_admin || $user->consoleAllows('setting', 'rw');
+        return (bool) $user->is_admin;
     }
 
     /**

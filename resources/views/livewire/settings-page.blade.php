@@ -458,7 +458,7 @@
                                             @else
                                                 <span class="d-block mt-1">{{ __('settings.account_with_no_email_address') }}</span>
                                             @endif
-                                        @else
+                                        @elseif (auth()->user()?->is_admin)
                                             {{ __('settings.configure_and_enable_mail_relay') }} <a href="#" wire:click.prevent="$set('tab', 'email')">{{ __('common.email') }}</a>
                                             {{ __('settings.tab_first_without_one_there') }}
                                         @endif

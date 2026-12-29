@@ -3,6 +3,7 @@
         // Roles gate the screen; is_admin additionally gates the two controls
         // that could hand out MORE authority than the actor holds (D4).
         $canManageUsers = auth()->user()?->consoleAllows('user', 'rw');
+        $canAssign = $canManageUsers && auth()->user()?->consoleAllows('device', 'rw');
         $isSuperAdmin = auth()->user()?->is_admin;
     @endphp
 
@@ -125,7 +126,9 @@
                                 <a href="{{ route('users.show', $user->id) }}" class="rd-act me-2" title="{{ __('common.view_details') }}"><i class="ri-eye-line"></i></a>
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="edit({{ $user->id }})">{{ __('common.edit') }}</a>
-                                <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
+                                @if ($canAssign)
+                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
+                                @endif
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
                                     <button type="button" class="rd-act me-2 border-0 bg-transparent p-0 fw-medium"
                                             wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
@@ -219,7 +222,9 @@
                                 <a href="{{ route('users.show', $user->id) }}" class="rd-iconbtn" title="{{ __('common.view_details') }}"><i class="ri-eye-line"></i></a>
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}" wire:click="edit({{ $user->id }})"><i class="ri-pencil-line"></i></a>
-                                <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
+                                @if ($canAssign)
+                                    <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
+                                @endif
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
                                     <button type="button" class="rd-iconbtn" wire:click="openHandover({{ $user->id }})"
                                             title="{{ __('users.staff_changes') }}" aria-label="{{ __('users.staff_changes') }}">
@@ -442,7 +447,7 @@
     @endif
 
     {{-- Assign devices modal: bulk-set which devices this user owns --}}
-    @if ($showAssignModal)
+    @if ($canAssign && $showAssignModal)
         <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" wire:key="assign-modal">
             <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content">

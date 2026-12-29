@@ -40,13 +40,15 @@ class ClientOidcController extends Controller
     /** The client's "keep polling" sentinel — must match verbatim. */
     private const PENDING = 'No authed oidc is found';
 
+    private const DISABLED = 'Single sign-on is not enabled on this server.';
+
     public function __construct(private readonly OidcService $oidc) {}
 
     /** POST /api/oidc/auth — spec §6. Start the flow, hand back a code + URL. */
     public function auth(Request $request): JsonResponse
     {
         if (! $this->oidc->isEnabled()) {
-            return response()->json(['error' => 'Single sign-on is not enabled on this server.']);
+            return response()->json(['error' => self::DISABLED]);
         }
 
         if (! DeviceEnrollment::validIdentity($request->input('id'), $request->input('uuid'))) {
@@ -100,14 +102,15 @@ class ClientOidcController extends Controller
             return $this->pending();
         }
 
-        if (! $pending->failure && ! $pending->isAuthorized()) {
+        $disabled = ! $this->oidc->isEnabled();
+        if (! $disabled && ! $pending->failure && ! $pending->isAuthorized()) {
             return $this->pending();
         }
 
-        return DB::transaction(fn () => $this->claimResult($pending));
+        return DB::transaction(fn () => $this->claimResult($pending, $disabled));
     }
 
-    private function claimResult(OidcAuthRequest $pending): JsonResponse
+    private function claimResult(OidcAuthRequest $pending, bool $disabled): JsonResponse
     {
         // A model delete can report success for an already deleted row. Only
         // the poll that actually removed this result may return its contents.
@@ -119,6 +122,15 @@ class ClientOidcController extends Controller
             ->delete();
         if ($claimed !== 1) {
             return $this->pending();
+        }
+
+        // Retire only the undelivered credential owned by this winning poll.
+        if ($disabled || ! $this->oidc->isEnabled()) {
+            if ($pending->isAuthorized()) {
+                ClientToken::where('user_id', $pending->user_id)->where('token', $pending->access_token)->delete();
+            }
+
+            return response()->json(['error' => self::DISABLED]);
         }
 
         if ($pending->failure) {
@@ -167,7 +179,7 @@ class ClientOidcController extends Controller
             return $this->expired();
         }
 
-        if ($request->query('error')) {
+        if (! $this->oidc->isEnabled() || $request->query('error')) {
             return $this->fail($pending, __('messages.idp_rejected'));
         }
 
@@ -184,6 +196,10 @@ class ClientOidcController extends Controller
             return $this->fail($pending, $e->getMessage());
         }
 
+        // The operator can disable this provider during the network exchange.
+        if (! $this->oidc->isEnabled()) {
+            return $this->fail($pending, __('messages.idp_rejected'));
+        }
         $outcome = $resolver->resolve($result['claims']);
 
         if ($outcome['status'] !== 'ok' || ! $outcome['user']) {
@@ -198,7 +214,8 @@ class ClientOidcController extends Controller
         // Do not hold database locks during the IdP exchange. Claim the
         // still-pending row before issuing a token or enrolling a device.
         $completed = DB::transaction(function () use ($pending, $user, $sessionVersion) {
-            if ($this->finishPending($pending, ['user_id' => $user->id, 'authorized_at' => now()]) !== 1) {
+            if (! $this->oidc->isEnabled()
+                || $this->finishPending($pending, ['user_id' => $user->id, 'authorized_at' => now()]) !== 1) {
                 return false;
             }
 

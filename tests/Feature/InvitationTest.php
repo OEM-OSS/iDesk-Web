@@ -205,6 +205,34 @@ it('rotates the token on resend so the old link stops working', function () {
     expect(ConsoleAudit::where('action', 'user.invite-resend')->exists())->toBeTrue();
 });
 
+it('rejects a pending invitation username in any letter case', function () {
+    Mail::fake();
+    $admin = invitingAdmin();
+    seedInvitation($admin);
+    Livewire::test(InvitationManager::class)
+        ->set('email', 'second@example.com')->set('username', 'NeWbIe')
+        ->call('save')->assertHasErrors('username');
+    expect(Invitation::count())->toBe(1);
+    Mail::assertNothingSent();
+});
+
+it('does not revive an expired username now held by a user or another invitation', function (string $owner) {
+    Mail::fake();
+    $admin = invitingAdmin();
+    [$old] = seedInvitation($admin);
+    $old->forceFill(['expires_at' => now()->subMinute()])->save();
+    if ($owner === 'user') {
+        User::factory()->create(['username' => 'NewBie']);
+    } else {
+        seedInvitation($admin, ['email' => 'other@example.com', 'username' => 'NewBie']);
+    }
+    Livewire::test(InvitationManager::class)->call('resend', $old->id)
+        ->assertHasErrors('username')->assertSee(__('messages.invite_username_taken'));
+    expect($old->fresh()->token_hash)->toBe($old->token_hash)
+        ->and($old->fresh()->isExpired())->toBeTrue()
+        ->and(ConsoleAudit::where('action', 'user.invite-resend')->exists())->toBeFalse();
+    Mail::assertNothingSent();
+})->with(['user', 'invitation']);
 it('revokes an invitation', function () {
     Mail::fake();
     $admin = invitingAdmin();

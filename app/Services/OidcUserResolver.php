@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -35,6 +36,17 @@ class OidcUserResolver
      */
     public function resolve(array $claims): array
     {
+        try {
+            return DB::transaction(fn () => $this->resolveLocked($claims), 3);
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent link, profile update or first login won the unique
+            // key. Roll back every change before refusing this identity.
+            return $this->deny(__('messages.sso_linked_other'));
+        }
+    }
+
+    private function resolveLocked(array $claims): array
+    {
         $sub = trim((string) ($claims['sub'] ?? ''));
         $iss = trim((string) ($claims['iss'] ?? ''));
 
@@ -54,6 +66,7 @@ class OidcUserResolver
         $user = User::query()
             ->where('oidc_iss', $iss)
             ->where('oidc_sub', $sub)
+            ->lockForUpdate()
             ->first();
 
         if ($user) {
@@ -62,7 +75,8 @@ class OidcUserResolver
 
         // 2. First-time linking against an existing local account.
         if ($email !== '') {
-            $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$email])->limit(2)->get();
+            $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$email])
+                ->limit(2)->lockForUpdate()->get();
             if ($matches->count() > 1) {
                 return $this->deny(__('messages.sso_linked_other'));
             }
@@ -74,7 +88,7 @@ class OidcUserResolver
                 }
 
                 // Someone else already owns this account's SSO identity.
-                if ($existing->oidc_sub && $existing->oidc_sub !== $sub) {
+                if ($existing->isSsoLinked() && ($existing->oidc_sub !== $sub || $existing->oidc_iss !== $iss)) {
                     return $this->deny(__('messages.sso_linked_other'));
                 }
 
@@ -129,12 +143,10 @@ class OidcUserResolver
         }
 
         if ($updates !== []) {
-            try {
-                $user->forceFill($updates)->save();
-            } catch (UniqueConstraintViolationException) {
-                // Another account claimed the address between the check and save.
-                return $this->deny(__('messages.sso_linked_other'));
+            if (isset($updates['email'])) {
+                $user->discardUnusedPasswordResets();
             }
+            $user->forceFill($updates)->saveOrFail();
         }
 
         return ['status' => 'ok', 'user' => $user, 'message' => ''];

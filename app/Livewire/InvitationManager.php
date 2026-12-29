@@ -84,7 +84,6 @@ class InvitationManager extends Component
                 'required', 'string', 'max:255',
                 Rule::unique('users', 'username'),
                 User::usernameFree(),
-                Rule::unique('invitations', 'username')->where($this->liveInvitation(...)),
             ],
             'name' => ['nullable', 'string', 'max:255'],
             'is_admin' => ['boolean'],
@@ -97,6 +96,7 @@ class InvitationManager extends Component
             'username.unique' => __('messages.invite_username_taken'),
         ]);
         $this->checkPendingEmail($validated['email']);
+        $this->checkPendingUsername($validated['username']);
 
         // Same escalation guards as UserList::save (PLAN D4): a delegated
         // user-manager may not invite an administrator, and may not pre-grant a
@@ -136,6 +136,7 @@ class InvitationManager extends Component
     public function resend(int $id): void
     {
         $this->authorizeConsole('user', 'rw');
+        $this->resetValidation();
 
         $issued = DB::transaction(function () use ($id) {
             $actor = $this->lockConsoleIssuer('user');
@@ -149,6 +150,10 @@ class InvitationManager extends Component
                 throw ValidationException::withMessages(['email' => __('messages.invite_email_taken')]);
             }
             $this->checkPendingEmail($invitation->email, $invitation->id);
+            if (User::usernameTaken($invitation->username)) {
+                throw ValidationException::withMessages(['username' => __('messages.invite_username_taken')]);
+            }
+            $this->checkPendingUsername($invitation->username, $invitation->id);
             $plain = $invitation->rotate();
             ConsoleAudit::record(
                 'user.invite-resend',
@@ -171,6 +176,14 @@ class InvitationManager extends Component
         if (Invitation::live()->whereRaw('LOWER(email) = LOWER(?)', [$email])
             ->when($except, fn ($q) => $q->whereKeyNot($except))->exists()) {
             throw ValidationException::withMessages(['email' => __('messages.invite_email_taken')]);
+        }
+    }
+
+    private function checkPendingUsername(string $username, ?int $except = null): void
+    {
+        if (Invitation::live()->whereRaw('LOWER(username) = LOWER(?)', [$username])
+            ->when($except, fn ($q) => $q->whereKeyNot($except))->exists()) {
+            throw ValidationException::withMessages(['username' => __('messages.invite_username_taken')]);
         }
     }
 
@@ -244,12 +257,6 @@ class InvitationManager extends Component
         $userGroupIds = array_map('intval', $invitation->user_group_ids ?? []);
 
         return array_diff($userGroupIds, UserGroup::grantableIds($actor, $userGroupIds)) === [];
-    }
-
-    /** Narrow a uniqueness check to invitations that can still be accepted. */
-    private function liveInvitation($query): void
-    {
-        $query->whereNull('accepted_at')->where('expires_at', '>', now());
     }
 
     /** Mail the link if we can, and surface it either way. */

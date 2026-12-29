@@ -8,6 +8,7 @@ use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\UserGroup;
 use App\Services\DeviceOwnership;
 use App\Services\StaffHandover;
 use Illuminate\Support\Facades\DB;
@@ -104,13 +105,14 @@ class UserList extends Component
      * My Account is where you edit yourself), never a super-admin, and never
      * another role-holder. A full administrator is unaffected.
      */
-    private function guardTarget(User $target): void
+    private function guardTarget(User $target, ?User $actor = null): void
     {
-        if (auth()->user()?->is_admin) {
+        $actor ??= auth()->user();
+        if ($actor->is_admin) {
             return;
         }
 
-        abort_if($target->id === auth()->id(), 403);
+        abort_if($target->is($actor), 403);
         abort_if($target->is_admin || $target->role_id !== null, 403);
     }
 
@@ -296,10 +298,15 @@ class UserList extends Component
             $user->fill($validated);
             if ($user->isDirty('password') || ($user->isDirty('is_active') && ! $user->is_active)) {
                 $user->revokeAllAccess();
-            } elseif ($user->isDirty(['is_admin', 'role_id'])) {
-                $user->revokeBrowserSessions();
             } else {
-                $user->save();
+                if ($user->isDirty('email')) {
+                    $user->discardUnusedPasswordResets();
+                }
+                if ($user->isDirty(['is_admin', 'role_id'])) {
+                    $user->revokeBrowserSessions();
+                } else {
+                    $user->saveOrFail();
+                }
             }
         } else {
             $user = User::create($validated);
@@ -385,14 +392,24 @@ class UserList extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
-        $user = User::findOrFail($id);
-        $this->guardTarget($user);
-        if (! $user->isSsoPending()) {
-            return;
-        }
-        $user->forceFill(['oidc_status' => 'active'])->save();
+        DB::transaction(function () use ($id) {
+            $actor = $this->lockConsoleIssuer('user');
+            $user = User::query()->lockForUpdate()->findOrFail($id);
+            $this->guardTarget($user, $actor);
+            if (! $user->isSsoPending()) {
+                return;
+            }
+            // Approval activates every pre-provisioned grant, including
+            // shared books and indirect device-group access.
+            if (! $actor->is_admin) {
+                $groups = $user->userGroupIds();
+                abort_if(array_diff($groups, UserGroup::grantableIds($actor, $groups)) !== []
+                    || array_diff($user->accessibleDeviceGroupIds(), $actor->accessibleDeviceGroupIds()) !== [], 403);
+            }
 
-        ConsoleAudit::record('user.approve', 'Approved SSO user '.$user->username, 'user', $user->username);
+            $user->forceFill(['oidc_status' => 'active'])->saveOrFail();
+            ConsoleAudit::record('user.approve', 'Approved SSO user '.$user->username, 'user', $user->username, $actor);
+        }, 3);
     }
 
     /**
@@ -471,6 +488,7 @@ class UserList extends Component
     public function openAssign(int $userId): void
     {
         $this->authorizeConsole('user', 'rw');
+        $this->authorizeConsole('device', 'rw');
         $this->guardTarget(User::findOrFail($userId));
 
         $this->assignUserId = $userId;
@@ -479,7 +497,7 @@ class UserList extends Component
         // Preselect the devices this user already owns — but only the ones the
         // actor can see, so the checkbox state matches what saveAssign will act
         // on and a device out of scope is never silently released.
-        $this->assignDeviceIds = $this->assignableDevices()
+        $this->assignDeviceIds = $this->assignableDevices(auth()->user())
             ->where('user_id', $userId)->pluck('id')->all();
         $this->showAssignModal = true;
     }
@@ -493,13 +511,15 @@ class UserList extends Component
      * is a complete bypass of device-group access — reassign a hidden device to
      * an account you control, sign in as it, and the device is yours.
      */
-    private function assignableDevices()
+    private function assignableDevices(User $actor)
     {
-        $actor = auth()->user();
+        if ($actor->is_admin) {
+            return Device::query();
+        }
+        abort_unless($actor->consoleAllows('device', 'rw'), 403);
 
-        return $actor?->is_admin
-            ? Device::query()
-            : Device::query()->visibleTo($actor);
+        return Device::query()->visibleTo($actor)->whereDoesntHave('user',
+            fn ($owner) => $owner->where('is_admin', true)->orWhereNotNull('role_id'));
     }
 
     public function saveAssign(): void
@@ -507,17 +527,29 @@ class UserList extends Component
         $this->authorizeConsole('user', 'rw');
 
         DB::transaction(function () {
-            $actor = auth()->user();
+            $actor = $this->lockConsoleIssuer('user');
+            abort_unless($actor->consoleAllows('device', 'rw'), 403);
             $user = User::query()->lockForUpdate()->findOrFail($this->assignUserId);
-            $this->guardTarget($user);
+            $this->guardTarget($user, $actor);
             abort_unless($user->is_active && ! $user->isSsoPending(), 422);
             $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
             $count = 0;
             // Scope both sides of the delta before taking row locks, including deselections.
-            $this->assignableDevices()
+            $this->assignableDevices($actor)
                 ->where(fn ($q) => $q->whereIn('id', array_keys($wanted))->orWhere('user_id', $user->id))
                 ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $wanted, $user, &$count) {
+                    // The visibility query cannot lock owners inside its subquery.
+                    // Recheck their current privileges under locks before transfer.
+                    $owners = $actor->is_admin ? null : User::query()
+                        ->whereKey($devices->pluck('user_id')->filter()->unique()->all())
+                        ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
                     foreach ($devices as $device) {
+                        if ($owners !== null && $device->user_id !== null) {
+                            $owner = $owners->get($device->user_id);
+                            if (! $owner || $owner->is_admin || $owner->role_id !== null) {
+                                continue;
+                            }
+                        }
                         $to = isset($wanted[$device->id]) ? $user->id : null;
                         $count += (int) ($to !== null);
                         DeviceOwnership::setLocked($device, $to, $actor, 'scoped bulk assignment');
@@ -573,7 +605,7 @@ class UserList extends Component
         // Candidate devices for the assign modal (filtered by its own search).
         $assignDevices = collect();
         if ($this->showAssignModal) {
-            $assignDevices = $this->assignableDevices()
+            $assignDevices = $this->assignableDevices(auth()->user())
                 ->when($this->assignSearch !== '', function ($q) {
                     $s = '%'.$this->assignSearch.'%';
                     $q->where(fn ($q) => $q->where('rustdesk_id', 'like', $s)

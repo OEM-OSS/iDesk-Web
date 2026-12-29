@@ -3,6 +3,7 @@
 use App\Livewire\UserList;
 use App\Models\ConsoleAudit;
 use App\Models\LoginLog;
+use App\Models\PasswordReset;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserGroup;
@@ -133,6 +134,57 @@ function callbackWith(array $query = [], array $session = []): TestResponse
 }
 
 // --- Login page surface ----------------------------------------------------
+
+it('merges UserInfo only when the subject matches the verified ID token exactly', function () {
+    configureOidc();
+    fakeProvider([], ['sub' => 'subject-abc-123', 'nickname' => 'verified', 'name' => 'unsigned']);
+    $result = app(OidcService::class)->exchangeCode('code', route('login.oidc.callback'), 'verifier', 'test-nonce');
+    expect($result['claims']['nickname'])->toBe('verified')
+        ->and($result['claims']['name'])->toBe('Sso User');
+});
+
+it('rejects a populated UserInfo response with a missing or different subject', function (array $info) {
+    configureOidc();
+    fakeProvider([], $info);
+    expect(fn () => app(OidcService::class)->exchangeCode('code', route('login.oidc.callback'), 'verifier', 'test-nonce'))
+        ->toThrow(OidcException::class, __('messages.idp_no_user'));
+})->with([
+    [['email' => 'unbound@example.com']],
+    [['sub' => 'Subject-abc-123', 'nickname' => 'other']],
+    [['sub' => 123]],
+]);
+
+it('denies a competing unique claim without partial links, provisioning or reset loss', function (string $phase) {
+    configureOidc(['oidc_new_user_policy' => 'active']);
+    $winner = User::factory()->create(['username' => 'winner', 'email' => 'winner@example.com']);
+    $target = null;
+    if ($phase !== 'provision') {
+        $target = User::factory()->create(['email' => 'local@example.com']);
+        if ($phase === 'sync') {
+            $target->forceFill(['oidc_iss' => OIDC_ISSUER, 'oidc_sub' => 'subject'])->save();
+        }
+        [, $reset] = PasswordReset::issue($target);
+    }
+    // Mimic the winner of the unique key immediately before the write on
+    // all three databases, after the resolver's existence checks completed.
+    User::saving(function (User $writing) use ($winner) {
+        if ($writing->oidc_sub === 'subject') {
+            $writing->username = $winner->username;
+        }
+    });
+    $result = app(OidcUserResolver::class)->resolve([
+        'iss' => OIDC_ISSUER, 'sub' => 'subject', 'email_verified' => true,
+        'email' => $phase === 'link' ? 'local@example.com' : 'new@example.com',
+    ]);
+    expect($result['status'])->toBe('denied')->and($result['user'])->toBeNull()
+        ->and(User::count())->toBe($target ? 2 : 1)
+        ->and($winner->fresh()->oidc_sub)->toBeNull();
+    if ($target) {
+        expect($target->fresh()->oidc_sub)->toBe($phase === 'sync' ? 'subject' : null)
+            ->and($target->fresh()->email)->toBe('local@example.com')
+            ->and(PasswordReset::findValid($reset))->not->toBeNull();
+    }
+})->with(['link', 'provision', 'sync']);
 
 it('shows no SSO button when single sign-on is off', function () {
     $this->get(route('login'))

@@ -489,11 +489,56 @@ it('leaves a grant it cannot see in place when a delegated user-manager saves', 
 
 // --------------------------------------------- assign devices (ownership) ---
 
+it('requires device management in addition to user management for both assignment actions', function () {
+    $manager = userWithRole(['user' => 'rw', 'device' => 'r']);
+    $target = rolelessUser();
+    Livewire::actingAs($manager)->test(UserList::class)
+        ->assertDontSee('openAssign(')->call('openAssign', $target->id)->assertForbidden();
+    Livewire::actingAs($manager)->test(UserList::class)->call('saveAssign')->assertForbidden();
+});
+
+it('rechecks device permissions after opening the assignment modal', function () {
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
+    $group = DeviceGroup::create(['name' => 'Visible']);
+    $manager->deviceGroups()->attach($group);
+    $device = roleDevice($group);
+    $target = rolelessUser();
+    $component = Livewire::actingAs($manager)->test(UserList::class)
+        ->call('openAssign', $target->id)->set('assignDeviceIds', [$device->id]);
+    $manager->fresh()->role->update(['permissions' => ['user' => 'rw', 'device' => 'r']]);
+    $component->call('saveAssign')->assertForbidden();
+    expect($device->fresh()->user_id)->toBeNull();
+});
+
+it('filters privileged owners from both the picker and forged assignments even in visible groups', function () {
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
+    $group = DeviceGroup::create(['name' => 'Visible']);
+    $manager->deviceGroups()->attach($group);
+    $target = rolelessUser();
+    $admin = roleAdmin();
+    $operator = userWithRole(['device' => 'r'], 'Operator');
+    $a = roleDevice($group, $admin);
+    $b = roleDevice($group, $operator);
+    $c = roleDevice($group, rolelessUser());
+    $d = roleDevice($group, rolelessUser());
+    $component = Livewire::actingAs($manager)->test(UserList::class)
+        ->call('openAssign', $target->id)
+        ->assertDontSee('id="ul-ad-'.$a->id.'"', false)->assertDontSee('id="ul-ad-'.$b->id.'"', false)
+        ->assertSee('id="ul-ad-'.$c->id.'"', false);
+    $d->update(['user_id' => $admin->id]);
+    $component->set('assignDeviceIds', [$a->id, $b->id, $c->id, $d->id])
+        ->call('saveAssign')->assertHasNoErrors();
+    expect($a->fresh()->user_id)->toBe($admin->id)
+        ->and($b->fresh()->user_id)->toBe($operator->id)
+        ->and($c->fresh()->user_id)->toBe($target->id)
+        ->and($d->fresh()->user_id)->toBe($admin->id);
+});
+
 it('never shows a delegated user-manager a device outside their scope in the assign modal', function () {
     $finance = DeviceGroup::create(['name' => 'Finance']);
     $hidden = roleDevice($finance);
 
-    $manager = userWithRole(['user' => 'rw']);
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
     $victim = rolelessUser();
 
     expect(Device::visibleTo($manager)->count())->toBe(0);
@@ -509,7 +554,7 @@ it('never lets a delegated user-manager re-own a device they cannot see', functi
     $finance = DeviceGroup::create(['name' => 'Finance']);
     $hidden = roleDevice($finance);
 
-    $manager = userWithRole(['user' => 'rw']);
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
     $victim = rolelessUser(); // an account whose password the manager can set
 
     Livewire::actingAs($manager)
@@ -531,7 +576,7 @@ it('never orphans a device the delegated user-manager cannot see', function () {
     $ours = DeviceGroup::create(['name' => 'Ours']);
     $mine = roleDevice($ours, $victim);
 
-    $manager = userWithRole(['user' => 'rw']);
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
     $manager->deviceGroups()->sync([$ours->id]);
 
     Livewire::actingAs($manager)
@@ -558,6 +603,57 @@ it('still lets an administrator assign any device', function () {
 });
 
 // ---------------------------------------------------- invitations (D1+D4) ---
+
+it('shows email setup links only to a super-admin, even for a delegated settings writer', function (bool $admin) {
+    $actor = $admin ? roleAdmin() : userWithRole(['setting' => 'rw', 'user' => 'rw']);
+    $this->actingAs($actor);
+    $overview = $this->get(route('overview'))->assertOk();
+    $settings = Livewire::test(SettingsPage::class)->set('tab', 'security');
+    $invitations = Livewire::test(InvitationManager::class);
+    if ($admin) {
+        $overview->assertSee(route('settings', ['tab' => 'email']));
+        $settings->assertSee(__('settings.configure_and_enable_mail_relay'));
+        $invitations->assertSee(route('settings').'?tab=email');
+    } else {
+        $overview->assertDontSee(route('settings', ['tab' => 'email']));
+        $settings->assertDontSee(__('settings.configure_and_enable_mail_relay'));
+        $invitations->assertDontSee(route('settings').'?tab=email');
+    }
+})->with([true, false]);
+
+it('checks every grant at the instant a delegate approves a pending SSO account', function (string $grant) {
+    $actor = userWithRole(['user' => 'rw', 'address_book' => 'rw']);
+    $target = rolelessUser();
+    $target->forceFill(['oidc_status' => 'pending'])->save();
+    $component = Livewire::actingAs($actor)->test(UserList::class);
+    if ($grant === 'book') {
+        $group = UserGroup::create(['name' => 'Restricted']);
+        $book = AddressBook::create(['name' => 'Private team', 'owner_user_id' => roleAdmin()->id]);
+        $book->rules()->create([
+            'subject_type' => 'group', 'subject_id' => $group->id, 'permission' => AddressBookRule::PERM_READ,
+        ]);
+        $target->groups()->attach($group);
+    } else {
+        $group = DeviceGroup::create(['name' => 'Restricted']);
+        $target->deviceGroups()->attach($group);
+    }
+    $component->call('approveSso', $target->id)->assertForbidden();
+    expect($target->fresh()->isSsoPending())->toBeTrue()
+        ->and(ConsoleAudit::where('action', 'user.approve')->exists())->toBeFalse();
+})->with(['book', 'folder']);
+
+it('lets a delegate approve an SSO account in their own grant scope once', function () {
+    $actor = userWithRole(['user' => 'rw']);
+    $target = rolelessUser();
+    $target->forceFill(['oidc_status' => 'pending'])->save();
+    $group = DeviceGroup::create(['name' => 'Visible']);
+    $target->deviceGroups()->attach($group);
+    $actor->deviceGroups()->attach($group);
+    Livewire::actingAs($actor)->test(UserList::class)
+        ->call('approveSso', $target->id)->call('approveSso', $target->id)->assertHasNoErrors();
+    expect($target->fresh()->oidc_status)->toBe('active')
+        ->and(ConsoleAudit::where('action', 'user.approve')->count())->toBe(1);
+});
 
 it('never lets a delegated user-manager resend or revoke an administrator invitation', function () {
     // resend() re-mints the token and prints the accept URL on the actor's own

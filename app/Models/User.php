@@ -262,6 +262,12 @@ class User extends Authenticatable
         return $this->oidc_sub !== null && $this->oidc_sub !== '';
     }
 
+    /** Called in the same transaction as the credential or mailbox change. */
+    public function discardUnusedPasswordResets(): void
+    {
+        PasswordReset::where('user_id', $this->id)->whereNull('used_at')->delete();
+    }
+
     /**
      * End every way this account is currently authenticated.
      *
@@ -273,6 +279,7 @@ class User extends Authenticatable
     {
         return DB::transaction(function () {
             $this->revokeBrowserSessions();
+            $this->discardUnusedPasswordResets();
             $clients = $this->clientTokens()->delete();
             $api = $this->apiTokens()->delete();
             $links = DeviceShare::where('user_id', $this->id);

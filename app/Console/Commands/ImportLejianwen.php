@@ -177,7 +177,7 @@ class ImportLejianwen extends Command
 
             $email = trim((string) $row->email) ?: null;
 
-            $user = User::query()->firstOrNew(['username' => $username]);
+            $user = User::query()->lockForUpdate()->firstOrNew(['username' => $username]);
             // Source addresses need not be unique. Keep the existing owner
             // even when the source differs only in case on SQLite.
             if ($email !== null && User::emailTaken($email, $user->id)) {
@@ -199,6 +199,8 @@ class ImportLejianwen extends Command
             if ($isNew) {
                 // Placeholder; the real hash is written verbatim below.
                 $user->password = Str::random(40);
+            } elseif ($user->isDirty('email')) {
+                $user->discardUnusedPasswordResets();
             }
 
             $user->save();

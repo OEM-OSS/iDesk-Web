@@ -7,6 +7,7 @@ use App\Contracts\IdServerConsole;
 use App\Contracts\RelayConsole;
 use App\Contracts\TcpProbe;
 use App\Http\Middleware\RequireEmailAddress;
+use App\Http\Middleware\RequireMailHealthy;
 use App\Http\Middleware\RequireTwoFactor;
 use App\Models\AlarmLog;
 use App\Models\ApiToken;
@@ -77,6 +78,7 @@ class AppServiceProvider extends ServiceProvider
         Livewire::addPersistentMiddleware([
             RequireTwoFactor::class,
             RequireEmailAddress::class,
+            RequireMailHealthy::class,
         ]);
 
         // Includes SSO, invitation, second factor and remember-me logins.

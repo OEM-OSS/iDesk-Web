@@ -117,7 +117,22 @@ class PasswordResetController extends Controller
     /** Send the link. Failures are logged, never surfaced (see NEUTRAL). */
     private function dispatchLink(User $user, Request $request): void
     {
-        [$reset, $plain] = PasswordReset::issue($user, $request->ip());
+        // Serialize issuance with email changes and revocation. A lookup that
+        // saw the old mailbox must never mint a link after that mailbox changed.
+        $issued = DB::transaction(function () use ($user, $request) {
+            $current = User::query()->lockForUpdate()->find($user->id);
+            if (! $current || ! $this->mayReset($current) || $current->email !== $user->email
+                || $current->browser_session_version !== $user->browser_session_version
+                || User::emailTaken($current->email, $current->id)) {
+                return null;
+            }
+
+            return PasswordReset::issue($current, $request->ip());
+        }, 3);
+        if (! $issued) {
+            return;
+        }
+        [$reset, $plain] = $issued;
 
         try {
             $this->mail->apply();
