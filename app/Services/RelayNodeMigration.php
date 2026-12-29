@@ -35,6 +35,9 @@ class RelayNodeMigration
     {
         DB::transaction(function () use ($restoring) {
             $first = ! $this->pool->lock();
+            if ($first || ! Setting::get('relay_runtime_epoch')) {
+                Setting::put('relay_runtime_epoch', (string) \Illuminate\Support\Str::uuid());
+            }
             $embedded = (bool) config('idesk.embedded_hbbr');
             $id = (bool) config('idesk.embedded_hbbs');
             $deployment = implode(':', [(int) $id, (int) $embedded, RelayNodeManager::fingerprint()]);
@@ -111,7 +114,9 @@ class RelayNodeMigration
                 if (! is_string($entry['address'] ?? null) || ! is_string($entry['geo'] ?? '')) {
                     throw new InvalidArgumentException();
                 }
-                [$host, $port] = RelayAddress::parse($entry['address']);
+                [$host, $port] = $source === 'environment'
+                    ? $this->environment()
+                    : RelayAddress::parse($entry['address']);
             } catch (InvalidArgumentException) {
                 $this->review('invalid-address');
 
@@ -142,7 +147,7 @@ class RelayNodeMigration
             $address = RelayAddress::format($host, (int) config('idesk.hbbr_port'));
         }
 
-        return RelayAddress::parse($address);
+        return RelayAddress::parse($address, (int) config('idesk.hbbr_port', 21117));
     }
 
     private function followEnvironment(): bool

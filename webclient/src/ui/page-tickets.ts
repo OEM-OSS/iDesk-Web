@@ -16,6 +16,7 @@ function admission(cfg: RdGlobalConfig, body: Record<string, unknown>): Admissio
   if (typeof signalToken !== 'string') return null;
   const version = body.relay_candidate_version;
   if (typeof version === 'number' && version > 0) {
+    if (relayPoolVersion != null && relayPoolVersion !== version) return 'unavailable';
     const rows = trustedMap(body.relay_candidates, version);
     if (!rows.length) return 'unavailable';
     const first = rows.find(row => row.uid === relayNodeUid) ?? rows[0];
@@ -44,6 +45,7 @@ function admission(cfg: RdGlobalConfig, body: Record<string, unknown>): Admissio
 /** One page owns all of its connections, including side panels and retries. */
 export class PageTickets {
   private readonly probes = new RelayProbes();
+  private latest?: Pick<SessionTicket, 'relayCandidates' | 'relayCandidateVersion'>;
   private pending?: Promise<Admission>;
   private timer?: ReturnType<typeof setInterval>;
   private expiryTimer?: ReturnType<typeof setTimeout>;
@@ -54,7 +56,13 @@ export class PageTickets {
   constructor(private readonly cfg: RdGlobalConfig, private readonly onEnded: () => void) {
     // Never copy a render-time ticket into a reconnect or a separate panel.
     delete cfg.signalToken;
-    this.probes.update(trustedMap(cfg.relayCandidates, cfg.relayCandidateVersion), cfg.relayCandidateVersion ?? 0);
+    if (cfg.relayPoolVersion == null || cfg.relayPoolVersion === cfg.relayCandidateVersion) {
+      this.latest = {
+        relayCandidates: trustedMap(cfg.relayCandidates, cfg.relayCandidateVersion),
+        relayCandidateVersion: cfg.relayCandidateVersion,
+      };
+      this.resumeProbes();
+    }
     document.addEventListener('visibilitychange', this.visibilityChanged);
     const share = cfg.share;
     if (share) {
@@ -67,8 +75,17 @@ export class PageTickets {
 
   private readonly visibilityChanged = (): void => {
     if (document.hidden) this.probes.stop();
-    else if (this.cfg.share) void this.refresh();
+    else if (!this.ended) {
+      this.resumeProbes();
+      if (this.cfg.share) void this.refresh();
+    }
   };
+
+  private resumeProbes(): void {
+    if (this.latest?.relayCandidates) {
+      this.probes.update(this.latest.relayCandidates, this.latest.relayCandidateVersion ?? 0);
+    }
+  }
 
   private readonly pageHidden = (): void => {
     const share = this.cfg.share;
@@ -148,9 +165,11 @@ export class PageTickets {
       // An empty string is valid on standalone installations with no console link.
       const ticket = admission(this.cfg, body);
       if (ticket && ticket !== 'unavailable' && ticket.relayCandidates) {
+        this.latest = { relayCandidates: ticket.relayCandidates, relayCandidateVersion: ticket.relayCandidateVersion };
         ticket.relaySamples = this.probes.update(ticket.relayCandidates, ticket.relayCandidateVersion!);
         ticket.relaySamplesAt = Date.now();
       } else {
+        this.latest = undefined;
         this.probes.stop();
       }
       return ticket;
@@ -169,6 +188,11 @@ type Failure = (detail?: string) => void;
 export class RelayAttempt {
   private retried = false;
   private readonly failed = new Set<string>();
+
+  connected(): void {
+    this.failed.clear();
+    this.retried = false;
+  }
 
   onMismatch(tickets: PageTickets | undefined, current: () => boolean, fail: Failure) {
     return async (worker: Worker, failedUid?: string): Promise<void> => {
@@ -206,6 +230,11 @@ export function withTicket(
       if (tickets.ended || !current()) return;
       if (ticket === null) return unavailable();
       if (ticket === 'unavailable') return unavailable(tl('relay_unavailable'));
+      delete config.excludedRelays;
+      delete config.relayCandidates;
+      delete config.relayCandidateVersion;
+      delete config.relaySamples;
+      delete config.relaySamplesAt;
       Object.assign(config, ticket);
       connect();
     });

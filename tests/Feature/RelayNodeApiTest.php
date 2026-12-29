@@ -131,3 +131,25 @@ it('pins the first response through drain and rejects a changed controller until
     $this->postJson($url, $body, $auth)->assertOk();
     expect($this->node->refresh()->key_fingerprint)->toBe($new);
 });
+
+it('closes only prior boots and merges late totals without resurrecting old sessions', function () {
+    $register = '/api/relay-node/register';
+    $report = '/api/relay-node/relay-sessions';
+    $old = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $new = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $session = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 90];
+    $this->postJson($register, $this->registration, $old)->assertOk();
+    $this->postJson($report, ['sessions' => [$session]], $old)->assertOk();
+    $this->postJson($register, $this->registration, $old)->assertOk();
+    expect(RelaySession::sole()->ended_at)->toBeNull();
+    $other = RelaySession::create(['uuid' => (string) Str::uuid(), 'rustdesk_id' => '7654321']);
+    $this->postJson($register, $this->registration, $new)->assertOk();
+    $row = RelaySession::where('uuid', $session['uuid'])->sole();
+    expect($row->ended_at)->not->toBeNull()->and($other->refresh()->ended_at)->toBeNull();
+    $this->postJson($report, ['sessions' => [
+        ['bytes' => 900] + $session, ['uuid' => (string) Str::uuid()] + $session,
+    ]], $old)->assertOk();
+    expect($row->refresh()->bytes)->toBe(900)->and(RelaySession::whereNull('ended_at')->count())->toBe(1);
+    $this->postJson($report, ['sessions' => [['uuid' => (string) Str::uuid()] + $session]], $new)->assertOk();
+    expect(RelaySession::whereNull('ended_at')->count())->toBe(2);
+});

@@ -101,7 +101,7 @@ return [
     'help_compose' => 'Run Token file setup on the relay host first. Save this as :path/compose.yaml and run docker compose up -d in that directory.',
     'help_panel' => 'Run Token file setup on the relay host first. Create a 1Panel stack named :project and paste the configuration below. The token and data are mounted from :path.',
     'help_token' => 'Run on the relay host to write :path/node_token. After rotating the token, recreate the container and keep the existing data directory.',
-    'help_wss' => 'Create a reverse proxy on the HTTPS site in 1Panel. Open Source on the right, replace the contents with the configuration below and save.',
+    'help_wss' => 'Create a reverse proxy on the HTTPS site in 1Panel. Open Source on the right, replace the contents with the configuration below and save. To use X-Forwarded-For, append --trusted-proxies and only the actual proxy source CIDRs to the hbbr command. Keep direct public access to the WebSocket listener blocked.',
     'wss_bridge' => 'If OpenResty uses a container bridge and returns 502, join the relay container to 1panel-network. In proxy_pass, replace 127.0.0.1 with the relay container name and use container port :port.',
     'wss_ip' => 'If you use an IP address and an IP SSL certificate, set this IP site as the default site in the advanced website settings in 1Panel.',
     'wss_setup' => 'This node has no browser WSS URL yet. The template uses /ws/relay. After configuring HTTPS, edit the node and enter wss://.../ws/relay with your domain or IP in place of the dots.',

@@ -56,6 +56,11 @@ class RelayWssProbe
         }
 
         $count = $targets->count();
+        // The scheduler grants one bounded sweep per minute. Remember the
+        // previous observation even when every node takes its whole budget.
+        $perSweep = max(1, intdiv(self::ROUND_MS, self::NODE_MS));
+        $roundSeconds = (int) ceil($count / $perSweep) * 60;
+        $ttl = max(self::TTL, 2 * $roundSeconds);
         for ($offset = 0; $offset < $count; $offset++) {
             $index = ($start + $offset) % $count;
             if ($this->nowMs() >= $end) {
@@ -88,7 +93,7 @@ class RelayWssProbe
             if (($entry['ok'] ?? null) === $ok) {
                 $status = $ok ? 'ok' : 'down';
             }
-            $cache->put($key, compact('ok', 'at', 'status'), self::TTL);
+            $cache->put($key, compact('ok', 'at', 'status'), $ttl);
         }
     }
 

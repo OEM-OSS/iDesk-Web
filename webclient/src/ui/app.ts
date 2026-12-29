@@ -3246,6 +3246,7 @@ export class RdApp {
     switch (ev.t) {
       case 'state':
         if (ev.state === 'streaming') {
+          this.relayAttempt.connected();
           this.desktopLogin();
         } else if (this.restartFlow && ev.peerInitiated) {
           this.clearRestartFlow();

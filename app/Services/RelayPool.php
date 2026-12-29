@@ -181,6 +181,16 @@ class RelayPool
         }
     }
 
+    public function browserSnapshot(): array
+    {
+        return DB::transaction(function () {
+            // Establish the version lock before any non-locking snapshot read.
+            Setting::query()->whereKey(self::VERSION)->sharedLock()->value('value');
+
+            return [$this->candidates(true), $this->webRoute()];
+        }, 3);
+    }
+
     /** No service addresses, tokens or probe overrides leave the control plane. */
     public function candidates(bool $browser = false): array
     {

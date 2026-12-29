@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\RelayNode;
+use App\Models\RelaySession;
 use App\Services\RelayNodeManager;
 use App\Services\RelayPool;
 use App\Services\RelayRuntime;
@@ -49,6 +50,12 @@ class RelayNodeController extends Controller
         if ($boot !== null || $request->header('X-IDesk-Heartbeat-Capability') === '1') {
             abort_unless(is_string($boot) && Str::isUuid($boot)
                 && $boot !== '00000000-0000-0000-0000-000000000000', 422);
+        }
+        // Registration and reports serialize on this node. All still-open
+        // rows predate the new boot. A retry of the same boot leaves them alone.
+        if ($boot !== null && $boot !== $credential->boot_id) {
+            RelaySession::where('relay_node_id', $node->id)->whereNull('ended_at')
+                ->update(['ended_at' => now()]);
         }
         $credential->instance_uid = $instance;
         $credential->boot_id = $boot;

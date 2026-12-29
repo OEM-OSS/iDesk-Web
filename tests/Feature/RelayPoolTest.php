@@ -230,3 +230,38 @@ it('rejects WSS aliases on save and isolates legacy duplicates and invalid endpo
     expect(array_column($this->pool->candidates(true)['nodes'], 'uid'))->toBe([$a->node_uid, $d->node_uid])
         ->and($this->pool->candidates()['nodes'])->toHaveCount(4);
 });
+
+it('assigns a stable runtime epoch and imports one local node with the actual listener port', function () {
+    config(['idesk.embedded_hbbr' => true, 'idesk.hbbr_port' => 32117, 'idesk.relay_server' => 'edge.example']);
+    $this->migration->migrate();
+    $epoch = Setting::get('relay_runtime_epoch');
+    expect(Str::isUuid($epoch))->toBeTrue()
+        ->and(RelayNode::sole()->endpoint())->toBe('edge.example:32117');
+    $this->migration->migrate();
+    expect(Setting::get('relay_runtime_epoch'))->toBe($epoch);
+});
+
+it('reads candidates and the default route under one outer snapshot', function () {
+    $level = \Illuminate\Support\Facades\DB::transactionLevel();
+    $pool = new class extends RelayPool
+    {
+        public array $levels = [];
+
+        public function candidates(bool $browser = false): array
+        {
+            $this->levels[] = [$browser, \Illuminate\Support\Facades\DB::transactionLevel()];
+
+            return ['pool_version' => 44, 'nodes' => []];
+        }
+
+        public function webRoute(): ?array
+        {
+            $this->levels[] = [true, \Illuminate\Support\Facades\DB::transactionLevel()];
+
+            return ['relay_pool_version' => 44];
+        }
+    };
+    [$candidates, $route] = $pool->browserSnapshot();
+    expect($pool->levels)->toBe([[true, $level + 1], [true, $level + 1]])
+        ->and($route['relay_pool_version'])->toBe($candidates['pool_version']);
+});

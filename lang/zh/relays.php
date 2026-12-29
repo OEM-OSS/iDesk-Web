@@ -101,7 +101,7 @@ return [
     'help_compose' => '先在中继主机执行「Token 文件初始化」。将编排保存至 :path/compose.yaml，在该目录运行 docker compose up -d。',
     'help_panel' => '先在中继主机执行「Token 文件初始化」。在 1Panel 新建编排，项目名填写 :project，粘贴下方配置。令牌和数据从 :path 挂载。',
     'help_token' => '在中继主机执行，将令牌写入 :path/node_token。更新令牌后请重建容器，保留原数据目录。',
-    'help_wss' => '在 1Panel 的 HTTPS 站点创建反向代理，点击右侧「源文」，用下方配置替换原文并保存。',
+    'help_wss' => '在 1Panel 的 HTTPS 站点创建反向代理，点击右侧「源文」，用下方配置替换原文并保存。如需使用 X-Forwarded-For，请在 hbbr 命令中追加 --trusted-proxies 和实际代理来源的精确 CIDR，并限制外部直连 WebSocket 监听端口。',
     'wss_bridge' => '若 OpenResty 使用容器桥接网络并返回 502，将中继容器加入 1panel-network。把 proxy_pass 中的 127.0.0.1 改为中继容器名，端口改为容器内的 :port。',
     'wss_ip' => '若直接使用 IP 和 IP SSL 证书，请在 1Panel 网站高级设置中将该 IP 站点设为「默认站点」。',
     'wss_setup' => '节点尚未填写网页 WSS 入口，模板默认使用 /ws/relay。配好 HTTPS 后请回到节点编辑页，填写 wss://.../ws/relay，将省略号换成实际域名或 IP。',
