@@ -23,7 +23,9 @@ it('creates a token, shows the plaintext once, and audits it', function () {
         ->call('save')
         ->assertHasNoErrors();
 
-    $plain = $component->get('plaintext');
+    $plain = $component->viewData('plaintext');
+    expect(get_object_vars($component->instance()))->not->toHaveKey('plaintext');
+    $component->assertSee($plain)->call('$refresh')->assertDontSee($plain);
     expect($plain)->toStartWith('idk_')->toHaveLength(44);
 
     $token = ApiToken::first();
@@ -98,4 +100,23 @@ it('forbids a non-admin from the API token manager', function () {
     \Livewire\Livewire::actingAs(\App\Models\User::factory()->create())
         ->test(\App\Livewire\ApiTokenManager::class)
         ->assertForbidden();
+});
+
+it('scopes token lists, revocation, book choices and add-only grants to the delegate', function () {
+    $role = \App\Models\Role::create(['name' => 'Delegate', 'permissions' => ['address_book' => 'rw', 'token' => 'rw']]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    $admin = tokenAdmin();
+    $own = \App\Models\AddressBook::create(['name' => 'Visible', 'owner_user_id' => $user->id]);
+    $other = \App\Models\AddressBook::create(['name' => 'Hidden', 'owner_user_id' => $admin->id]);
+    [$foreign] = ApiToken::issue($admin, 'Other automation', ['address_book' => 'rw']);
+    [$mine] = ApiToken::issue($user, 'Mine', [], null, [$own->id, $other->id]);
+    $ui = Livewire::actingAs($user)->test(ApiTokenManager::class)->call('create');
+    expect($mine->address_book_add)->toBe([$own->id])
+        ->and($ui->viewData('tokens')->pluck('id')->all())->toBe([$mine->id])
+        ->and($ui->viewData('sharedBooks')->pluck('id')->all())->toBe([$own->id]);
+    $ui->call('revoke', $foreign->id);
+    expect(ApiToken::find($foreign->id))->not->toBeNull()
+        ->and(ConsoleAudit::where('action', 'api-token.revoke')->count())->toBe(0);
+    $ui->call('revoke', $mine->id);
+    expect(ApiToken::find($mine->id))->toBeNull();
 });

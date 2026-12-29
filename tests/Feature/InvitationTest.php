@@ -91,7 +91,10 @@ it('surfaces the accept link even when no email could be sent', function () {
         ->assertHasNoErrors()
         ->assertSet('mailSent', false);
 
-    expect($component->get('inviteUrl'))->toContain('/invite/inv_');
+    $link = $component->viewData('inviteUrl');
+    expect($link)->toContain('/invite/inv_')
+        ->and(get_object_vars($component->instance()))->not->toHaveKey('inviteUrl');
+    $component->assertSee($link)->call('$refresh')->assertDontSee($link);
     Mail::assertNothingSent();
 });
 

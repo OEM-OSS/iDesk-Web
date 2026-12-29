@@ -516,3 +516,12 @@ it('drops OS and user from the Device cell once their own columns are shown', fu
         ->assertSee('Windows 11 Pro')
         ->assertSee('reception');
 });
+
+it('updates the select-all key and pauses polling during edits', function () {
+    actingAdmin();
+    $device = makeDevice();
+    Livewire::test(DeviceList::class)->assertSeeHtml('wire:key="devices-selectPage"')
+        ->call('selectPage')->assertSeeHtml('wire:key="devices-clearSelection"')
+        ->call('edit', $device->id)->assertDontSeeHtml('wire:poll.15s')
+        ->call('closeModal')->assertSeeHtml('wire:poll.15s');
+});

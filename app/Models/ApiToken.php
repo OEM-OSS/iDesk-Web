@@ -123,7 +123,7 @@ class ApiToken extends Model
             return [];
         }
 
-        return AddressBook::query()->where('is_personal', false)
+        return AddressBook::query()->visibleTo($creator)->where('is_personal', false)
             ->whereIn('id', array_map('intval', $ids))->orderBy('id')->pluck('id')->all();
     }
 

@@ -25,14 +25,16 @@ const SHARE_SECRET = 'share-test-secret';
 /** A share for $this->device, made through the console, and its link token. */
 function makeShare(User $user, Device $device, string $duration = '1h', int $viewers = 1): array
 {
-    $link = Livewire::actingAs($user)->test(DeviceShares::class, ['deviceId' => $device->id])
+    $component = Livewire::actingAs($user)->test(DeviceShares::class, ['deviceId' => $device->id])
         ->call('startCreate')
         ->set('label', 'Support call')
         ->set('duration', $duration)
         ->set('maxViewers', $viewers)
         ->call('create')
         ->assertHasNoErrors()
-        ->get('newLink');
+        ->assertDontSeeHtml('wire:poll.10s');
+    $link = $component->viewData('newLink');
+    expect(get_object_vars($component->instance()))->not->toHaveKey('newLink');
     app('auth')->forgetGuards();
 
     return [DeviceShare::latest('id')->firstOrFail(), substr($link, strpos($link, '#') + 1)];
@@ -294,3 +296,13 @@ it('rechecks an already loaded link inside the slot lock', function (string $fie
     expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
         ->and($stale->sessions()->count())->toBe(0);
 })->with(['revoked_at', 'expires_at']);
+
+it('pauses share polling for creation and the one-time link, resuming after dismissal', function () {
+    $component = Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->assertSeeHtml('wire:poll.10s')
+        ->call('startCreate')->assertDontSeeHtml('wire:poll.10s')
+        ->set('label', 'Help')->call('create')->assertHasNoErrors()
+        ->assertDontSeeHtml('wire:poll.10s');
+    $link = $component->viewData('newLink');
+    $component->assertSee($link)->call('dismissLink')->assertDontSee($link)->assertSeeHtml('wire:poll.10s');
+});

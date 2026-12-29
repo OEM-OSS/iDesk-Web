@@ -1,4 +1,4 @@
-<div wire:poll.15s>
+<div @if (! $columnsOpen && ! $abPickerOpen && ! $groupPickerOpen && $editingId === null && $deleteIds === null) wire:poll.15s @endif>
 
     {{-- Summary chips. Buttons, not badges (issue #26): each one filters the
          list underneath, and the active one is marked. Pending only appears
@@ -215,10 +215,10 @@
                             @php $pageIds = $devices->pluck('id')->map(fn ($i) => (string) $i); @endphp
                             @if ($pageIds->isNotEmpty() && $pageIds->diff($selected)->isEmpty())
                                 <input type="checkbox" class="form-check-input" checked
-                                       wire:click="clearSelection" title="{{ __('devices.clear_selection') }}">
+                                       wire:key="devices-clearSelection" wire:click="clearSelection" title="{{ __('devices.clear_selection') }}">
                             @else
                                 <input type="checkbox" class="form-check-input"
-                                       wire:click="selectPage" title="{{ __('devices.select_every_row_on_this') }}">
+                                       wire:key="devices-selectPage" wire:click="selectPage" title="{{ __('devices.select_every_row_on_this') }}">
                             @endif
                         @endunless
                     </th>

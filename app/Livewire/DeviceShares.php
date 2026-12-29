@@ -34,7 +34,7 @@ class DeviceShares extends Component
     public int $maxViewers = 1;
 
     /** The link just created, shown once. Never stored anywhere else. */
-    public ?string $newLink = null;
+    private ?string $newLink = null;
 
     public function boot(): void
     {
@@ -153,6 +153,7 @@ class DeviceShares extends Component
             ->paginate(20, pageName: 'deviceSharesPage');
 
         return view('livewire.device-shares', [
+            'newLink' => $this->newLink,
             'shares' => $shares,
             'passwordOnly' => $this->passwordOnly($device),
             'canManage' => $this->consoleAllows('device', 'rw') && ! $device->trashed(),

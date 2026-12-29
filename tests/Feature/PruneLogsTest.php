@@ -196,3 +196,17 @@ it('keeps retryable notifications through retention and full clears', function (
     PruneLogs::clearAll();
     expect($table->sole()->next_retry_at)->not->toBeNull();
 });
+
+it('does not load server-wide groups, delivery history or device targets for a settings delegate', function () {
+    $role = Role::create(['name' => 'Operator', 'permissions' => ['setting' => 'r']]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    \App\Models\DeviceGroup::create(['name' => 'Another team']);
+    \App\Models\UserGroup::create(['name' => 'Private']);
+    \App\Models\Device::create(['rustdesk_id' => '654321', 'uuid' => 'hidden']);
+    DB::table('notification_deliveries')->insert(['event' => 'alarm', 'title' => 'Private alert', 'status' => 'sent']);
+    $page = Livewire::actingAs($user)->test(SettingsPage::class);
+    foreach (['userGroups', 'appriseDeviceGroups', 'deviceGroups', 'appriseDevices', 'notificationDeliveries',
+        'notificationDeliveryDevices', 'presenceSnoozeGroups', 'presenceSnoozeDevices'] as $field) {
+        expect($page->viewData($field))->toBeEmpty();
+    }
+});

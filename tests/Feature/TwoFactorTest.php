@@ -71,6 +71,7 @@ it('enrolls a user through the wizard (happy path)', function () {
         ->and($user->recoveryCodes()->count())->toBe(10);
 
     // Recovery codes surfaced once, correct format, and session scrubbed.
+    $component->assertSeeHtml('URL.revokeObjectURL(a.href)');
     expect($component->get('recoveryCodes'))->toHaveCount(10);
     expect($component->get('recoveryCodes')[0])->toMatch('/^[A-Z0-9]{5}-[A-Z0-9]{5}$/');
     expect(session('2fa_setup_secret'))->toBeNull();

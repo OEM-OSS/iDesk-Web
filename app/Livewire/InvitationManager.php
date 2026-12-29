@@ -37,7 +37,7 @@ class InvitationManager extends Component
     public array $device_group_ids = [];
 
     /** Accept URL surfaced once after create/resend (the token is unrecoverable). */
-    public ?string $inviteUrl = null;
+    private ?string $inviteUrl = null;
 
     public string $inviteFor = '';
 
@@ -252,6 +252,7 @@ class InvitationManager extends Component
             ->get();
 
         return view('livewire.invitation-manager', [
+            'inviteUrl' => $this->inviteUrl,
             'invitations' => $invitations,
             // Rows a delegated user-manager may not resend or revoke still show
             // (so "that address already has a pending invitation" makes sense),

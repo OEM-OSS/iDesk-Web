@@ -1,4 +1,4 @@
-<div wire:poll.15s>
+<div @if (! $editingNote && ! $abPickerOpen && $editingId === null && $deleteIds === null) wire:poll.15s @endif>
     {{-- Header: who this is and how to reach it. --}}
     <div class="card">
         <div class="card-body d-flex flex-wrap align-items-center gap-3">

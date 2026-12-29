@@ -442,7 +442,7 @@
                                     <div class="form-text">{{ __('address_books.default_password_help') }}</div>
                                     @if ($bookPasswordSet)
                                         <div class="form-check mt-2">
-                                            <input class="form-check-input" type="checkbox" id="ab-book-password-clear" wire:model="bookPasswordClear">
+                                            <input class="form-check-input" type="checkbox" id="ab-book-password-clear" wire:model.live="bookPasswordClear">
                                             <label class="form-check-label" for="ab-book-password-clear">{{ __('address_books.remove_default_password') }}</label>
                                         </div>
                                     @endif
