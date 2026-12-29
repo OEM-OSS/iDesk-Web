@@ -428,7 +428,8 @@ class BackupManager extends Component
 
     public function render()
     {
-        $canManage = $this->consoleAllows('setting', 'rw');
+        $canManage = (bool) auth()->user()?->is_admin;
+        abort_unless($canManage, 403);
 
         $list = [];
         $directoryError = null;

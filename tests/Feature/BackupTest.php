@@ -1775,7 +1775,8 @@ it('denies backup actions on an already mounted component after demotion', funct
     ];
     foreach ($actions as $method => $args) {
         $admin->update(['is_admin' => true]);
-        $component = Livewire::actingAs($admin)->test(BackupManager::class);
+        $component = Livewire::actingAs($admin)->test(BackupManager::class)
+            ->assertViewHas('canManage', true);
         $admin->update(['is_admin' => false, 'role_id' => $role->id]);
         $component->call($method, ...$args)->assertForbidden();
     }
