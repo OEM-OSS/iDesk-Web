@@ -101,3 +101,98 @@ it('ignores a late conflict decision after cancellation', async () => {
   expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftConfirm' }));
   expect(job.status).toBe('cancelled');
 });
+
+function browsing() {
+  const { panel } = setup();
+  const entry = { name: 'same.txt', kind: 'file', size: 1 };
+  Object.assign(panel, {
+    worker: {}, remotePathValue: '/first', sep: '/', remoteGeneration: 1, remoteLoading: false,
+    remoteEntries: [entry], remoteSel: new Set([0]), localSel: new Set([0]), nextId: 8,
+    promptDialog: vi.fn(), confirmDialog: vi.fn(), renderRemote: vi.fn(),
+    el: { remotePath: {}, btnSend: {}, btnRecv: {}, btnNew: {}, btnRename: {}, btnDelete: {}, btnPickSend: {} },
+  });
+  const listed = (path: string) => panel.onFtDir({ id: 0, path, entries: [entry] });
+  return { panel, listed };
+}
+
+it('pins the full delete path and rejects confirmation during a delayed same-name navigation', () => {
+  const { panel, listed } = browsing();
+  panel.deleteRemote();
+  const [text, confirm] = panel.confirmDialog.mock.calls[0];
+  expect(text).toContain('/first/same.txt');
+  panel.readRemote('/second');
+  for (const control of ['btnNew', 'btnRename', 'btnDelete', 'btnSend', 'btnRecv']) {
+    expect(panel.el[control].disabled).toBe(true);
+  }
+  confirm();
+  listed('/second');
+  confirm();
+  expect(panel.post).toHaveBeenCalledTimes(1);
+  expect(panel.post).toHaveBeenCalledWith(expect.objectContaining({ c: 'ftReadDir', path: '/second' }));
+  panel.remoteSel.add(0);
+  panel.deleteRemote();
+  panel.confirmDialog.mock.calls[1][1]();
+  expect(panel.post).toHaveBeenLastCalledWith(expect.objectContaining({ c: 'ftRemoveFile', path: '/second/same.txt' }));
+});
+
+it('invalidates an edit after leaving and returning to the same folder or replacing the worker', () => {
+  const { panel, listed } = browsing();
+  panel.renameRemote();
+  panel.readRemote('/second');
+  panel.readRemote('/first');
+  listed('/second');
+  expect(panel.el.btnRename.disabled).toBe(true);
+  listed('/first');
+  panel.promptDialog.mock.calls[0][3]('renamed.txt');
+  panel.newRemoteFolder();
+  panel.worker = {};
+  panel.promptDialog.mock.calls[1][3]('subdir');
+  expect(panel.post).toHaveBeenCalledTimes(2);
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftRename' }));
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftCreateDir' }));
+});
+
+it('never starts an upload in a folder entered while scanning the local selection', async () => {
+  const { panel, listed } = browsing();
+  let finish!: (file: object) => void;
+  panel.localEntries = [{ kind: 'file', name: 'same.txt', handle: {
+    getFile: () => new Promise((resolve) => { finish = resolve; }),
+  } }];
+  const transfer = panel.startUpload();
+  listed('/second');
+  finish({ size: 4 });
+  await transfer;
+  expect(panel.post).not.toHaveBeenCalled();
+});
+
+it('preserves both selected roots and reserves equivalent local paths until writes have stopped', async () => {
+  const { panel, job, list } = setup('First', true);
+  const next = (id: number, label: string) => {
+    const other = { ...job, id, label, remoteFiles: undefined, targets: undefined, status: 'starting' };
+    panel.jobs.unshift(other);
+    panel.onFtDir({ id, entries: [{ name: 'sub\\same.txt', size: 4 }] });
+    return other;
+  };
+  list('sub\\same.txt', 4);
+  const second = next(2, 'Second');
+  expect(job.remoteFiles[0].name).toBe('First/sub/same.txt');
+  expect(second.remoteFiles[0].name).toBe('Second/sub/same.txt');
+  expect(next(3, 'FIRST').status).toBe('error');
+  expect(panel.post).toHaveBeenCalledWith({ c: 'ftCancel', id: 3 });
+  panel.cancelJob(job);
+  await job.writeChain;
+  expect(next(4, 'First').status).toBe('running');
+});
+
+it('detects overlapping destinations when the user opens a child directory as a separate handle', async () => {
+  const { panel, job, list } = setup('Parent', true);
+  job.destDir.resolve = vi.fn().mockResolvedValue(['Parent']);
+  list('nested/same.txt');
+  const child = { ...job, id: 2, destDir: {}, label: 'nested', remoteFiles: undefined, targets: undefined };
+  panel.jobs.push(child);
+  panel.onFtDir({ id: 2, entries: [{ name: 'same.txt', size: 1 }] });
+  panel.onFtBlock({ id: 2, fileNum: 0, data: new Uint8Array(1) });
+  await child.writeChain;
+  expect(child.status).toBe('error');
+  expect(panel.createLocalWritable).not.toHaveBeenCalled();
+});

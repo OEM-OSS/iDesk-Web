@@ -61,6 +61,8 @@ return [
     'completed_size' => 'Completed · :size',
     'completed_skipped' => 'Received :size · skipped :count (:skipped)',
     'incomplete_download' => 'File data does not match the transfer manifest.',
+    'remote_folder_changed' => 'The remote folder or connection changed. Select the files again.',
+    'download_target_busy' => 'Another download uses the same destination path.',
     'invalid_file_list' => 'Invalid file name or transfer order.',
     'connect' => 'Connect',
     'connect_device_before_opening_terminal' => 'Connect to the device before opening a terminal',

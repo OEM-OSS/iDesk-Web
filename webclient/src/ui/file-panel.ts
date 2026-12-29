@@ -62,6 +62,17 @@ type LocalEntry = {
 
 type UploadFile = { rel: string; file: File };
 
+type RemoteContext = {
+  worker: Worker;
+  path: string;
+  sep: '\\' | '/';
+  generation: number;
+};
+
+function validLeaf(name: string): boolean {
+  return !!name && name !== '.' && name !== '..' && !/[\\/\0]/.test(name);
+}
+
 type Job = {
   id: number;
   kind: 'download' | 'upload';
@@ -80,6 +91,8 @@ type Job = {
   // download state
   remoteFiles?: FtEntry[];
   directory?: boolean;
+  sourceSep?: RemoteContext['sep'];
+  targets?: Set<string>;
   nextFile?: number;
   fileBytes?: number;
   skippedBytes?: number;
@@ -130,6 +143,10 @@ type Els = {
   remoteEmpty: HTMLElement;
   btnSend: HTMLButtonElement;
   btnRecv: HTMLButtonElement;
+  btnNew: HTMLButtonElement;
+  btnRename: HTMLButtonElement;
+  btnDelete: HTMLButtonElement;
+  btnPickSend: HTMLButtonElement;
   tabJobs: HTMLButtonElement;
   tabLog: HTMLButtonElement;
   jobsWrap: HTMLElement;
@@ -167,6 +184,9 @@ export class FilePanel {
 
   // remote pane
   private remotePathValue = '';
+  private remoteGeneration = 0;
+  private remoteLoading = false;
+  private queuedDirectory?: string;
   private remoteEntries: FtEntry[] = [];
   private remoteSel = new Set<number>();
   private remoteAnchor = -1;
@@ -257,6 +277,15 @@ export class FilePanel {
   private teardown(): void {
     const w = this.worker;
     this.worker = undefined;
+    this.remoteGeneration++;
+    this.remoteLoading = false;
+    this.queuedDirectory = undefined;
+    this.remotePathValue = '';
+    this.remoteEntries = [];
+    this.remoteSel.clear();
+    this.ops.clear();
+    this.el.remotePath.value = '';
+    this.updateButtons();
     if (w) {
       w.onmessage = null;
       w.onerror = null;
@@ -384,6 +413,10 @@ export class FilePanel {
       remoteEmpty: q(m, '#rd-ft-remote-empty'),
       btnSend: q(m, '#rd-ft-send'),
       btnRecv: q(m, '#rd-ft-recv'),
+      btnNew: q(m, '#rd-ft-remote-new'),
+      btnRename: q(m, '#rd-ft-remote-rename'),
+      btnDelete: q(m, '#rd-ft-remote-del'),
+      btnPickSend: q(m, '#rd-ft-local-send'),
       tabJobs: q(m, '#rd-ft-tab-jobs'),
       tabLog: q(m, '#rd-ft-tab-log'),
       jobsWrap: q(m, '#rd-ft-jobs'),
@@ -402,7 +435,7 @@ export class FilePanel {
       void this.refreshLocal();
     });
 
-    q<HTMLButtonElement>(m, '#rd-ft-local-send').addEventListener('click', () => this.pickAndSendFiles());
+    this.el.btnPickSend.addEventListener('click', () => this.pickAndSendFiles());
     if (this.fsMode) {
       q<HTMLButtonElement>(m, '#rd-ft-local-open').addEventListener('click', () => void this.openLocalFolder());
     } else {
@@ -413,9 +446,9 @@ export class FilePanel {
     q<HTMLButtonElement>(m, '#rd-ft-remote-up').addEventListener('click', () => this.remoteUp());
     q<HTMLButtonElement>(m, '#rd-ft-remote-home').addEventListener('click', () => this.readRemote(''));
     q<HTMLButtonElement>(m, '#rd-ft-remote-refresh').addEventListener('click', () => this.readRemote(this.remotePathValue));
-    q<HTMLButtonElement>(m, '#rd-ft-remote-new').addEventListener('click', () => this.newRemoteFolder());
-    q<HTMLButtonElement>(m, '#rd-ft-remote-rename').addEventListener('click', () => this.renameRemote());
-    q<HTMLButtonElement>(m, '#rd-ft-remote-del').addEventListener('click', () => this.deleteRemote());
+    this.el.btnNew.addEventListener('click', () => this.newRemoteFolder());
+    this.el.btnRename.addEventListener('click', () => this.renameRemote());
+    this.el.btnDelete.addEventListener('click', () => this.deleteRemote());
     this.el.remotePath.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.readRemote(this.el.remotePath.value.trim());
     });
@@ -508,6 +541,7 @@ export class FilePanel {
       if (!tr) return;
       const idx = Number(tr.getAttribute('data-idx'));
       if (side === 'remote') {
+        if (this.remoteLoading) return;
         const entry = this.remoteEntries[idx];
         if (!entry) return;
         if (isDirKind(entry.kind)) this.readRemote(joinRemote(this.remotePathValue, entry.name, this.sep));
@@ -530,7 +564,7 @@ export class FilePanel {
           case 'streaming':
             this.setStatus('ok', `${tl('connected')} · ${this.peerLabel}`);
             this.log(tl('file_channel_established', { peer: this.peerLabel }));
-            if (!this.remotePathValue) this.readRemote('');
+            if (!this.remotePathValue && !this.remoteLoading) this.readRemote('');
             break;
           case 'error':
             this.teardown();
@@ -600,9 +634,39 @@ export class FilePanel {
 
   // --- remote pane -----------------------------------------------------------
 
+  private remoteContext(): RemoteContext | undefined {
+    if (!this.worker || this.state !== 'streaming' || this.remoteLoading || !this.remotePathValue) return;
+    return { worker: this.worker, path: this.remotePathValue, sep: this.sep, generation: this.remoteGeneration };
+  }
+
+  private stillCurrent(ctx: RemoteContext): boolean {
+    const current = this.remoteContext();
+    if (current?.worker === ctx.worker && current.generation === ctx.generation && current.path === ctx.path) return true;
+    this.opts.toast(tl('remote_folder_changed'));
+    return false;
+  }
+
   private readRemote(path: string): void {
     if (this.state !== 'streaming') return;
+    this.remoteGeneration++;
+    // Directory listings all have id 0. Keep only the latest queued navigation.
+    if (this.remoteLoading) {
+      this.queuedDirectory = path;
+      return;
+    }
+    this.remoteLoading = true;
+    this.updateButtons();
     this.post({ c: 'ftReadDir', path, includeHidden: this.showHidden });
+  }
+
+  private finishDirectoryRead(): boolean {
+    this.remoteGeneration++;
+    this.remoteLoading = false;
+    const next = this.queuedDirectory;
+    this.queuedDirectory = undefined;
+    if (next === undefined) return true;
+    this.readRemote(next);
+    return false;
   }
 
   private remoteUp(): void {
@@ -620,15 +684,18 @@ export class FilePanel {
         // Native single-file manifests omit the name. Directory entries
         // are relative to the selected directory, even for one child.
         const files = dir.entries.map((entry) => {
-          const name = this.sep === '\\' ? entry.name.replaceAll('\\', '/') : entry.name;
-          return { ...entry, name: job.directory ? name : name || job.label };
+          const name = (job.sourceSep ?? this.sep) === '\\' ? entry.name.replaceAll('\\', '/') : entry.name;
+          return { ...entry, name: job.directory ? job.label + '/' + name : name || job.label };
         });
-        if ((!job.directory && files.length !== 1) || /[\\/]/.test(job.label)
+        if ((!job.directory && files.length !== 1) || !validLeaf(job.label)
           || files.some((e) => (!job.directory && e.name !== job.label)
-            || e.name.split('/').some((p) => !p || p === '.' || p === '..' || /[\\\0]/.test(p))
-            || !Number.isSafeInteger(e.size) || e.size < 0)
-          || new Set(files.map((e) => e.name)).size !== files.length) {
+            || !e.name.split('/').every(validLeaf)
+            || !Number.isSafeInteger(e.size) || e.size < 0)) {
           this.failDownload(job, new Error(tl('invalid_file_list')));
+          return;
+        }
+        if (!this.reserveTargets(job, files)) {
+          this.failDownload(job, new Error(tl('download_target_busy')));
           return;
         }
         job.remoteFiles = files;
@@ -639,6 +706,7 @@ export class FilePanel {
       }
       return;
     }
+    if (!this.finishDirectoryRead()) return;
     if (dir.path) {
       this.sep = dir.path.includes('\\') || /^[a-zA-Z]:/.test(dir.path) ? '\\' : '/';
     }
@@ -688,40 +756,48 @@ export class FilePanel {
   }
 
   private newRemoteFolder(): void {
-    if (this.state !== 'streaming') return;
+    const ctx = this.remoteContext();
+    if (!ctx) return;
     this.promptDialog(tl('new_folder'), tl('folder_name'), '', (name) => {
-      if (!name) return;
+      if (!name || !this.stillCurrent(ctx)) return;
+      if (!validLeaf(name)) return this.opts.toast(tl('invalid_file_list'));
       const id = this.op(tl('create_folder', { name }), true);
-      this.post({ c: 'ftCreateDir', id, path: joinRemote(this.remotePathValue, name, this.sep) });
+      this.post({ c: 'ftCreateDir', id, path: joinRemote(ctx.path, name, ctx.sep) });
     });
   }
 
   private renameRemote(): void {
-    const idx = [...this.remoteSel][0];
-    const entry = idx !== undefined ? this.remoteEntries[idx] : undefined;
-    if (!entry || this.state !== 'streaming') return;
-    this.promptDialog(tl('rename_title', { name: entry.name }), tl('new_name'), entry.name, (name) => {
-      if (!name || name === entry.name) return;
+    const ctx = this.remoteContext();
+    const [index] = this.remoteSel;
+    const entry = this.remoteEntries[index];
+    if (!ctx || this.remoteSel.size !== 1 || !entry || !validLeaf(entry.name) || entry.kind === 'drive') return;
+    const path = joinRemote(ctx.path, entry.name, ctx.sep);
+    this.promptDialog(tl('rename_title', { name: path }), tl('new_name'), entry.name, (name) => {
+      if (!name || name === entry.name || !this.stillCurrent(ctx)) return;
+      if (!validLeaf(name)) return this.opts.toast(tl('invalid_file_list'));
       const id = this.op(tl('rename_op', { old: entry.name, name }), true);
-      this.post({ c: 'ftRename', id, path: joinRemote(this.remotePathValue, entry.name, this.sep), newName: name });
+      this.post({ c: 'ftRename', id, path, newName: name });
     });
   }
 
   private deleteRemote(): void {
-    const entries = [...this.remoteSel].map((i) => this.remoteEntries[i]).filter((e): e is FtEntry => !!e);
-    if (!entries.length || this.state !== 'streaming') return;
-    const what = entries.length === 1 ? `"${entries[0]!.name}"` : tn('n_items', entries.length);
+    const ctx = this.remoteContext();
+    if (!ctx || !this.remoteSel.size) return;
+    const entries = [...this.remoteSel].map((i) => this.remoteEntries[i]);
+    if (entries.some((e) => !e || !validLeaf(e.name) || e.kind === 'drive')) return;
+    const targets = entries.map((e) => ({ path: joinRemote(ctx.path, e.name, ctx.sep), directory: isDirKind(e.kind) }));
+    const what = targets.map(({ path }) => '"' + path + '"').join('\n');
     this.confirmDialog(tl('delete_remote_confirm', { what }), () => {
-      for (const e of entries) {
-        const path = joinRemote(this.remotePathValue, e.name, this.sep);
-        const id = this.op(tl('delete_op', { name: e.name }), true);
-        if (isDirKind(e.kind)) this.post({ c: 'ftRemoveDir', id, path });
+      if (!this.stillCurrent(ctx)) return;
+      for (const { path, directory } of targets) {
+        const id = this.op(tl('delete_op', { name: path }), true);
+        if (directory) this.post({ c: 'ftRemoveDir', id, path });
         else this.post({ c: 'ftRemoveFile', id, path, fileNum: 0 });
       }
     });
   }
 
-  // --- local pane (File System Access mode) ----------------------------------
+  // ---- Local pane -----------------------------------------------------------
 
   private async openLocalFolder(): Promise<void> {
     const picker = (window as PickerWindow).showDirectoryPicker;
@@ -837,7 +913,8 @@ export class FilePanel {
   // picker has none of the directory blocklist restrictions) and upload them
   // straight to the current remote folder.
   private pickAndSendFiles(): void {
-    if (this.state !== 'streaming') {
+    const ctx = this.remoteContext();
+    if (!ctx) {
       this.opts.toast(tl('not_connected'));
       return;
     }
@@ -846,7 +923,7 @@ export class FilePanel {
     input.multiple = true;
     input.addEventListener('change', () => {
       const files = Array.from(input.files ?? []);
-      if (files.length) void this.uploadFiles(files.map((f) => ({ rel: f.name, file: f })));
+      if (files.length) void this.uploadFiles(files.map((f) => ({ rel: f.name, file: f })), ctx);
     });
     input.click();
   }
@@ -918,12 +995,11 @@ export class FilePanel {
   }
 
   private async startDownloadOf(entries: FtEntry[]): Promise<void> {
-    if (this.state !== 'streaming' || !entries.length) return;
-    const worker = this.worker;
-    const source = this.remotePathValue;
+    const ctx = this.remoteContext();
+    if (!ctx || !entries.length || entries.some((e) => !validLeaf(e.name) || e.kind === 'drive')) return;
     let destDir = this.fsMode ? this.localCwd() ?? null : null;
     const writable = destDir && await this.ensureWritable(destDir);
-    if (this.worker !== worker || this.state !== 'streaming' || this.remotePathValue !== source) return;
+    if (!this.stillCurrent(ctx)) return;
     if (destDir && !writable) {
       destDir = null;
       this.log(tl('chrome_refused_write_access_this'));
@@ -938,6 +1014,7 @@ export class FilePanel {
         kind: 'download',
         label: entry.name,
         directory: isDirKind(entry.kind),
+        sourceSep: ctx.sep,
         nextFile: 0,
         skippedBytes: 0,
         skippedCount: 0,
@@ -960,7 +1037,7 @@ export class FilePanel {
       this.post({
         c: 'ftSend',
         id,
-        path: joinRemote(this.remotePathValue, entry.name, this.sep),
+        path: joinRemote(ctx.path, entry.name, ctx.sep),
         includeHidden: this.showHidden,
         fileNum: 0,
       });
@@ -1013,6 +1090,42 @@ export class FilePanel {
     });
   }
 
+  private reserveTargets(job: Job, files: FtEntry[]): boolean {
+    const targets = new Set<string>();
+    for (const file of files) {
+      const path = job.destDir ? file.name : file.name.replaceAll('/', '_');
+      const key = path.normalize('NFC').toLowerCase();
+      if (targets.has(key)) return false;
+      targets.add(key);
+    }
+
+    for (const other of this.jobs) {
+      const reserved = other.targets;
+      if (!reserved || !!job.destDir !== !!other.destDir) continue;
+      const dir = job.destDir;
+      const previous = other.destDir;
+      if (!dir || !previous || dir === previous) {
+        for (const path of targets) if (reserved.has(path)) return false;
+        continue;
+      }
+      // Reopening a folder can give us a different handle for the same tree.
+      // Queue the comparison ahead of digest replies and the first write.
+      this.queueDownload(job, async () => {
+        const below = await previous.resolve(dir);
+        const above = below ? null : await dir.resolve(previous);
+        if (!below && !above) return;
+        const prefix = (below ?? above)!.join('/').normalize('NFC').toLowerCase();
+        const parent = below ? reserved : targets;
+        const child = below ? targets : reserved;
+        for (const path of child) {
+          if (parent.has(prefix ? prefix + '/' + path : path)) throw new Error(tl('download_target_busy'));
+        }
+      });
+    }
+    job.targets = targets;
+    return true;
+  }
+
   private async localTargetExists(dir: FileSystemDirectoryHandle, rel: string): Promise<boolean> {
     try {
       const parts = rel.split('/').filter(Boolean);
@@ -1059,7 +1172,9 @@ export class FilePanel {
     // Opening a stream can finish after cancellation. Abort it in the same
     // queue, after that operation and before any new job can consume it.
     if (job.kind === 'download') {
-      job.writeChain = (job.writeChain ?? Promise.resolve()).then(() => this.closeJobFile(job, false));
+      job.writeChain = (job.writeChain ?? Promise.resolve())
+        .then(() => this.closeJobFile(job, false))
+        .finally(() => { job.targets = undefined; });
     }
   }
 
@@ -1153,7 +1268,7 @@ export class FilePanel {
     if (opInfo) {
       this.ops.delete(id);
       this.log(tl('op_done', { desc: opInfo.desc }));
-      if (opInfo.refresh) this.readRemote(this.remotePathValue);
+      if (opInfo.refresh && !this.remoteLoading) this.readRemote(this.remotePathValue);
       return;
     }
     const job = this.jobById(id);
@@ -1165,6 +1280,7 @@ export class FilePanel {
           throw new Error(tl('incomplete_download'));
         }
         job.status = 'done';
+        job.targets = undefined;
         if (job.skippedCount) {
           this.log(this.completionText(job));
           this.opts.toast(this.completionText(job));
@@ -1182,7 +1298,7 @@ export class FilePanel {
         job.status = 'done';
         this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
         this.opts.toast(tl('sent_label', { label: job.label }));
-        this.readRemote(this.remotePathValue);
+        if (!this.remoteLoading) this.readRemote(this.remotePathValue);
       }
       this.renderJobs();
     }
@@ -1190,12 +1306,19 @@ export class FilePanel {
   }
 
   private onFtError(id: number, fileNum: number, error: string): void {
+    if (id === 0) {
+      if (!this.finishDirectoryRead()) return;
+      this.el.remotePath.value = this.remotePathValue;
+      this.updateButtons();
+      this.opts.toast(tl('folder_read_failed', { message: error }));
+      return;
+    }
     const opInfo = this.ops.get(id);
     if (opInfo) {
       this.ops.delete(id);
       this.log(tl('op_failed_dash', { desc: opInfo.desc, error }));
       this.opts.toast(tl('op_failed', { desc: opInfo.desc, error }));
-      if (opInfo.refresh) this.readRemote(this.remotePathValue);
+      if (opInfo.refresh && !this.remoteLoading) this.readRemote(this.remotePathValue);
       return;
     }
     const job = this.jobById(id);
@@ -1224,7 +1347,8 @@ export class FilePanel {
   // --- transfers: upload -----------------------------------------------------
 
   private async startUpload(): Promise<void> {
-    if (this.state !== 'streaming') return;
+    const ctx = this.remoteContext();
+    if (!ctx) return;
     const files: UploadFile[] = [];
     const selected = [...this.localSel].map((i) => this.localEntries[i]).filter((e): e is LocalEntry => !!e);
     for (const entry of selected) {
@@ -1235,7 +1359,7 @@ export class FilePanel {
         await this.collectDir(entry.handle as FileSystemDirectoryHandle, entry.name, files);
       }
     }
-    await this.uploadFiles(files);
+    await this.uploadFiles(files, ctx);
   }
 
   private async collectDir(dir: FileSystemDirectoryHandle, prefix: string, out: UploadFile[]): Promise<void> {
@@ -1253,8 +1377,8 @@ export class FilePanel {
     }
   }
 
-  private async uploadFiles(files: UploadFile[]): Promise<void> {
-    if (this.state !== 'streaming' || !files.length) return;
+  private async uploadFiles(files: UploadFile[], ctx = this.remoteContext()): Promise<void> {
+    if (!ctx || !files.length || !this.stillCurrent(ctx)) return;
     const id = this.nextId++;
     const totalSize = files.reduce((s, f) => s + f.file.size, 0);
     const label = files.length === 1 ? files[0]!.rel : tn('n_files', files.length);
@@ -1276,12 +1400,12 @@ export class FilePanel {
     };
     this.jobs.unshift(job);
     this.renderJobs();
-    this.log(tl('sending_to', { label, path: this.remotePathValue || tl('home') }));
+    this.log(tl('sending_to', { label, path: ctx.path }));
 
     this.post({
       c: 'ftReceive',
       id,
-      path: this.remotePathValue,
+      path: ctx.path,
       files: files.map((f) => ({
         name: f.rel,
         size: f.file.size,
@@ -1557,7 +1681,10 @@ export class FilePanel {
   }
 
   private updateButtons(): void {
-    const connected = this.state === 'streaming';
+    const connected = !!this.remoteContext();
+    this.el.btnNew.disabled = this.el.btnPickSend.disabled = !connected;
+    this.el.btnRename.disabled = !connected || this.remoteSel.size !== 1;
+    this.el.btnDelete.disabled = !connected || this.remoteSel.size === 0;
     this.el.btnSend.disabled = !connected || this.localSel.size === 0;
     this.el.btnRecv.disabled = !connected || this.remoteSel.size === 0;
   }

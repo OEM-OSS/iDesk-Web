@@ -61,6 +61,8 @@ return [
     'completed_size' => '已完成 · :size',
     'completed_skipped' => '已接收 :size · 跳过 :count 个文件（:skipped）',
     'incomplete_download' => '收到的文件数据与传输清单不符。',
+    'remote_folder_changed' => '远程目录或连接已更改，请重新选择文件。',
+    'download_target_busy' => '下载目标路径冲突，请检查文件名和正在进行的任务。',
     'invalid_file_list' => '文件名或传输顺序无效。',
     'connect' => '连接',
     'connect_device_before_opening_terminal' => '请先连接设备，再打开终端',

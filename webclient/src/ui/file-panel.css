@@ -546,6 +546,10 @@ tr .rd-ft-ic:has(svg) {
   overflow-wrap: anywhere;
 }
 .rd-ft-dlg-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow-y: auto;
   margin: 0 0 14px;
   color: var(--rd-muted);
   font-size: 12.5px;
