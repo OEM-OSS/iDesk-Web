@@ -193,6 +193,7 @@ it('can revoke the oldest of 21 live links and ends its open viewer on the next 
         ->call('gotoPage', 2, 'deviceSharesPage')
         ->assertSee('Support call')
         ->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     expect($share->fresh()->revoked_at)->not->toBeNull();
     pingShare($token, $session)->assertStatus(410);
 });
@@ -207,6 +208,7 @@ it('refuses unknown, expired and ended links', function () {
 
     [$share, $token] = makeShare($this->admin, $this->device);
     Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     startShare($token)->assertNotFound();
     expect(ConsoleAudit::where('action', 'device.share.revoke')->count())->toBe(1);
 });
@@ -280,6 +282,7 @@ it('hands out a fresh ticket on every ping and 410 once the link ends', function
     Carbon::setTestNow();
 
     Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     pingShare($token, $session)->assertStatus(410);
     // A session key does not work with another link's token.
     pingShare(str_repeat('b', 64), $session)->assertStatus(410);
