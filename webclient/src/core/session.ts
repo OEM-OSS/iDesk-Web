@@ -503,7 +503,7 @@ export class Session {
     this.endRace();
     this.heldTurnAt = 0;
     if (this.relayGone) {
-      if (!this.retryPair()) this.fail(tl('connection_lost_relay'));
+      if (!this.retryPair(true)) this.fail(tl('connection_lost_relay'));
       return;
     }
     if (this.heldRelayFrame) this.commitRelay();

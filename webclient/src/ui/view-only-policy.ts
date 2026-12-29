@@ -15,6 +15,8 @@ const mutations = new Set<UiCommand['c']>([
   'lockAfterSessionEnd', 'displayResolution', 'virtualDisplay',
 ]);
 
-export function remoteCommandAllowed(viewOnly: boolean, command: UiCommand['c']): boolean {
-  return !viewOnly || !mutations.has(command);
+export function remoteCommandAllowed(viewOnly: boolean, command: UiCommand): boolean {
+  if (!viewOnly || !mutations.has(command.c)) return true;
+  return (command.c === 'blockInput' || command.c === 'privacyMode' || command.c === 'lockAfterSessionEnd')
+    && command.on === false;
 }

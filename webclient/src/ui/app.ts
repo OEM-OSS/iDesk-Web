@@ -835,6 +835,7 @@ export class RdApp {
   }
 
   private toggleViewOnly(): void {
+    if (!this.viewOnly) this.releaseRemoteSecurityState();
     this.viewOnly = !this.viewOnly;
     this.el.btnViewOnly.setAttribute('aria-pressed', String(this.viewOnly));
     this.el.btnViewOnly.classList.toggle('rd-on', this.viewOnly);
@@ -2925,7 +2926,7 @@ export class RdApp {
 
   /** Returns true when the command reached the worker. */
   private post(cmd: UiCommand): boolean {
-    if (!remoteCommandAllowed(this.viewOnly, cmd.c)) return false;
+    if (!remoteCommandAllowed(this.viewOnly, cmd)) return false;
     const fileCommand = cmd.c === 'connectFile' || cmd.c.startsWith('ft')
       || (cmd.c === 'connect' && cmd.config.connType === 'fileTransfer');
     if (fileCommand && !this.canUseFiles()) return false;

@@ -260,6 +260,25 @@ describe('WebRTC race and handshake', () => {
     expect(h.sent.filter(s => s.via === 'webrtc')).toEqual([]);
   });
 
+  it('retries another relay when both the held relay and racing WebRTC close', async () => {
+    const uid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const h = harness(undefined, {
+      relayCandidateVersion: 2,
+      relayCandidates: [
+        { uid, relay_server: 'relay:21117', ws_url: 'wss://relay.test/one' },
+        { uid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', relay_server: 'second:21117', ws_url: 'wss://relay.test/two' },
+      ],
+    });
+    startRacing(h);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    expect(h.session.onRelayClosed()).toBe(false);
+    h.session.onWebRtcClosed();
+    h.session.onWebRtcClosed();
+    expect(h.events.filter(e => e.t === 'relayMismatch')).toEqual([{ t: 'relayMismatch', failedUid: uid }]);
+    expect(h.session.currentState).toBe('closed');
+    expect(h.transports()).toEqual([]);
+  });
+
   it('cannot fall back to a relay that closed during the direct handshake', async () => {
     const h = harness();
     startRacing(h);
