@@ -294,22 +294,33 @@ it('drops trusted browsers when access is revoked or the password changes', func
         'expires_at' => now()->addDays(30),
     ]);
 
-    Livewire::actingAs($admin)->test(UserList::class)->call('forceLogout', $user->id);
-    expect($user->trustedDevices()->count())->toBe(0);
+    $oldPasswordHash = $user->password;
+    Livewire::actingAs($admin)->test(UserList::class)->call('forceLogout', $user->id)->assertStatus(200);
+    expect($user->trustedDevices()->count())->toBe(0)
+        ->and($user->fresh()->browser_session_version)->not->toBe($user->browser_session_version);
 
-    $user->trustedDevices()->create([
+    $second = $user->trustedDevices()->create([
         'token_hash' => hash('sha256', 'b'),
         'expires_at' => now()->addDays(30),
     ]);
 
-    Livewire::actingAs($user)->test(AccountProfile::class)
+    $changePassword = static fn (User $actor) => Livewire::actingAs($actor)->test(AccountProfile::class)
         ->set('currentPassword', 'secret-password')
         ->set('password', 'a-new-password')
         ->set('passwordConfirmation', 'a-new-password')
-        ->call('updatePassword')
-        ->assertHasNoErrors();
+        ->call('updatePassword');
 
-    expect($user->trustedDevices()->count())->toBe(0);
+    // A browser signed in before forceLogout cannot change the new session's trust.
+    $changePassword($user)->assertForbidden();
+    $remaining = $user->trustedDevices()->sole();
+    expect($remaining->id)->toBe($second->id)
+        ->and($remaining->token_hash)->toBe(hash('sha256', 'b'))
+        ->and($user->fresh()->password)->toBe($oldPasswordHash);
+
+    // A new sign-in uses the rotated session version.
+    $changePassword($user->refresh())->assertStatus(200)->assertHasNoErrors()->assertSet('passwordSaved', true);
+    expect(Hash::check('a-new-password', $user->fresh()->password))->toBeTrue()
+        ->and($user->trustedDevices()->count())->toBe(0);
 });
 
 // --- Composition with 2FA and SSO ------------------------------------------
