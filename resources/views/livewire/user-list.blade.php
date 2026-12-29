@@ -6,6 +6,10 @@
         $isSuperAdmin = auth()->user()?->is_admin;
     @endphp
 
+    @error('activation')
+        <div class="alert alert-warning" role="alert">{{ $message }}</div>
+    @enderror
+
     @if ($isSuperAdmin && $staffResult !== null)
         <div class="alert alert-success" role="status">
             {{ __('users.staff_changed', ['devices' => $staffResult['devices'], 'books' => $staffResult['books']]) }}
@@ -137,7 +141,7 @@
                                            wire:click="approveSso({{ $user->id }})"
                                            wire:confirm="{{ __('users.approve_confirm', ['user' => $user->username]) }}">{{ __('users.approve') }}</a>
                                     @endif
-                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="toggleActive({{ $user->id }})">
+                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="setActive({{ $user->id }}, {{ $user->is_active ? 'false' : 'true' }}, '{{ $activeVersions[$user->id] }}')">
                                         {{ $user->is_active ? __('users.disable') : __('users.enable') }}
                                     </a>
                                     <a href="javascript:void(0);" class="rd-act me-2"
@@ -231,7 +235,7 @@
                                         </a>
                                     @endif
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ $user->is_active ? __('users.disable') : __('users.enable') }}"
-                                       wire:click="toggleActive({{ $user->id }})">
+                                       wire:click="setActive({{ $user->id }}, {{ $user->is_active ? 'false' : 'true' }}, '{{ $activeVersions[$user->id] }}')">
                                         <i class="{{ $user->is_active ? 'ri-user-unfollow-line' : 'ri-user-follow-line' }}"></i>
                                     </a>
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.force_logout_everywhere') }}"

@@ -327,7 +327,15 @@ class UserList extends Component
         );
     }
 
-    public function toggleActive(int $id): void
+    private static function activeVersion(User $user): string
+    {
+        // Revocation rotates the hidden session version even within the same second.
+        return hash('sha256', json_encode($user->only([
+            'id', 'is_active', 'browser_session_version', 'updated_at', 'is_admin', 'role_id', 'oidc_status',
+        ]), JSON_THROW_ON_ERROR));
+    }
+
+    public function setActive(int $id, bool $active, ?string $expectedVersion = null): void
     {
         $this->authorizeConsole('user', 'rw');
 
@@ -335,12 +343,19 @@ class UserList extends Component
             return; // never lock yourself out
         }
 
-        $user = DB::transaction(function () use ($id) {
+        $this->resetValidation('activation');
+        $user = DB::transaction(function () use ($id, $active, $expectedVersion): ?User {
             $locked = User::lockForAdministration(auth()->user(), [$id]);
             $target = $locked->get($id);
             abort_unless($target, 404);
             $this->guardTarget($target);
-            if ($target->is_active) {
+            if ($target->is_active === $active) {
+                return null;
+            }
+            if (! hash_equals(self::activeVersion($target), $expectedVersion ?? '')) {
+                throw ValidationException::withMessages(['activation' => __('users.edit_conflict')]);
+            }
+            if (! $active) {
                 $target->ensureAdminRemains($locked);
                 $target->is_active = false;
                 $target->revokeAllAccess();
@@ -351,6 +366,9 @@ class UserList extends Component
             return $target;
         }, 3);
 
+        if ($user === null) {
+            return;
+        }
         ConsoleAudit::record(
             $user->is_active ? 'user.enable' : 'user.disable',
             ($user->is_active ? 'Enabled' : 'Disabled').' user '.$user->username,
@@ -578,6 +596,9 @@ class UserList extends Component
                 ->orderBy('username')->get(['id', 'username']) : collect(),
             'rotateBooks' => $rotate ? AddressBook::whereIntegerInRaw('id', $rotate)->orderBy('name')->get(['id', 'name']) : collect(),
             'users' => $users,
+            'activeVersions' => $users->getCollection()->mapWithKeys(
+                fn (User $user) => [$user->id => self::activeVersion($user)],
+            )->all(),
             'roles' => Role::orderBy('name')->get(),
             // The pickers offer only what save() would actually accept from this
             // actor, so a delegated user-manager is never shown a grant that

@@ -67,7 +67,7 @@ it('prevents disabling yourself', function () {
 
     Livewire::actingAs($admin)
         ->test(UserList::class)
-        ->call('toggleActive', $admin->id);
+        ->call('setActive', $admin->id, false);
 
     expect($admin->fresh()->is_active)->toBeTrue();
 });
@@ -122,7 +122,8 @@ it('disabling a user revokes access immediately', function () {
         'device_id' => '444555666', 'device_uuid' => 'uuid-2',
     ]);
 
-    Livewire::actingAs($admin)->test(UserList::class)->call('toggleActive', $user->id);
+    $list = Livewire::actingAs($admin)->test(UserList::class);
+    $list->call('setActive', $user->id, false, $list->viewData('activeVersions')[$user->id])->assertHasNoErrors();
 
     expect($user->fresh()->is_active)->toBeFalse()
         ->and(\App\Models\ClientToken::where('user_id', $user->id)->count())->toBe(0);
@@ -132,9 +133,37 @@ it('re-enabling a user does not touch tokens', function () {
     $admin = User::factory()->admin()->create();
     $user = User::factory()->create(['is_active' => false]);
 
-    Livewire::actingAs($admin)->test(UserList::class)->call('toggleActive', $user->id);
+    $list = Livewire::actingAs($admin)->test(UserList::class);
+    $list->call('setActive', $user->id, true, $list->viewData('activeVersions')[$user->id])->assertHasNoErrors();
 
     expect($user->fresh()->is_active)->toBeTrue();
+});
+
+it('treats duplicate disables from two open lists as a single revocation', function () {
+    $admin = User::factory()->admin()->create();
+    $user = User::factory()->create();
+    $first = Livewire::actingAs($admin)->test(UserList::class);
+    $second = Livewire::actingAs($admin)->test(UserList::class);
+    $version = $second->viewData('activeVersions')[$user->id];
+    $first->call('setActive', $user->id, false, $version)->assertHasNoErrors();
+    $revoked = $user->fresh()->browser_session_version;
+    $second->call('setActive', $user->id, false, $version)->assertHasNoErrors();
+    expect($user->fresh()->is_active)->toBeFalse()
+        ->and($user->fresh()->browser_session_version)->toBe($revoked)
+        ->and(\App\Models\ConsoleAudit::where('action', 'user.disable')->count())->toBe(1);
+});
+
+it('will not replay a stale enable after offboarding an already disabled account', function () {
+    $admin = User::factory()->admin()->create();
+    $user = User::factory()->create(['is_active' => false]);
+    $list = Livewire::actingAs($admin)->test(UserList::class);
+    $version = $list->viewData('activeVersions')[$user->id];
+    \App\Services\StaffHandover::run($admin, $user->id, null, true);
+    $list->call('setActive', $user->id, true, $version)->assertHasErrors('activation');
+    $list->call('setActive', $user->id, true)->assertHasErrors('activation');
+    $list->call('setActive', $user->id, false, $version)->assertHasNoErrors();
+    expect($user->fresh()->is_active)->toBeFalse()
+        ->and(\App\Models\ConsoleAudit::where('action', 'user.enable')->exists())->toBeFalse();
 });
 
 it('kicks a disabled user out of a live console session', function () {
@@ -240,7 +269,9 @@ it('ends API access and guest links and viewers on forced logout or disable', fu
         'key_hash' => hash('sha256', 'old-session'), 'started_at' => now(), 'last_seen_at' => now(),
         'ip' => '127.0.0.1', 'user_agent' => 'Guest',
     ]);
-    Livewire::actingAs($admin)->test(UserList::class)->call($action, $target->id);
+    $list = Livewire::actingAs($admin)->test(UserList::class);
+    $args = $action === 'setActive' ? [false, $list->viewData('activeVersions')[$target->id]] : [];
+    $list->call($action, $target->id, ...$args)->assertHasNoErrors();
     expect($token->fresh())->toBeNull()->and($share->fresh()->revoked_at)->not->toBeNull()
         ->and($viewer->fresh()->ended_at)->not->toBeNull();
-})->with(['logout' => ['forceLogout'], 'disable' => ['toggleActive']]);
+})->with(['logout' => ['forceLogout'], 'disable' => ['setActive']]);
