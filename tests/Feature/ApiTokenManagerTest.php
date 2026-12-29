@@ -40,6 +40,30 @@ it('creates a token, shows the plaintext once, and audits it', function () {
     expect(ConsoleAudit::where('action', 'api-token.create')->exists())->toBeTrue();
 });
 
+it('refuses token issuance overtaken by a logout or password change', function (string $action) {
+    $admin = tokenAdmin();
+    $form = Livewire::actingAs($admin)->test(ApiTokenManager::class)->call('create')
+        ->set('name', 'Interrupted')->set('permissions.device', 'rw');
+    $current = $admin->fresh();
+    if ($action === 'logout') {
+        $current->revokeAllAccess();
+    } else {
+        $current->forceFill(['password' => 'new-test-password'])->revokeBrowserSessions();
+    }
+    $form->call('save')->assertForbidden();
+    expect(ApiToken::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'api-token.create')->exists())->toBeFalse();
+})->with(['logout', 'password']);
+
+it('reads the issuing account again after a token form was opened', function () {
+    $admin = tokenAdmin();
+    $form = Livewire::actingAs($admin)->test(ApiTokenManager::class)->call('create')
+        ->set('name', 'Revoked')->set('permissions.device', 'rw');
+    User::whereKey($admin->id)->update(['is_admin' => false]);
+    $form->call('save')->assertForbidden();
+    expect(ApiToken::count())->toBe(0);
+});
+
 it('stores an expiry when a lifetime is given', function () {
     Livewire::actingAs(tokenAdmin())
         ->test(ApiTokenManager::class)

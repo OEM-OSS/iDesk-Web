@@ -3,6 +3,7 @@
 namespace App\Livewire\Concerns;
 
 use App\Models\DeviceGroup;
+use App\Models\User;
 use App\Models\UserGroup;
 use Illuminate\Support\Collection;
 
@@ -20,6 +21,18 @@ trait AuthorizesConsole
     {
         $actor = auth()->user();
         abort_unless($actor?->is_active && $actor->consoleAllows($resource, $level), 403);
+    }
+
+    /** Inside the issuance transaction, serialize with logout, password changes and offboarding. */
+    protected function lockConsoleIssuer(string $resource): User
+    {
+        $actor = User::query()->lockForUpdate()->find(auth()->id());
+        abort_unless($actor?->is_active && ! $actor->isSsoPending()
+            && $actor->browser_session_version === request()->session()->get(User::BROWSER_SESSION)
+            && $actor->browser_session_version === auth()->user()->browser_session_version
+            && $actor->consoleAllows($resource, 'rw'), 403);
+
+        return $actor;
     }
 
     /** Convenience for views/components that need the answer without aborting. */

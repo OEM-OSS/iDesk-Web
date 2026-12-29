@@ -88,6 +88,36 @@ it('needs write access to the device to create a link', function () {
     expect(DeviceShare::count())->toBe(0);
 });
 
+it('refuses share issuance overtaken by a logout or password change', function (string $action) {
+    $form = Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->call('startCreate')->set('label', 'Interrupted');
+    $current = $this->admin->fresh();
+    if ($action === 'logout') {
+        $current->revokeAllAccess();
+    } else {
+        $current->forceFill(['password' => 'new-test-password'])->revokeBrowserSessions();
+    }
+    $form->call('create')->assertForbidden();
+    expect(DeviceShare::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'device.share.create')->exists())->toBeFalse();
+})->with(['logout', 'password']);
+
+it('rechecks identity, visibility and deletion before creating a share', function (string $change) {
+    $role = Role::create(['name' => 'Support', 'permissions' => Role::normalizePermissions(['device' => 'rw'])]);
+    $owner = User::factory()->create(['role_id' => $role->id]);
+    $this->device->forceFill(['user_id' => $owner->id])->save();
+    $form = Livewire::actingAs($owner)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->call('startCreate')->set('label', 'Help');
+    match ($change) {
+        'replace' => $this->device->update(['uuid' => 'replacement']),
+        'transfer' => $this->device->forceFill(['user_id' => $this->admin->id])->save(),
+        'delete' => $this->device->delete(),
+        'disable' => User::whereKey($owner->id)->update(['is_active' => false]),
+    };
+    $form->call('create')->assertForbidden();
+    expect(DeviceShare::count())->toBe(0);
+})->with(['replace', 'transfer', 'delete', 'disable']);
+
 it('opens a link with a ticket bound to the shared device', function () {
     [$share, $token] = makeShare($this->admin, $this->device);
 
@@ -296,6 +326,19 @@ it('rechecks an already loaded link inside the slot lock', function (string $fie
     expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
         ->and($stale->sessions()->count())->toBe(0);
 })->with(['revoked_at', 'expires_at']);
+
+it('denies a stale slot while its device is trashed without revoking a restorable link', function () {
+    [$stale, $token] = makeShare($this->admin, $this->device);
+    $stale->load('device');
+    $this->device->delete();
+    $controller = app(\App\Http\Controllers\ShareController::class);
+    $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBeFalse()
+        ->and($stale->sessions()->count())->toBe(0)
+        ->and($stale->fresh()->revoked_at)->toBeNull();
+    $this->device->restore();
+    startShare($token)->assertOk();
+});
 
 it('pauses share polling for creation and the one-time link, resuming after dismissal', function () {
     $component = Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])

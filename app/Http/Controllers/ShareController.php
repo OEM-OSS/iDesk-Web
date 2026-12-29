@@ -155,8 +155,11 @@ class ShareController extends Controller
     {
         try {
             DB::transaction(function () use ($share, $session) {
+                // Keep device-before-share lock order with device identity changes.
+                $device = $share->device()->lockForUpdate()->first();
                 $locked = DeviceShare::query()->whereKey($share->id)->lockForUpdate()->first();
-                if (! $locked || $locked->revoked_at || ! $locked->expires_at?->isFuture()
+                if (! $device || $device->trashed() || ! $locked || (int) $locked->device_id !== $device->id
+                    || $locked->revoked_at || ! $locked->expires_at?->isFuture()
                     || ! hash_equals($locked->token_hash, $share->token_hash)
                     || ($session->exists && ! $locked->sessions()->whereKey($session->id)
                         ->whereNull('ended_at')->lockForUpdate()->first())) {

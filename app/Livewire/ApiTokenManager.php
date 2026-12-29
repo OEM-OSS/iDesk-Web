@@ -7,7 +7,9 @@ use App\Models\AddressBook;
 use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
 /**
@@ -66,25 +68,25 @@ class ApiTokenManager extends Component
             'addBooks.*' => ['integer'],
         ]);
 
-        // Reject a token that could do nothing.
-        if (! collect($this->permissions)->contains(fn ($l) => $l !== 'none')
-            && ApiToken::clampAddBooks(auth()->user(), $this->addBooks) === []) {
-            $this->addError('permissions', __('messages.grant_one_permission'));
+        $this->plaintext = DB::transaction(function (): string {
+            $actor = $this->lockConsoleIssuer('token');
+            $permissions = ApiToken::clampToCreator($actor, $this->permissions);
+            if (! collect($permissions)->contains(fn ($level) => $level !== 'none')
+                && ApiToken::clampAddBooks($actor, $this->addBooks) === []) {
+                throw ValidationException::withMessages(['permissions' => __('messages.grant_one_permission')]);
+            }
 
-            return;
-        }
+            [$token, $plain] = ApiToken::issue(
+                $actor,
+                $this->name,
+                $permissions,
+                $this->expiresDays ? now()->addDays($this->expiresDays) : null,
+                $this->addBooks,
+            );
+            ConsoleAudit::record('api-token.create', 'Created API token '.$token->name, 'api_token', (string) $token->id, $actor);
 
-        [$token, $plain] = ApiToken::issue(
-            auth()->user(),
-            $this->name,
-            $this->permissions,
-            $this->expiresDays ? now()->addDays($this->expiresDays) : null,
-            $this->addBooks,
-        );
-
-        ConsoleAudit::record('api-token.create', 'Created API token '.$token->name, 'api_token', (string) $token->id);
-
-        $this->plaintext = $plain;
+            return $plain;
+        }, 3);
         $this->showModal = false;
         $this->reset('name', 'expiresDays', 'addBooks');
         $this->resetPermissions();
