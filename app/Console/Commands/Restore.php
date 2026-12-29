@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\ConsoleAudit;
 use App\Services\Backups\BackupService;
 use Illuminate\Console\Command;
 use Throwable;
@@ -55,6 +56,14 @@ class Restore extends Command
         }
 
         $this->info("Restored {$result['rows']} rows across {$result['tables']} tables.");
+        $warning = "Restored {$result['active_api_tokens']} active API tokens. Review their permissions.";
+        $this->warn($warning.' Device shares revoked and pending invitations discarded.');
+        try {
+            ConsoleAudit::system('backup.restore', $warning, 'backup', basename($path));
+        } catch (Throwable $e) {
+            report($e);
+            $this->warn('The restore completed but the audit entry could not be saved.');
+        }
         if ($result['rekeyed']) {
             $this->line('Encrypted values were re-keyed to this install\'s APP_KEY.');
         }

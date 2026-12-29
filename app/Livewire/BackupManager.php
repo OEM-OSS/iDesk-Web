@@ -393,9 +393,10 @@ class BackupManager extends Component
             return;
         }
 
-        $this->auditRestore($audit, 'Restored backup '.$name);
+        $this->auditRestore($audit, "Restored {$result['active_api_tokens']} active API tokens. Review access after restoring ".$name);
 
         $text = __('messages.restored', ['name' => $name, 'rows' => $result['rows'], 'tables' => $result['tables']]);
+        $text .= ' '.__('messages.restore_access', ['count' => $result['active_api_tokens']]);
         if ($result['rekeyed']) {
             $text .= ' '.__('messages.restore_rekeyed');
         }

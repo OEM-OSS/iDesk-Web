@@ -62,7 +62,7 @@ class BackupService
 
     /** Transient and installation-local state excluded from the archive and table replacement. */
     public const SKIP_TABLES = [
-        'relay_node_credentials', 'client_tokens',
+        'relay_node_credentials', 'client_tokens', 'device_share_sessions',
         'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs',
         'oidc_auth_requests', 'password_reset_tokens', 'password_resets', 'pending_server_restores',
     ];
@@ -793,6 +793,9 @@ class BackupService
                 if ($table === 'settings') {
                     $query->whereNotIn('key', [Setting::INSTALLATION_ID, 'relay_runtime_epoch']);
                 }
+                if ($table === 'invitations') {
+                    $query->whereNotNull('accepted_at');
+                }
                 $rows = $schema->hasColumn($table, 'id')
                     ? $query->orderBy('id')->lazyById(1000)
                     : $query->cursor();
@@ -966,7 +969,7 @@ class BackupService
      * @return array{
      *   tables: int, rows: int, rekeyed: bool, files: list<string>,
      *   restart_needed: bool, dropped_columns: array<string, list<string>>,
-     *   app_version: string, missing_downloads: int
+     *   app_version: string, missing_downloads: int, active_api_tokens: int
      * }
      */
     public function restore(string $path): array
@@ -1077,7 +1080,7 @@ class BackupService
                     DB::table('relay_node_credentials')->delete();
                     // These tables are excluded from both the dump and replacement.
                     // Their previous user IDs might now identify different people.
-                    foreach (['client_tokens', 'password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
+                    foreach (['device_share_sessions', 'client_tokens', 'password_resets', 'password_reset_tokens', 'oidc_auth_requests'] as $table) {
                         DB::table($table)->delete();
                     }
                     foreach (array_diff($live, self::KEEP_ON_RESTORE) as $table) {
@@ -1098,10 +1101,21 @@ class BackupService
                         $batch = [];
                         $batchBytes = 0;
                         $inserted = 0;
+                        $excluded = 0;
 
                         foreach ($this->readRows($file) as $bytes => $row) {
                             if ($table === 'settings' && ($row['key'] ?? null) === Setting::INSTALLATION_ID) {
                                 throw new RuntimeException('An archive cannot replace the installation identity.');
+                            }
+                            // Older archives included pending links. Validate the full
+                            // manifest but never reinsert a usable invitation or share.
+                            if ($table === 'invitations' && empty($row['accepted_at'])) {
+                                $excluded++;
+
+                                continue;
+                            }
+                            if ($table === 'device_shares') {
+                                $row['revoked_at'] = now()->toDateTimeString();
                             }
                             if ($table === 'users') {
                                 // A pre-3.4 archive cannot prove ownership of a local account cache.
@@ -1131,7 +1145,7 @@ class BackupService
                             DB::table($table)->insert($batch);
                             $inserted += count($batch);
                         }
-                        if ($inserted !== $manifest['tables'][$table]) {
+                        if ($inserted + $excluded !== $manifest['tables'][$table]) {
                             throw new RuntimeException('The restored row count does not match the backup manifest.');
                         }
 
@@ -1144,6 +1158,10 @@ class BackupService
                     app(RelayNodeMigration::class)->restore(isset($sources['relay_nodes']), $oldVersion);
                     AddressBookEntry::reconcileDevices();
                     User::revokeRestoredBrowserSessions();
+                    // Match ApiToken::isValid(). Report only the count, never the hashes.
+                    $result['active_api_tokens'] = DB::table('api_tokens')->where('is_active', true)
+                        ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+                        ->count();
                     $staged?->record();
                 });
                 $staged = null; // The committed batch now belongs to the startup process.

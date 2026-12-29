@@ -91,6 +91,7 @@ return [
     'reset_used' => 'That reset link has already been used.',
     'restore_failed' => 'Restore failed. :error',
     'restore_ignored' => 'Ignored in :table: :columns.',
+    'restore_access' => 'Restored :count active API tokens. Review their permissions. All device shares have been revoked and pending invitations discarded.',
     'restore_rekeyed' => 'Encrypted values were re-keyed to this install.',
     'restore_reload' => 'Reload the page: the settings you see may be stale.',
     'restore_server_files' => 'Server files (:files) are staged; restart the container to adopt them.',
