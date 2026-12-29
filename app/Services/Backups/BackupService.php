@@ -1114,7 +1114,7 @@ class BackupService
 
                                 continue;
                             }
-                            if ($table === 'device_shares') {
+                            if ($table === 'device_shares' && empty($row['revoked_at'])) {
                                 $row['revoked_at'] = now()->toDateTimeString();
                             }
                             if ($table === 'users') {

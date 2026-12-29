@@ -7,7 +7,9 @@ use App\Models\AuditConnection;
 use App\Models\AuditFileTransfer;
 use App\Models\ConsoleAudit;
 use App\Models\LoginLog;
+use App\Models\PasswordReset;
 use App\Models\RelaySession;
+use App\Models\Setting;
 use App\Models\User;
 use App\Support\AuditLogStream;
 use Illuminate\Http\Request;
@@ -55,6 +57,24 @@ it('writes nothing unless switched on', function () {
     LoginLog::create(['username' => 'x', 'client' => 'console', 'ip' => '192.0.2.1', 'successful' => false]);
 
     expect($read())->toBe([]);
+});
+
+it('streams an email reset as an account event without a login or reset secret', function () {
+    Setting::put('smtp_enabled', '1');
+    Setting::put('smtp_host', 'smtp.example.com');
+    Setting::put('smtp_from_address', 'console@example.com');
+    $user = streamAdmin();
+    [, $token] = PasswordReset::issue($user);
+    $read = streamToFile();
+    $this->post(route('password.update', ['token' => $token]), [
+        'password' => 'fresh-stream-password', 'password_confirmation' => 'fresh-stream-password',
+    ])->assertRedirect(route('login'));
+
+    $lines = $read();
+    expect(array_column($lines, 'event'))->toBe(['account.password_reset'])
+        ->and($lines[0])->toMatchArray([
+            'source' => 'console', 'user' => $user->username, 'target_type' => 'user', 'target_id' => (string) $user->id,
+        ])->and(json_encode($lines))->not->toContain($token)->not->toContain('fresh-stream-password');
 });
 
 it('streams console actions, timed by the row', function () {

@@ -2,6 +2,8 @@
 
 use App\Mail\PasswordResetLink;
 use App\Models\ClientToken;
+use App\Models\ConsoleAudit;
+use App\Models\LoginLog;
 use App\Models\PasswordReset;
 use App\Models\Setting;
 use App\Models\User;
@@ -125,7 +127,13 @@ it('resets the password through the link', function () {
         'password_confirmation' => 'brand-new-password',
     ])->assertRedirect(route('login'));
 
-    expect(Hash::check('brand-new-password', $user->fresh()->password))->toBeTrue();
+    $audit = ConsoleAudit::where('action', 'account.password_reset')->sole();
+    expect(Hash::check('brand-new-password', $user->fresh()->password))->toBeTrue()
+        ->and(LoginLog::count())->toBe(0)
+        ->and($audit->user_id)->toBe($user->id)
+        ->and($audit->target_type)->toBe('user')
+        ->and($audit->target_id)->toBe((string) $user->id);
+    $this->assertGuest();
 });
 
 it('lets the user sign in with the new password', function () {
@@ -159,7 +167,8 @@ it('rejects a reused link', function () {
         'password_confirmation' => 'second-new-password',
     ])->assertRedirect(route('login'));
 
-    expect(Hash::check('first-new-password', User::first()->password))->toBeTrue();
+    expect(Hash::check('first-new-password', User::first()->password))->toBeTrue()
+        ->and(ConsoleAudit::where('action', 'account.password_reset')->count())->toBe(1);
 });
 
 it('rejects an expired link', function () {

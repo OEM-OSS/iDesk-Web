@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Mail\PasswordResetLink;
-use App\Models\LoginLog;
+use App\Models\ConsoleAudit;
 use App\Models\PasswordReset;
 use App\Models\User;
 use App\Services\MailSettings;
@@ -95,6 +95,7 @@ class PasswordResetController extends Controller
                 return null;
             }
             $user->forceFill(['password' => $request->input('password')])->revokeAllAccess();
+            ConsoleAudit::record('account.password_reset', 'Reset own password via email link', 'user', (string) $user->id, $user);
 
             return $user;
         }, 3);
@@ -102,15 +103,6 @@ class PasswordResetController extends Controller
             return redirect()->route('login')
                 ->withErrors(['username' => __('messages.reset_used')]);
         }
-
-        LoginLog::create([
-            'user_id' => $user->id,
-            'username' => $user->username,
-            'client' => 'web',
-            'ip' => $request->ip(),
-            'successful' => true,
-            'note' => 'password reset',
-        ]);
 
         return redirect()->route('login')
             ->with('status', __('messages.password_reset_done'));

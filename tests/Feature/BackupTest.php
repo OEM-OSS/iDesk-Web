@@ -282,6 +282,11 @@ it('restores automation but never an invitation, viewer lease or usable share fr
         'user_id' => $admin->id, 'device_id' => $device->id, 'label' => 'Test', 'max_viewers' => 2,
         'token_hash' => DeviceShare::newToken()['hash'], 'expires_at' => now()->addHour(),
     ]);
+    $revoked = DeviceShare::create([
+        'user_id' => $admin->id, 'device_id' => $device->id, 'label' => 'Previously revoked', 'max_viewers' => 1,
+        'token_hash' => DeviceShare::newToken()['hash'], 'expires_at' => now()->addHour(), 'revoked_at' => now()->subDay(),
+    ]);
+    $revokedAt = $revoked->fresh()->revoked_at->timestamp;
     $session = $share->sessions()->create([
         'key_hash' => hash('sha256', 'viewer'), 'started_at' => now(), 'last_seen_at' => now(),
     ]);
@@ -313,6 +318,7 @@ it('restores automation but never an invitation, viewer lease or usable share fr
         ->and(ConsoleAudit::where('action', 'backup.restore')->sole()->summary)->toContain('1 active API tokens')
         ->and(DeviceShareSession::count())->toBe(0)
         ->and($share->refresh()->revoked_at)->not->toBeNull()
+        ->and($revoked->refresh()->revoked_at->timestamp)->toBe($revokedAt)
         ->and(Invitation::sole()->id)->toBe($accepted->id)
         ->and(ApiToken::count())->toBe(3)
         ->and(ApiToken::findValid($secret)?->name)->toBe('active');
