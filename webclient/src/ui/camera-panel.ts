@@ -97,10 +97,15 @@ export class CameraPanel {
         this.fail(event.message);
         break;
       case 'peerInfo':
-        if (event.current !== undefined) this.currentSource = event.current;
+        if (event.current !== undefined && event.current !== this.currentSource) {
+          this.resetMse();
+          this.currentSource = event.current;
+        }
         this.renderSources(event.displays, this.currentSource);
         break;
       case 'switchDisplay':
+        // A different camera can change the codec parameters and dimensions.
+        this.resetMse();
         this.currentSource = event.index;
         this.markSource(event.index);
         break;
@@ -142,14 +147,24 @@ export class CameraPanel {
     });
   }
 
+  private resetMse(): void {
+    if (!this.mse) return;
+    this.mse.close();
+    this.mse = undefined;
+    if (this.video) {
+      this.video.hidden = true;
+      this.video.removeAttribute('src');
+    }
+    if (this.canvas) this.canvas.hidden = false;
+  }
+
   private stopWorker(): void {
     const worker = this.worker;
     this.worker = undefined;
     if (worker) disconnectIndependentWorker(worker);
     this.rtc?.close();
     this.rtc = undefined;
-    this.mse?.close();
-    this.mse = undefined;
+    this.resetMse();
     this.connected = false;
   }
 

@@ -30,6 +30,7 @@ import {
   isDirKind,
   joinRemote,
   parentRemote,
+  sepForPlatform,
 } from '../core/file-transfer';
 import { escapeHtml, iconHtml } from './common';
 import { htl, pageLang, tl, tn } from '../i18n';
@@ -105,6 +106,8 @@ type Job = {
   // upload state
   files?: UploadFile[];
   unreadable?: string[];
+  activeFileNum?: number;
+  resolvingConflict?: boolean;
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
   peerDone?: boolean;
@@ -172,12 +175,14 @@ export class FilePanel {
   private rtc: WorkerRtc | undefined;
   private state: SessionState = 'closed';
   private peerLabel = '';
+  private peerPlatform = '';
   private sep: '\\' | '/' = '/';
   private showHidden = false;
   private nextId = 1;
   private jobs: Job[] = [];
   private conflicts: PendingConflict[] = [];
   private conflictOpen = false;
+  private finishDialog?: (ok: boolean) => void;
   private openConflict?: { jobId: number; cancel: () => void };
   private ops = new Map<number, { desc: string; refresh: boolean }>();
   private ticker: ReturnType<typeof setInterval> | undefined;
@@ -185,6 +190,8 @@ export class FilePanel {
 
   // remote pane
   private remotePathValue = '';
+  private remoteAtDriveList = false;
+  private initialDirectoryTimer?: ReturnType<typeof setTimeout>;
   private remoteGeneration = 0;
   private remoteLoading = false;
   private queuedDirectory?: string;
@@ -276,6 +283,10 @@ export class FilePanel {
   }
 
   private teardown(): void {
+    this.cancelInitialDirectory();
+    this.peerPlatform = '';
+    this.sep = '/';
+    this.remoteAtDriveList = false;
     const w = this.worker;
     this.worker = undefined;
     this.remoteGeneration++;
@@ -298,11 +309,10 @@ export class FilePanel {
       if (job.status === 'running' || job.status === 'starting') {
         job.status = 'error';
         job.error = tl('connection_closed');
-        job.confirmWaiter?.('cancelled');
-        job.sentWaiter?.(0);
         this.abortTransfer(job);
       }
     }
+    this.finishDialog?.(false);
     this.renderJobs();
   }
 
@@ -545,7 +555,9 @@ export class FilePanel {
         if (this.remoteLoading) return;
         const entry = this.remoteEntries[idx];
         if (!entry) return;
-        if (isDirKind(entry.kind)) this.readRemote(joinRemote(this.remotePathValue, entry.name, this.sep));
+        if (entry.kind === 'drive') {
+          if (/^[a-zA-Z]:[\\/]?$/.test(entry.name)) this.readRemote(entry.name.slice(0, 2) + '\\');
+        } else if (isDirKind(entry.kind)) this.readRemote(joinRemote(this.remotePathValue, entry.name, this.sep));
         else void this.startDownloadOf([entry]);
       } else {
         const entry = this.localEntries[idx];
@@ -565,7 +577,14 @@ export class FilePanel {
           case 'streaming':
             this.setStatus('ok', `${tl('connected')} · ${this.peerLabel}`);
             this.log(tl('file_channel_established', { peer: this.peerLabel }));
-            if (!this.remotePathValue && !this.remoteLoading) this.readRemote('');
+            // Native peers normally send the home listing after login. Only
+            // request it ourselves if a peer omits that unsolicited response.
+            if (!this.remotePathValue && !this.remoteLoading && this.initialDirectoryTimer === undefined) {
+              this.initialDirectoryTimer = setTimeout(() => {
+                this.initialDirectoryTimer = undefined;
+                if (!this.remotePathValue && !this.remoteLoading) this.readRemote('');
+              }, 400);
+            }
             break;
           case 'error':
             this.teardown();
@@ -587,6 +606,13 @@ export class FilePanel {
         this.renderRemote();
         break;
       case 'peerInfo':
+        this.peerPlatform = ev.platform;
+        this.sep = sepForPlatform(this.peerPlatform);
+        if (this.remotePathValue === '/') {
+          this.remoteAtDriveList = this.sep === '\\' || this.remoteEntries.some((e) => e.kind === 'drive');
+          if (this.remoteAtDriveList) this.sep = '\\';
+          this.updateButtons();
+        }
         this.el.remoteSub.textContent = ev.username ? `${ev.username}@${ev.hostname}` : ev.hostname;
         break;
       case 'loginError':
@@ -611,12 +637,14 @@ export class FilePanel {
         break;
       case 'ftSendConfirm': {
         const job = this.jobById(ev.id);
-        job?.confirmWaiter?.({ skip: ev.skip, offsetBytes: ev.offsetBytes });
+        if (job?.kind === 'upload' && ev.fileNum === job.activeFileNum && !job.resolvingConflict) {
+          job.confirmWaiter?.({ skip: ev.skip, offsetBytes: ev.offsetBytes });
+        }
         break;
       }
       case 'ftSent': {
         const job = this.jobById(ev.id);
-        job?.sentWaiter?.(ev.buffered);
+        if (job?.kind === 'upload' && ev.fileNum === job.activeFileNum) job.sentWaiter?.(ev.buffered);
         break;
       }
       case 'ftBlock':
@@ -636,7 +664,7 @@ export class FilePanel {
   // --- remote pane -----------------------------------------------------------
 
   private remoteContext(): RemoteContext | undefined {
-    if (!this.worker || this.state !== 'streaming' || this.remoteLoading || !this.remotePathValue) return;
+    if (!this.worker || this.state !== 'streaming' || this.remoteLoading || !this.remotePathValue || this.remoteAtDriveList) return;
     return { worker: this.worker, path: this.remotePathValue, sep: this.sep, generation: this.remoteGeneration };
   }
 
@@ -647,8 +675,14 @@ export class FilePanel {
     return false;
   }
 
+  private cancelInitialDirectory(): void {
+    clearTimeout(this.initialDirectoryTimer);
+    this.initialDirectoryTimer = undefined;
+  }
+
   private readRemote(path: string): void {
     if (this.state !== 'streaming') return;
+    this.cancelInitialDirectory();
     this.remoteGeneration++;
     // Directory listings all have id 0. Keep only the latest queued navigation.
     if (this.remoteLoading) {
@@ -661,6 +695,7 @@ export class FilePanel {
   }
 
   private finishDirectoryRead(): boolean {
+    this.cancelInitialDirectory();
     this.remoteGeneration++;
     this.remoteLoading = false;
     const next = this.queuedDirectory;
@@ -708,9 +743,10 @@ export class FilePanel {
       return;
     }
     if (!this.finishDirectoryRead()) return;
-    if (dir.path) {
-      this.sep = dir.path.includes('\\') || /^[a-zA-Z]:/.test(dir.path) ? '\\' : '/';
-    }
+    const windows = sepForPlatform(this.peerPlatform) === '\\';
+    this.remoteAtDriveList = dir.entries.some((e) => e.kind === 'drive')
+      || (dir.path === '/' && (windows || (!this.peerPlatform && this.sep === '\\')));
+    this.sep = this.remoteAtDriveList || windows || dir.path.includes('\\') || /^[a-zA-Z]:/.test(dir.path) ? '\\' : '/';
     this.remotePathValue = dir.path;
     this.el.remotePath.value = dir.path;
     const entries = dir.entries.filter((e) => this.showHidden || !e.isHidden);
@@ -1056,11 +1092,13 @@ export class FilePanel {
     if (!job || this.jobStopped(job)) return;
     if (job.kind === 'upload') {
       // Upload: the target exists on the remote side — our call.
+      if (ev.fileNum !== job.activeFileNum || !job.confirmWaiter || job.resolvingConflict) return;
+      job.resolvingConflict = true;
       const decision = await this.resolveConflict(job, this.uploadFileName(job, ev.fileNum), ev);
-      if (this.jobStopped(job)) return;
+      job.resolvingConflict = false;
+      if (this.jobStopped(job) || ev.fileNum !== job.activeFileNum) return;
       if (decision === 'cancel') {
         this.cancelJob(job);
-        job.confirmWaiter?.('cancelled');
         return;
       }
       this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip: decision === 'skip', offsetBlk: 0 });
@@ -1164,6 +1202,11 @@ export class FilePanel {
   }
 
   private abortTransfer(job: Job): void {
+    job.confirmWaiter?.('cancelled');
+    job.sentWaiter?.(0);
+    job.confirmWaiter = undefined;
+    job.sentWaiter = undefined;
+    job.activeFileNum = undefined;
     this.conflicts = this.conflicts.filter((item) => {
       if (item.jobId !== job.id) return true;
       item.resolve({ action: 'cancel', applyAll: false });
@@ -1336,7 +1379,8 @@ export class FilePanel {
       this.onFtDone(id, fileNum);
       return;
     }
-    if (/^skipped$/i.test(error) && job.kind === 'upload') {
+    if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1) {
+      this.abortTransfer(job);
       if (job.unreadable?.length) {
         this.onFtDone(id, fileNum);
         return;
@@ -1347,8 +1391,6 @@ export class FilePanel {
     }
     job.status = 'error';
     job.error = error;
-    job.confirmWaiter?.('cancelled');
-    job.sentWaiter?.(0);
     this.abortTransfer(job);
     this.log(fileNum >= 0
       ? tl('transfer_failed_file', { label: job.label, number: fileNum + 1, error })
@@ -1457,20 +1499,21 @@ export class FilePanel {
       for (let i = 0; i < files.length; i++) {
         if (this.jobStopped(job)) return;
         const { rel, file } = files[i]!;
+        job.activeFileNum = i;
         job.currentFile = rel;
         this.renderJobs();
-        this.post({
-          c: 'ftDigest',
-          id,
-          fileNum: i,
-          fileSize: file.size,
-          lastModifiedSec: Math.floor(file.lastModified / 1000),
-        });
         // Wait for the go-ahead: either the peer's direct send_confirm (target
         // absent) or our own decision after its digest (handled in onFtDigest,
         // which resolves this same waiter).
         const confirm = await new Promise<{ skip: boolean; offsetBytes: number } | 'cancelled'>((resolve) => {
           job.confirmWaiter = resolve;
+          this.post({
+            c: 'ftDigest',
+            id,
+            fileNum: i,
+            fileSize: file.size,
+            lastModifiedSec: Math.floor(file.lastModified / 1000),
+          });
         });
         job.confirmWaiter = undefined;
         if (confirm === 'cancelled' || this.jobStopped(job)) return;
@@ -1500,6 +1543,7 @@ export class FilePanel {
         this.post({ c: 'ftBlock', id, fileNum: i, data: new Uint8Array(0), blkId: 0 });
       }
       if (this.jobStopped(job)) return;
+      job.activeFileNum = undefined;
       this.post({ c: 'ftDone', id, fileNum: files.length });
       // Completion is reported when the peer echoes done (onFtDone).
     } catch (e) {
@@ -1561,7 +1605,10 @@ export class FilePanel {
           <button type="button" class="rd-ft-dlg-btn rd-ft-dlg-danger" data-act="cancel">${htl('cancel_transfer')}</button>
         </div>
       </div>`;
+    let answered = false;
     const finish = (action: ConflictDecision['action']): void => {
+      if (answered) return;
+      answered = true;
       const applyAll = (d.querySelector('#rd-ft-dlg-applyall') as HTMLInputElement | null)?.checked ?? false;
       d.hidden = true;
       d.innerHTML = '';
@@ -1578,8 +1625,28 @@ export class FilePanel {
 
   // --- small dialogs ---------------------------------------------------------
 
-  private promptDialog(title: string, placeholder: string, initial: string, cb: (v: string | null) => void): void {
+  private claimDialog(cb: (ok: boolean) => void): ((ok: boolean) => void) | undefined {
     if (this.conflictOpen) return;
+    this.conflictOpen = true;
+    const finish = (ok: boolean): void => {
+      if (this.finishDialog !== finish) return;
+      this.finishDialog = undefined;
+      this.el.dialog.hidden = true;
+      this.el.dialog.innerHTML = '';
+      this.conflictOpen = false;
+      try {
+        cb(ok);
+      } finally {
+        this.pumpConflicts();
+      }
+    };
+    this.finishDialog = finish;
+    return finish;
+  }
+
+  private promptDialog(title: string, placeholder: string, initial: string, cb: (v: string | null) => void): void {
+    const finish = this.claimDialog((ok) => cb(ok ? input.value.trim() : null));
+    if (!finish) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `
@@ -1595,12 +1662,6 @@ export class FilePanel {
     const input = q<HTMLInputElement>(d, '#rd-ft-dlg-input');
     input.focus();
     input.select();
-    const finish = (ok: boolean): void => {
-      const v = ok ? input.value.trim() : null;
-      d.hidden = true;
-      d.innerHTML = '';
-      cb(v);
-    };
     d.querySelector('[data-act="ok"]')!.addEventListener('click', () => finish(true));
     d.querySelector('[data-act="no"]')!.addEventListener('click', () => finish(false));
     input.addEventListener('keydown', (e) => {
@@ -1610,7 +1671,8 @@ export class FilePanel {
   }
 
   private confirmDialog(text: string, cb: () => void): void {
-    if (this.conflictOpen) return;
+    const finish = this.claimDialog((ok) => { if (ok) cb(); });
+    if (!finish) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `
@@ -1622,11 +1684,6 @@ export class FilePanel {
           <button type="button" class="rd-ft-dlg-btn" data-act="no">${htl('cancel')}</button>
         </div>
       </div>`;
-    const finish = (ok: boolean): void => {
-      d.hidden = true;
-      d.innerHTML = '';
-      if (ok) cb();
-    };
     d.querySelector('[data-act="ok"]')!.addEventListener('click', () => finish(true));
     d.querySelector('[data-act="no"]')!.addEventListener('click', () => finish(false));
   }
@@ -1649,8 +1706,6 @@ export class FilePanel {
     if (this.jobStopped(job)) return;
     job.status = 'cancelled';
     this.post({ c: 'ftCancel', id: job.id });
-    job.confirmWaiter?.('cancelled');
-    job.sentWaiter?.(0);
     this.abortTransfer(job);
     this.log(tl('transfer_cancelled', { label: job.label }));
     this.renderJobs();

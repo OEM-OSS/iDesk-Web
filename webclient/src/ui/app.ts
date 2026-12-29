@@ -835,7 +835,13 @@ export class RdApp {
   }
 
   private toggleViewOnly(): void {
-    if (!this.viewOnly) this.releaseRemoteSecurityState();
+    if (!this.viewOnly) {
+      this.releaseRemoteSecurityState();
+      if (this.lockAfterSessionEnd) {
+        this.post({ c: 'lockAfterSessionEnd', on: false });
+        this.lockAfterSessionEnd = false;
+      }
+    }
     this.viewOnly = !this.viewOnly;
     this.el.btnViewOnly.setAttribute('aria-pressed', String(this.viewOnly));
     this.el.btnViewOnly.classList.toggle('rd-on', this.viewOnly);
@@ -2642,7 +2648,6 @@ export class RdApp {
     } else {
       config = buildSessionConfig(this.cfg, peerId, typed, undefined, undefined, !this.refusedAddressBookPeers.has(peerId));
     }
-    this.relayAttempt = new RelayAttempt();
     this.startSession({ ...config, sessionId: newSessionId() });
   }
 
@@ -2783,6 +2788,7 @@ export class RdApp {
     if (this.tickets?.ended) return;
     this.userClosing = false;
     this.teardown();
+    this.relayAttempt = new RelayAttempt();
     // Retain only the challenge-independent password hash for reconnects. The
     // typed plaintext is transferred to the worker and never kept in UI state.
     this.reconnectConfig = { ...config, password: '' };
@@ -3879,7 +3885,7 @@ export class RdApp {
 
   private showClipboardSyncOffer(): void {
     this.removeClipboardSyncOffer();
-    if (!this.clipboardEnabled || this.permissions.Clipboard === false || this.state !== 'streaming') return;
+    if (!this.canSendClipboard() || this.state !== 'streaming') return;
     const prompt = document.createElement('div');
     prompt.className = 'rd-clipboard-sync-offer';
     const text = document.createElement('span');
@@ -3992,8 +3998,7 @@ export class RdApp {
       this.toast(tl('clipboard_unavailable_permission_denied'));
       return;
     }
-    this.post({ c: 'clipboardText', text });
-    this.toast(tl('clipboard_sent'));
+    if (this.post({ c: 'clipboardText', text })) this.toast(tl('clipboard_sent'));
   }
 
   private async toggleFullscreen(): Promise<void> {

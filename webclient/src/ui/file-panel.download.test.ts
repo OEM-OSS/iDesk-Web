@@ -115,6 +115,69 @@ function browsing() {
   return { panel, listed };
 }
 
+it('navigates Windows drive rows as absolute roots and disables writes on the drive list', () => {
+  const { panel, listed } = browsing();
+  panel.el.remoteSub = {};
+  panel.onEvent({ t: 'peerInfo', platform: 'Windows', hostname: 'host' });
+  expect(panel.sep).toBe('\\');
+  const addEventListener = vi.fn<(name: string, callback: (event: unknown) => void) => void>();
+  panel.wireList({ addEventListener }, 'remote');
+  const open = addEventListener.mock.calls.find(([name]) => name === 'dblclick')![1];
+  const row = { target: { closest: () => ({ getAttribute: () => '0' }) } };
+  for (const drive of ['D:', 'D:\\']) {
+    panel.onFtDir({ id: 0, path: '/', entries: [{ kind: 'drive', name: drive }] });
+    expect(panel.remoteContext()).toBeUndefined();
+    expect(panel.el.btnSend.disabled).toBe(true);
+    expect(panel.el.btnPickSend.disabled).toBe(true);
+    expect(panel.el.btnNew.disabled).toBe(true);
+    panel.newRemoteFolder();
+    expect(panel.promptDialog).not.toHaveBeenCalled();
+    open(row);
+    expect(panel.post).toHaveBeenLastCalledWith(expect.objectContaining({ c: 'ftReadDir', path: 'D:\\' }));
+    listed('D:\\');
+    expect(panel.remoteContext()).toMatchObject({ path: 'D:\\', sep: '\\' });
+    panel.remoteUp();
+    expect(panel.post).toHaveBeenLastCalledWith(expect.objectContaining({ c: 'ftReadDir', path: '/' }));
+  }
+  panel.onFtDir({ id: 0, path: '/', entries: [] });
+  expect(panel.remoteContext()).toBeUndefined();
+  panel.onEvent({ t: 'peerInfo', platform: 'Linux', hostname: 'host' });
+  listed('/');
+  expect(panel.remoteContext()).toMatchObject({ path: '/', sep: '/' });
+});
+
+it('uses a delayed home request only when no login listing or navigation arrives', () => {
+  vi.useFakeTimers();
+  try {
+    for (const mode of ['listing', 'fallback', 'navigation', 'closed']) {
+      const { panel, listed } = browsing();
+      panel.remotePathValue = '';
+      panel.setStatus = vi.fn();
+      panel.onEvent({ t: 'state', state: 'streaming' });
+      panel.onEvent({ t: 'state', state: 'streaming' });
+      expect(panel.post).not.toHaveBeenCalled();
+      if (mode === 'listing') listed('/home');
+      if (mode === 'navigation') panel.readRemote('/chosen');
+      if (mode === 'closed') {
+        panel.worker.terminate = vi.fn();
+        panel.jobs = [];
+        panel.onEvent({ t: 'state', state: 'closed' });
+      }
+      vi.advanceTimersByTime(1000);
+      if (mode === 'listing' || mode === 'closed') {
+        expect(panel.post).not.toHaveBeenCalled();
+      } else {
+        expect(panel.post).toHaveBeenCalledOnce();
+        expect(panel.post).toHaveBeenCalledWith(expect.objectContaining({
+          c: 'ftReadDir', path: mode === 'navigation' ? '/chosen' : '',
+        }));
+      }
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('pins the full delete path and rejects confirmation during a delayed same-name navigation', () => {
   const { panel, listed } = browsing();
   panel.deleteRemote();
@@ -206,6 +269,101 @@ it('preserves the current overwrite question while other actions request a dialo
   panel.confirmDialog('delete', answer);
   expect(panel.el.dialog.innerHTML).toBe('conflict');
   expect(answer).not.toHaveBeenCalled();
+});
+
+it.each(['prompt', 'confirm'])('queues a transfer conflict while the %s owns the shared dialog', (kind) => {
+  const { panel } = setup();
+  const input = { focus: vi.fn(), select: vi.fn(), value: ' folder ', addEventListener: vi.fn() };
+  const dialog = {
+    hidden: true, innerHTML: '',
+    querySelector: () => input,
+    querySelectorAll: () => [],
+  };
+  panel.el = { dialog };
+  const done = vi.fn();
+  if (kind === 'prompt') panel.promptDialog('new', '', '', done);
+  else panel.confirmDialog('remove', done);
+  const first = dialog.innerHTML;
+  const finish = panel.finishDialog;
+  const resolve = vi.fn();
+  panel.conflicts.push({ jobId: 2, name: 'conflicting.txt', detail: 'exists', resolve });
+  panel.pumpConflicts();
+  panel.confirmDialog('extra', vi.fn());
+  expect(dialog.innerHTML).toBe(first);
+  expect(panel.conflicts).toHaveLength(1);
+  finish(true);
+  expect(done).toHaveBeenCalledOnce();
+  if (kind === 'prompt') expect(done).toHaveBeenCalledWith('folder');
+  expect(dialog.innerHTML).toContain('conflicting.txt');
+  finish(true);
+  expect(done).toHaveBeenCalledOnce();
+  expect(dialog.hidden).toBe(false);
+  panel.openConflict.cancel();
+  expect(resolve).toHaveBeenCalledWith({ action: 'cancel', applyAll: false });
+  expect(dialog.hidden).toBe(true);
+});
+
+it('does not feed a previous file confirmation, digest or block acknowledgement to the next upload', async () => {
+  const { panel } = browsing();
+  const one = { size: 1, lastModified: 1000, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) };
+  panel.resolveConflict = vi.fn();
+  const upload = panel.uploadFiles([
+    { rel: 'empty', file: { size: 0, lastModified: 1000 } },
+    { rel: 'one', file: one },
+  ]);
+  const job = panel.jobs[0];
+  const confirm = { t: 'ftSendConfirm', id: job.id, fileNum: 0, skip: false, offsetBytes: 0 };
+  panel.onEvent(confirm);
+  await Promise.resolve();
+  expect(job.activeFileNum).toBe(1);
+  job.confirmWaiter = vi.fn(job.confirmWaiter);
+  panel.onEvent(confirm);
+  panel.onEvent({ t: 'ftDigest', id: job.id, fileNum: 0 });
+  expect(panel.resolveConflict).not.toHaveBeenCalled();
+  expect(job.confirmWaiter).not.toHaveBeenCalled();
+  panel.onEvent({ ...confirm, fileNum: 1 });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(job.sentWaiter).toBeTypeOf('function');
+  job.sentWaiter = vi.fn(job.sentWaiter);
+  panel.onEvent({ t: 'ftSent', id: job.id, fileNum: 0, buffered: 0 });
+  expect(job.sentWaiter).not.toHaveBeenCalled();
+  panel.onEvent({ t: 'ftSent', id: job.id, fileNum: 1, buffered: 0 });
+  await upload;
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftDone', id: job.id, fileNum: 2 });
+  expect(job.doneBytes).toBe(1);
+});
+
+it('resolves the current overwrite prompt exactly once even if an extra confirmation arrives', async () => {
+  const { panel } = browsing();
+  let answer!: (decision: string) => void;
+  panel.resolveConflict = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
+  const upload = panel.uploadFiles([{ rel: 'empty', file: { size: 0, lastModified: 1000 } }]);
+  const { id } = panel.jobs[0];
+  panel.onEvent({ t: 'ftDigest', id, fileNum: 0 });
+  panel.onEvent({ t: 'ftDigest', id, fileNum: 0 });
+  panel.onEvent({ t: 'ftSendConfirm', id, fileNum: 0, skip: false, offsetBytes: 0 });
+  await Promise.resolve();
+  expect(panel.resolveConflict).toHaveBeenCalledOnce();
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftBlock' }));
+  answer('overwrite');
+  await upload;
+  expect(panel.post).toHaveBeenCalledWith({ c: 'ftConfirm', id, fileNum: 0, skip: false, offsetBlk: 0 });
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftDone', id, fileNum: 1 });
+});
+
+it.each([1, 2])('unblocks a skipped upload but only completes single-file jobs (count %i)', async (count) => {
+  const { panel } = browsing();
+  const upload = panel.uploadFiles(Array.from({ length: count }, (_, i) => ({
+    rel: String(i), file: { size: 0, lastModified: 1000 },
+  })));
+  const job = panel.jobs[0];
+  expect(job.confirmWaiter).toBeTypeOf('function');
+  panel.onFtError(job.id, 0, 'skipped');
+  await upload;
+  expect(job.status).toBe(count === 1 ? 'done' : 'error');
+  expect(job.confirmWaiter).toBeUndefined();
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftDone' }));
 });
 
 function directoryUpload(readable: boolean) {

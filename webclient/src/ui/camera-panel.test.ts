@@ -15,6 +15,28 @@ it('creates an isolated view-camera session without changing the source config',
   expect(source.connType).toBe('default');
 });
 
+it('retires the previous camera muxer on switch and resets the fallback surface', () => {
+  const panel = new CameraPanel({
+    root: {} as HTMLElement, workerUrl: 'worker.js', getConfig: () => null, toast: vi.fn(),
+  }) as any;
+  const close = vi.fn();
+  panel.mse = { close };
+  panel.video = { hidden: false, removeAttribute: vi.fn() };
+  panel.canvas = { hidden: true };
+  panel.onEvent({ t: 'switchDisplay', index: 1 });
+  expect(panel.currentSource).toBe(1);
+  expect(panel.mse).toBeUndefined();
+  expect(close).toHaveBeenCalledOnce();
+  expect(panel.video.hidden).toBe(true);
+  expect(panel.video.removeAttribute).toHaveBeenCalledWith('src');
+  expect(panel.canvas.hidden).toBe(false);
+  panel.mse = { close };
+  panel.onEvent({ t: 'peerInfo', current: 1, displays: [] });
+  expect(close).toHaveBeenCalledOnce();
+  panel.onEvent({ t: 'peerInfo', current: 2, displays: [] });
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
 it('disconnects and terminates its independent worker after a camera session error', () => {
   vi.useFakeTimers();
   const panel = new CameraPanel({

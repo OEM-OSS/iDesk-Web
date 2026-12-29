@@ -322,7 +322,7 @@ export class WorkerHost {
             blk_id: cmd.blkId,
           }),
         });
-        void this.ackBlock(cmd.id, cmd.fileNum);
+        if (cmd.data.byteLength > 0) void this.ackBlock(cmd.id, cmd.fileNum);
         return;
       case 'ftDone':
         this.session?.sendFileResponse({
@@ -973,7 +973,7 @@ export class WorkerHost {
     while (this.backlog() > UPLOAD_BACKLOG_LIMIT && !this.tornDown) {
       await new Promise((r) => setTimeout(r, 20));
     }
-    this.deps.post({ t: 'ftSent', id, fileNum, buffered: this.backlog() });
+    if (!this.tornDown) this.deps.post({ t: 'ftSent', id, fileNum, buffered: this.backlog() });
   }
 
   /** One message onto the data channel, fragmented, in a single post so fragments never interleave. */

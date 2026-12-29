@@ -110,6 +110,21 @@ function startRacing(h: ReturnType<typeof harness>, answer = ANSWER) {
 }
 
 describe('WebRTC offer and candidates', () => {
+  it('retires candidate retries and the held relay timer when disconnected mid-race', async () => {
+    const h = harness();
+    startRacing(h);
+    h.session.onLocalCandidate(LOCAL);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    h.session.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+    const count = h.iceCandidates().length;
+    h.session.onLocalCandidate(LOCAL);
+    vi.advanceTimersByTime(CANDIDATE_RESEND_MS + RELAY_FALLBACK_DELAY_MS);
+    expect(h.iceCandidates()).toHaveLength(count);
+    expect(h.transports()).toEqual([]);
+  });
+
   it('puts the offer in the punch request', () => {
     const h = harness();
     h.session.start({ endpoint: 'webrtc://offer', sessionKey: OFFER_KEY });

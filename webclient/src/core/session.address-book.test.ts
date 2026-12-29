@@ -46,7 +46,7 @@ function harness(config: Partial<SessionConfig>, addressBookProof?: (salt: strin
     if (msg.union?.$case !== 'login_request') throw new Error('no login request');
     return msg.union.login_request.password;
   };
-  return { events, challenge, loginPassword };
+  return { session, sent, events, challenge, loginPassword };
 }
 
 describe('address-book sign-in', () => {
@@ -54,23 +54,78 @@ describe('address-book sign-in', () => {
     await sodiumReady();
   });
 
-  it('answers each challenge anew without offering any credentials for storage', async () => {
+  it('answers only once per connection and gets a fresh proof on reconnect without storing credentials', async () => {
     const h1 = await computeLoginH1('escrowed-pw', 'device-salt');
     const asked: string[] = [];
-    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, async (salt, challenge) => {
+    const connect = () => harness({ addressBook: { url: '/u', csrfToken: 't' } }, async (salt, challenge) => {
       asked.push(salt, challenge);
       return hex(await loginHashFromH1(h1, challenge));
     });
 
+    const h = connect();
     await h.challenge('device-salt', 'chal-1');
 
     expect(asked).toEqual(['device-salt', 'chal-1']);
     expect(h.loginPassword()).toEqual(await loginHashFromH1(h1, 'chal-1'));
     expect(h.events).toContainEqual({ t: 'bookSignIn' });
     await h.challenge('device-salt', 'next');
+    expect(h.sent).toHaveLength(1);
+    expect(asked).toEqual(['device-salt', 'chal-1']);
+    const next = connect();
+    await next.challenge('device-salt', 'next');
     expect(asked).toEqual(['device-salt', 'chal-1', 'device-salt', 'next']);
-    expect(h.events.some((e) => e.t === 'credentials')).toBe(false);
-    expect(h.loginPassword()).toEqual(await loginHashFromH1(h1, 'next'));
+    expect([...h.events, ...next.events].some((e) => e.t === 'credentials')).toBe(false);
+    expect(next.loginPassword()).toEqual(await loginHashFromH1(h1, 'next'));
+  });
+
+  it('claims the challenge before awaiting a proof and discards a late result after disconnect', async () => {
+    let finish!: (proof: string) => void;
+    const pending = new Promise<string>((resolve) => { finish = resolve; });
+    const asked: string[] = [];
+    const h = harness({ addressBook: { url: '/u', csrfToken: 't' } }, (_, challenge) => {
+      asked.push(challenge);
+      return pending;
+    });
+    const first = h.challenge('s', 'first');
+    const duplicate = h.challenge('s', 'again');
+    h.session.disconnect();
+    finish('ab'.repeat(32));
+    await Promise.all([first, duplicate]);
+    expect(asked).toEqual(['first']);
+    expect(h.sent).toHaveLength(0);
+    expect(h.events.some((ev) => ev.t === 'bookSignIn')).toBe(false);
+    expect(h.session.currentState).toBe('closed');
+  });
+
+  it('never publishes pending saved or typed credentials after a disconnect', async () => {
+    for (const config of [{ password: 'typed' }, { savedHashHex: 'ab'.repeat(32) }]) {
+      const h = harness(config);
+      const login = h.challenge('s', 'c');
+      h.session.disconnect();
+      await login;
+      expect(h.events.some((ev) => ev.t === 'credentials')).toBe(false);
+      expect(h.sent).toHaveLength(0);
+    }
+  });
+
+  it.each(['streaming', 'closed', 'error'] as const)('ignores the first hash in state %s', async (state) => {
+    const h = harness({ password: 'typed' });
+    (h.session as any).setState(state);
+    await h.challenge('s', 'c');
+    expect(h.session.currentState).toBe(state);
+    expect(h.sent).toHaveLength(0);
+    expect(h.events).toEqual([{ t: 'state', state }]);
+  });
+
+  it('does not reset a pending Windows selection after login was sent', async () => {
+    const h = harness({});
+    const inner = h.session as any;
+    inner.loginSent = true;
+    inner.pendingWindowsSids = new Set([2]);
+    await h.challenge('s', 'c');
+    expect(inner.pendingWindowsSids).toEqual(new Set([2]));
+    expect(h.events).toHaveLength(0);
+    expect(h.sent).toHaveLength(0);
   });
 
   it('agrees with the console on the final response for a fixed vector (raw digests, hex only on the wire)', async () => {

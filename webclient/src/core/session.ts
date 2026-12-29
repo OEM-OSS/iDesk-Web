@@ -208,6 +208,7 @@ export class Session {
   private uuid = '';
   private decoding: SupportedDecoding = baselineDecoding();
   private loginSent = false;
+  private hashHandled = false;
   /** Only an exact response to this controller-generated timestamp can start capture. */
   private pendingVoiceCallTimestamp: bigint | null = null;
   private voiceCallAccepted = false;
@@ -726,6 +727,10 @@ export class Session {
     this.sinks.emit({ t: 'transport', kind: this.webRtcKind });
   }
 
+  private canAnswerHash(): boolean {
+    return !this.loginSent && this.state !== 'streaming' && this.state !== 'error' && this.state !== 'closed';
+  }
+
   private async dispatch(msg: Message): Promise<void> {
     const u = msg.union;
     switch (u?.$case) {
@@ -738,21 +743,29 @@ export class Session {
         }
         return;
       case 'hash': {
+        // Claim before emitting events or awaiting a credential. A second
+        // frame on this connection must never trigger another proof or login.
+        if (this.hashHandled || !this.canAnswerHash()) return;
+        this.hashHandled = true;
         this.pendingWindowsSids = undefined;
         this.setState('login');
+        if (!this.canAnswerHash()) return;
         let passwordHash: Uint8Array;
         const plaintextPassword = this.config.password;
         this.config.password = '';
         if (this.config.savedHashHex) {
           // Reuse a remembered h1 (SHA256(pw||salt)) — no plaintext needed.
           passwordHash = await loginHashFromH1(hexToBytes(this.config.savedHashHex), u.hash.challenge);
+          if (!this.canAnswerHash()) return;
         } else if (plaintextPassword.length > 0) {
           const h1 = await computeLoginH1(plaintextPassword, u.hash.salt);
+          if (!this.canAnswerHash()) return;
           this.sinks.emit({ t: 'credentials', hashHex: bytesToHex(h1) });
           passwordHash = await loginHashFromH1(h1, u.hash.challenge);
+          if (!this.canAnswerHash()) return;
         } else if (this.config.addressBook && this.sinks.addressBookProof) {
           const proof = await this.sinks.addressBookProof(u.hash.salt, u.hash.challenge).catch(() => null);
-          if (this.state === 'error' || this.state === 'closed') return;
+          if (!this.canAnswerHash()) return;
           if (proof && /^[0-9a-f]{64}$/i.test(proof)) {
             this.sinks.emit({ t: 'bookSignIn' });
             passwordHash = hexToBytes(proof);
@@ -769,6 +782,7 @@ export class Session {
           const preferred = this.decodingWithPreference(remembered);
           if (preferred) this.decoding = preferred;
         }
+        if (!this.canAnswerHash()) return;
         this.loginSent = true;
         // An empty password is a request to be let in by hand: the remote
         // opens its accept prompt and, in password-or-click mode, says
@@ -797,7 +811,7 @@ export class Session {
             initialOptions: this.config.initialOptions,
           }),
         );
-        if (manualAccept) this.setState('needAccept', tl('waiting_for_remote_user_accept_2'));
+        if (manualAccept && this.state === 'login') this.setState('needAccept', tl('waiting_for_remote_user_accept_2'));
         return;
       }
       case 'login_response': {
@@ -1470,6 +1484,7 @@ export class Session {
   private setState(state: SessionState, detail?: string, peerInitiated = false): void {
     this.state = state;
     if (state === 'closed' || state === 'error') {
+      this.endRace();
       this.pendingWindowsSids = undefined;
       this.pendingVoiceCallTimestamp = null;
       this.voiceCallAccepted = false;

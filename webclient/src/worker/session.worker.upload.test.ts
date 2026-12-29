@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkerHost } from './session.worker';
 
 type Internals = {
-  session: { sendFileResponse: ReturnType<typeof vi.fn> };
+  session: { sendFileResponse: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> };
   transport: 'relay' | 'webrtc';
   rtcPosted: number;
 };
@@ -11,7 +11,7 @@ function upload(): { host: WorkerHost; posts: unknown[]; inner: Internals } {
   const posts: unknown[] = [];
   const host = new WorkerHost({ post: (m) => posts.push(m) });
   const inner = host as unknown as Internals;
-  inner.session = { sendFileResponse: vi.fn() };
+  inner.session = { sendFileResponse: vi.fn(), disconnect: vi.fn() };
   return { host, posts, inner };
 }
 
@@ -19,6 +19,25 @@ const acks = (posts: unknown[]) => posts.filter((p) => (p as { t: string }).t ==
 
 describe('WorkerHost upload self-clocking (#155)', () => {
   afterEach(() => vi.useRealTimers());
+
+  it('forwards EOF without acknowledging it as a block for the next file', () => {
+    const { host, posts, inner } = upload();
+    host.handle({ c: 'ftBlock', id: 1, fileNum: 0, data: new Uint8Array(), blkId: 0 });
+    host.handle({ c: 'ftBlock', id: 1, fileNum: 1, data: new Uint8Array(1), blkId: 0 });
+    expect(inner.session.sendFileResponse).toHaveBeenCalledTimes(2);
+    expect(acks(posts)).toEqual([{ t: 'ftSent', id: 1, fileNum: 1, buffered: 0 }]);
+  });
+
+  it('drops a pending block acknowledgement after teardown', async () => {
+    vi.useFakeTimers();
+    const { host, posts, inner } = upload();
+    inner.transport = 'webrtc';
+    inner.rtcPosted = 12 * 1024 * 1024;
+    host.handle({ c: 'ftBlock', id: 2, fileNum: 0, data: new Uint8Array(1), blkId: 0 });
+    host.handle({ c: 'disconnect' });
+    await vi.advanceTimersByTimeAsync(40);
+    expect(acks(posts)).toHaveLength(0);
+  });
 
   it('holds the block ack while the WebRTC queue is deep, counting bytes still on their way to the page', async () => {
     vi.useFakeTimers();
