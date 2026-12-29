@@ -13,6 +13,7 @@ use App\Services\StaffHandover;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -38,7 +39,11 @@ class UserList extends Component
     // Modal state — null means "create", otherwise id of user being edited.
     public bool $showModal = false;
 
+    #[Locked]
     public ?int $editing = null;
+
+    #[Locked]
+    public string $editVersion = '';
 
     public string $username = '';
 
@@ -67,6 +72,7 @@ class UserList extends Component
     // "Assign devices" modal — bulk-set the owner of several devices at once.
     public bool $showAssignModal = false;
 
+    #[Locked]
     public ?int $assignUserId = null;
 
     public string $assignSearch = '';
@@ -85,7 +91,7 @@ class UserList extends Component
     #[Locked]
     public ?array $staffResult = null;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('user', 'r');
     }
@@ -164,6 +170,7 @@ class UserList extends Component
 
         $this->resetForm();
         $this->editing = $user->id;
+        $this->editVersion = $this->versionFor($user);
         $this->username = $user->username;
         $this->name = $user->name ?? '';
         $this->email = $user->email ?? '';
@@ -173,6 +180,17 @@ class UserList extends Component
         $this->is_active = $user->is_active;
         $this->device_group_ids = $user->deviceGroups()->pluck('device_groups.id')->all();
         $this->showModal = true;
+    }
+
+    private function versionFor(User $user): string
+    {
+        // Include memberships and field values: timestamps may only have second precision.
+        $fields = $user->only(['updated_at', 'browser_session_version', 'is_active', 'is_admin',
+            'role_id', 'username', 'name', 'email', 'oidc_status']);
+        $fields['groups'] = $user->groups()->orderBy('user_groups.id')->pluck('user_groups.id');
+        $fields['devices'] = $user->deviceGroups()->orderBy('device_groups.id')->pluck('device_groups.id');
+
+        return hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR));
     }
 
     public function save(): void
@@ -193,7 +211,26 @@ class UserList extends Component
             'device_group_ids.*' => [Rule::exists('device_groups', 'id')],
         ]);
 
-        $actor = auth()->user();
+        DB::transaction(fn () => $this->saveLocked($validated), 3);
+        $this->closeModal();
+    }
+
+    private function saveLocked(array $validated): void
+    {
+        $locked = User::lockForAdministration(auth()->user(), $this->editing ? [$this->editing] : []);
+        $actor = $locked->get(auth()->id());
+        $target = $locked->get($this->editing);
+        if ($this->editing) {
+            if (! $target || $this->editVersion !== $this->versionFor($target)) {
+                throw ValidationException::withMessages(['username' => __('users.edit_conflict')]);
+            }
+            abort_if(! $actor->is_admin && ($target->is($actor) || $target->is_admin || $target->role_id !== null), 403);
+            if (! $validated['is_admin'] || ! $validated['is_active']) {
+                $target->ensureAdminRemains($locked);
+            }
+            abort_if($target->is($actor) && ! $validated['is_active'], 403);
+        }
+
         $groupIds = array_map('intval', $validated['device_group_ids'] ?? []);
         $userGroupIds = array_map('intval', $validated['user_group_ids'] ?? []);
         unset($validated['device_group_ids'], $validated['user_group_ids']);
@@ -213,8 +250,6 @@ class UserList extends Component
             $existingUserGroupIds = [];
 
             if ($this->editing) {
-                $target = User::findOrFail($this->editing);
-                $this->guardTarget($target);
                 $existingDeviceGroupIds = $target->deviceGroups()->pluck('device_groups.id')
                     ->map(fn ($id) => (int) $id)->all();
                 $existingUserGroupIds = $target->userGroupIds();
@@ -256,11 +291,13 @@ class UserList extends Component
             if (($validated['password'] ?? '') === '') {
                 unset($validated['password']);
             }
-            $user = User::findOrFail($this->editing);
+            $user = $target;
             $previousRoleId = $user->role_id;
             $user->fill($validated);
             if ($user->isDirty('password') || ($user->isDirty('is_active') && ! $user->is_active)) {
                 $user->revokeAllAccess();
+            } elseif ($user->isDirty(['is_admin', 'role_id'])) {
+                $user->revokeBrowserSessions();
             } else {
                 $user->save();
             }
@@ -288,8 +325,6 @@ class UserList extends Component
             'user',
             $user->username,
         );
-
-        $this->closeModal();
     }
 
     public function toggleActive(int $id): void
@@ -300,14 +335,21 @@ class UserList extends Component
             return; // never lock yourself out
         }
 
-        $user = User::findOrFail($id);
-        $this->guardTarget($user);
-        $user->update(['is_active' => ! $user->is_active]);
+        $user = DB::transaction(function () use ($id) {
+            $locked = User::lockForAdministration(auth()->user(), [$id]);
+            $target = $locked->get($id);
+            abort_unless($target, 404);
+            $this->guardTarget($target);
+            if ($target->is_active) {
+                $target->ensureAdminRemains($locked);
+                $target->is_active = false;
+                $target->revokeAllAccess();
+            } else {
+                $target->update(['is_active' => true]);
+            }
 
-        // Disabling takes effect NOW, not at next login: revoke everything.
-        if (! $user->is_active) {
-            $this->revokeAllAccess($user);
-        }
+            return $target;
+        }, 3);
 
         ConsoleAudit::record(
             $user->is_active ? 'user.enable' : 'user.disable',
@@ -367,15 +409,9 @@ class UserList extends Component
 
         $user = User::findOrFail($id);
         $this->guardTarget($user);
-        $this->revokeAllAccess($user);
+        $user->revokeAllAccess();
 
         ConsoleAudit::record('user.force-logout', 'Forced logout of '.$user->username, 'user', $user->username);
-    }
-
-    /** Delegates to the model so reset and force-logout cannot drift apart. */
-    private function revokeAllAccess(User $user): void
-    {
-        $user->revokeAllAccess();
     }
 
     public function openHandover(int $id): void
@@ -490,7 +526,7 @@ class UserList extends Component
 
     private function resetForm(): void
     {
-        $this->reset('editing', 'username', 'name', 'email', 'user_group_ids', 'is_admin', 'role_id', 'is_active', 'password', 'device_group_ids');
+        $this->reset('editing', 'editVersion', 'username', 'name', 'email', 'user_group_ids', 'is_admin', 'role_id', 'is_active', 'password', 'device_group_ids');
         $this->resetValidation();
     }
 

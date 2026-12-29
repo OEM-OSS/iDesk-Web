@@ -41,7 +41,7 @@ class RelayNodeManager extends Component
     // Only the issuing response sees the full token. Never hydrate it into a Livewire snapshot.
     private ?string $issuedToken = null;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('setting');
     }

@@ -272,3 +272,20 @@ it('shares the per-account code budget across addresses', function () {
 
     expect(ClientToken::count())->toBe(0);
 });
+
+it('shares the code lock with the browser and consumes a client challenge once', function () {
+    $user = clientTfaUser();
+    $totp = clientEnrol($user);
+    $secret = clientPasswordStep()->json('secret');
+    $lock = \Illuminate\Support\Facades\Cache::lock('check:code-user:'.$user->id, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        clientCodeStep($secret, clientTotpNow($totp))->assertJsonStructure(['error']);
+        expect($user->clientTokens()->count())->toBe(0);
+    } finally {
+        $lock->release();
+    }
+    clientCodeStep($secret, clientTotpNow($totp))->assertJsonStructure(['access_token']);
+    clientCodeStep($secret, clientTotpNow($totp))->assertJsonStructure(['error']);
+    expect($user->clientTokens()->count())->toBe(1);
+});

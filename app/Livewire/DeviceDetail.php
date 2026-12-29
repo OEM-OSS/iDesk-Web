@@ -19,6 +19,7 @@ use App\Services\ReleaseId;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Url;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -34,6 +35,7 @@ class DeviceDetail extends Component
 
     public const TABS = ['overview', 'connections', 'activity', 'details'];
 
+    #[Locked]
     public int $deviceId;
 
     /** Every pane is rendered; this only picks the visible one. */
@@ -63,9 +65,13 @@ class DeviceDetail extends Component
     /** Per-request memo of the viewer's scope; resolving it costs queries. */
     private ?Builder $visibleScope = null;
 
-    public function mount(int $deviceId): void
+    public function boot(): void
     {
         $this->authorizeConsole('device', 'r');
+    }
+
+    public function mount(int $deviceId): void
+    {
         $this->deviceId = $deviceId;
         $this->note = (string) $this->device()->note;
         // The list's Share action lands on the share card (?share=1#share).

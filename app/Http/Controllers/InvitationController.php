@@ -57,6 +57,17 @@ class InvitationController extends Controller
         $user = null;
 
         DB::transaction(function () use ($invitation, $validated, &$user) {
+            // Match the offboarding order: inviter first, then the outstanding invitation.
+            $inviter = User::query()->lockForUpdate()->find($invitation->invited_by);
+            $invitation = Invitation::query()->where('token_hash', $invitation->token_hash)
+                ->lockForUpdate()->find($invitation->id);
+            abort_unless($invitation && $inviter && (int) $invitation->invited_by === $inviter->id
+                && $inviter->is_active && ! $inviter->isSsoPending() && $inviter->consoleAllows('user', 'rw')
+                && (! $invitation->is_admin || $inviter->is_admin), 403, __('messages.invite_invalid'));
+            abort_if(! $inviter->is_admin
+                && array_diff($invitation->device_group_ids ?? [], $inviter->accessibleDeviceGroupIds()) !== [],
+                403, __('messages.invite_invalid'));
+
             // Claim the invitation FIRST with a conditional update. The write
             // only lands while the row is still unaccepted and unexpired, so a
             // double-submit cannot produce two accounts (same pattern as the
@@ -73,7 +84,7 @@ class InvitationController extends Controller
             // A group can disappear or acquire new folder or book grants
             // while the link is pending. Check before creating the account.
             $userGroupIds = UserGroup::whereIn('id', $invitation->user_group_ids ?? [])->pluck('id')->all();
-            $grantable = UserGroup::grantableIds($invitation->inviter, $userGroupIds);
+            $grantable = UserGroup::grantableIds($inviter, $userGroupIds);
             abort_if(array_diff($userGroupIds, $grantable) !== [], 403, __('messages.invite_invalid'));
 
             $user = User::create([
@@ -94,7 +105,7 @@ class InvitationController extends Controller
             $user->deviceGroups()->sync($deviceGroupIds);
 
             Invitation::whereKey($invitation->getKey())->update(['accepted_user_id' => $user->id]);
-        });
+        }, 3);
 
         Auth::login($user);
         $request->session()->regenerate();

@@ -174,7 +174,7 @@
                                             </td>
                                             @foreach ($levels as $lvl)
                                                 <td class="text-center">
-                                                    <input class="form-check-input" type="radio"
+                                                    <input class="form-check-input" type="radio" name="rl-perm-{{ $res }}"
                                                            aria-label="{{ ($resourceLabels[$res] ?? $res).' '.$levelLabels[$lvl] }}"
                                                            wire:model="permissions.{{ $res }}" value="{{ $lvl }}">
                                                 </td>

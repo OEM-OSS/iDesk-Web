@@ -371,3 +371,25 @@ it('lets someone who can fix the relay in, and marks them for repair', function 
     test()->assertAuthenticatedAs($admin);
     expect(session('mail_repair'))->toBeTrue();
 });
+
+it('serializes email codes and invalidates an already loaded copy of the challenge', function () {
+    Mail::fake();
+    enableEmailVerification();
+    $user = verifiableUser();
+    passwordLogin();
+    $pending = session('email_verify');
+    $code = capturedCode();
+    $lock = \Illuminate\Support\Facades\Cache::lock('check:code-user:'.$user->id, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->post(route('login.email.attempt'), ['code' => $code])->assertSessionHasErrors('code');
+        $this->assertGuest();
+    } finally {
+        $lock->release();
+    }
+    $this->post(route('login.email.attempt'), ['code' => $code])->assertRedirect(route('overview'));
+    $this->post('/logout');
+    $this->withSession(['email_verify' => $pending])->post(route('login.email.attempt'), ['code' => $code])
+        ->assertRedirect(route('login'));
+    $this->assertGuest();
+});

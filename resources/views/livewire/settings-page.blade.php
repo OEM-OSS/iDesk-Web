@@ -54,6 +54,9 @@
             'maintenance' => ['ri-database-2-line', __('settings.maintenance')],
             'backups' => ['ri-archive-line', __('backups.backups')],
         ];
+        if (! auth()->user()?->is_admin) {
+            unset($tabs['sso'], $tabs['backups']);
+        }
     @endphp
     {{-- The label stays visible at every width. Six tabs do not fit across a
          390px screen, but .rd-tabbar is a horizontal scroller (section 17 of
@@ -486,6 +489,7 @@
         </div>
 
         {{-- ============================= SSO ============================= --}}
+        @if (auth()->user()?->is_admin)
         <div class="tab-pane {{ $tab === 'sso' ? 'show active' : '' }}">
             <div class="row">
                 <div class="col-lg-8">
@@ -657,6 +661,7 @@
                 </div>
             </div>
         </div>
+        @endif
 
         {{-- ============================ EMAIL ============================ --}}
         <div class="tab-pane {{ $tab === 'email' ? 'show active' : '' }}">
@@ -985,9 +990,11 @@
         </div>
 
         {{-- =========================== BACKUPS =========================== --}}
+        @if (auth()->user()?->is_admin)
         <div class="tab-pane {{ $tab === 'backups' ? 'show active' : '' }}">
             @livewire(App\Livewire\BackupManager::class)
         </div>
+        @endif
 
     </div>
 </div>

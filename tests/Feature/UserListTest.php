@@ -189,3 +189,58 @@ it('preselects the devices a user already owns when opening assign', function ()
         ->call('openAssign', $target->id)
         ->assertSet('assignDeviceIds', [$owned->id]);
 });
+
+it('refuses demotion and deactivation of the last approved active super-admin', function () {
+    $admin = User::factory()->admin()->create();
+    User::factory()->admin()->create(['is_active' => false]);
+    User::factory()->admin()->create()->forceFill(['oidc_status' => 'pending'])->save();
+    foreach (['is_admin', 'is_active'] as $field) {
+        Livewire::actingAs($admin)->test(UserList::class)->call('edit', $admin->id)
+            ->set($field, false)->call('save')->assertHasErrors('is_admin');
+    }
+    expect($admin->fresh()->is_admin)->toBeTrue()->and($admin->fresh()->is_active)->toBeTrue();
+});
+
+it('rejects an editor left open during offboarding and a same-second membership change', function () {
+    $admin = User::factory()->admin()->create();
+    $target = User::factory()->create();
+    $editor = Livewire::actingAs($admin)->test(UserList::class)->call('edit', $target->id);
+    $target->deviceGroups()->attach(\App\Models\DeviceGroup::create(['name' => 'new grant'])->id);
+    $editor->call('save')->assertHasErrors('username');
+    expect($target->deviceGroups()->count())->toBe(1);
+
+    $editor->call('edit', $target->id);
+    \App\Services\StaffHandover::run($admin, $target->id, null, true);
+    $editor->call('save')->assertHasErrors('username');
+    expect($target->fresh()->is_active)->toBeFalse()->and($target->deviceGroups()->count())->toBe(0);
+});
+
+it('invalidates browser logins on demotion and on a role change', function () {
+    $admin = User::factory()->admin()->create();
+    $target = User::factory()->admin()->create();
+    $role = \App\Models\Role::create(['name' => 'Reader', 'permissions' => ['device' => 'r']]);
+    $editor = Livewire::actingAs($admin)->test(UserList::class);
+    $editor->call('edit', $target->id)->set('is_admin', false)->call('save')->assertHasNoErrors();
+    $version = $target->fresh()->browser_session_version;
+    expect($version)->not->toBe($target->browser_session_version);
+    $editor->call('edit', $target->id)->set('role_id', $role->id)->call('save')->assertHasNoErrors();
+    expect($target->fresh()->browser_session_version)->not->toBe($version);
+});
+
+it('ends API access and guest links and viewers on forced logout or disable', function (string $action) {
+    $admin = User::factory()->admin()->create();
+    $target = User::factory()->create();
+    [$token] = \App\Models\ApiToken::issue($target, 'Old', ['device' => 'r']);
+    $device = \App\Models\Device::create(['rustdesk_id' => '123450001', 'uuid' => 'logout', 'user_id' => $target->id]);
+    $share = \App\Models\DeviceShare::create([
+        'user_id' => $target->id, 'device_id' => $device->id, 'label' => 'Guest',
+        'token_hash' => \App\Models\DeviceShare::newToken()['hash'], 'max_viewers' => 1, 'expires_at' => now()->addHour(),
+    ]);
+    $viewer = $share->sessions()->create([
+        'key_hash' => hash('sha256', 'old-session'), 'started_at' => now(), 'last_seen_at' => now(),
+        'ip' => '127.0.0.1', 'user_agent' => 'Guest',
+    ]);
+    Livewire::actingAs($admin)->test(UserList::class)->call($action, $target->id);
+    expect($token->fresh())->toBeNull()->and($share->fresh()->revoked_at)->not->toBeNull()
+        ->and($viewer->fresh()->ended_at)->not->toBeNull();
+})->with(['logout' => ['forceLogout'], 'disable' => ['toggleActive']]);

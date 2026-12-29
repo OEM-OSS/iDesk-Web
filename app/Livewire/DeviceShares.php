@@ -9,6 +9,7 @@ use App\Models\DeviceShare;
 use App\Models\Strategy;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -21,6 +22,7 @@ class DeviceShares extends Component
 {
     use AuthorizesConsole, WithPagination;
 
+    #[Locked]
     public int $deviceId;
 
     public bool $creating = false;
@@ -34,9 +36,13 @@ class DeviceShares extends Component
     /** The link just created, shown once. Never stored anywhere else. */
     public ?string $newLink = null;
 
-    public function mount(int $deviceId): void
+    public function boot(): void
     {
         $this->authorizeConsole('device', 'r');
+    }
+
+    public function mount(int $deviceId): void
+    {
         $this->deviceId = $deviceId;
         $this->device();
         $this->resetForm();

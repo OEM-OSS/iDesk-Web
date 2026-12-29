@@ -193,10 +193,11 @@ class ClientOidcController extends Controller
         }
 
         $user = $outcome['user'];
+        $sessionVersion = $user->browser_session_version;
 
         // Do not hold database locks during the IdP exchange. Claim the
         // still-pending row before issuing a token or enrolling a device.
-        $completed = DB::transaction(function () use ($pending, $user) {
+        $completed = DB::transaction(function () use ($pending, $user, $sessionVersion) {
             if ($this->finishPending($pending, ['user_id' => $user->id, 'authorized_at' => now()]) !== 1) {
                 return false;
             }
@@ -207,7 +208,7 @@ class ClientOidcController extends Controller
                 'os' => $pending->device_os,
                 'name' => $pending->device_name,
                 'type' => $pending->client_type,
-            ]);
+            ], $sessionVersion);
             if ($token === null) {
                 $pending->forceFill(['failure' => DeviceEnrollment::INVALID_DEVICE])->saveOrFail();
                 $this->logAttempt($pending, $user->username, false);

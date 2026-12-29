@@ -147,10 +147,13 @@ class DeviceList extends Component
      * still decided entirely by Device::scopeVisibleTo — a role never widens
      * the fleet, so device:rw with no device-group grant lists nothing.
      */
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('device', 'r');
+    }
 
+    public function mount(): void
+    {
         // Outcome of a delete made on the device detail page, which lands here.
         $this->bulkResult = (string) session('devices.result', '');
 

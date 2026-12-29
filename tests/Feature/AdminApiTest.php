@@ -382,15 +382,20 @@ it('requires authority over every shared book when a delegate changes group memb
 // ------------------------------------------------------ device groups -------
 
 it('creates a device group and adds a device member (happy) and denies without rw', function () {
-    $rw = apiTokenPlain(['group' => 'rw']);
+    $rw = apiTokenPlain(['group' => 'rw', 'device' => 'rw']);
     $device = apiMakeDevice();
 
     $id = $this->postJson('/api/v1/device-groups', ['name' => 'Kiosks'], apiHeaders($rw))
         ->assertCreated()->json('data.id');
 
+    $limited = apiHeaders(apiTokenPlain(['group' => 'rw']));
+    $this->postJson("/api/v1/device-groups/{$id}/members", ['device_id' => $device->id], $limited)->assertForbidden();
     $this->postJson("/api/v1/device-groups/{$id}/members", ['device_id' => $device->id], apiHeaders($rw))
         ->assertOk();
+    $this->deleteJson("/api/v1/device-groups/{$id}/members", ['device_id' => $device->id], $limited)->assertForbidden();
     expect($device->fresh()->device_group_id)->toBe($id);
+    $this->deleteJson("/api/v1/device-groups/{$id}/members", ['device_id' => $device->id], apiHeaders($rw))->assertOk();
+    expect($device->fresh()->device_group_id)->toBeNull();
 
     // read token denied
     $r = apiTokenPlain(['group' => 'r']);

@@ -1751,19 +1751,37 @@ it('refuses every backup action to a view-only settings role', function () {
 
     $this->actingAs($viewer)->get(route('settings'))->assertOk();
 
-    Livewire::actingAs($viewer)->test(BackupManager::class)->assertSet('enabled', true)
-        ->call('backupNow')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('save')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('restore', 'cortendesk-backup-20260101-000000.tar')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('delete', 'cortendesk-backup-20260101-000000.tar')->assertForbidden();
+    Livewire::actingAs($viewer)->test(BackupManager::class)->assertForbidden();
+    $manager = User::factory()->create(['role_id' => Role::create([
+        'name' => 'Delegated settings', 'permissions' => ['setting' => 'rw'],
+    ])->id]);
+    $this->actingAs($manager)->get(route('settings'))->assertOk()->assertDontSee('wire:click="backupNow"', false);
+    Livewire::actingAs($manager)->test(BackupManager::class)->assertForbidden();
 
     touch(app(BackupService::class)->directory().'/cortendesk-backup-20260101-000000.tar');
-    // console-can bounces to the overview rather than rendering a 403.
+    $this->actingAs($manager)->get(route('settings.backups.download', 'cortendesk-backup-20260101-000000.tar'))
+        ->assertRedirect(route('overview'));
     $this->actingAs($viewer)->get(route('settings.backups.download', 'cortendesk-backup-20260101-000000.tar'))
         ->assertRedirect(route('overview'));
 });
 
-it('lets a manager download a backup and 404s on anything else', function () {
+it('denies backup actions on an already mounted component after demotion', function () {
+    $admin = backupAdmin();
+    $role = Role::create(['name' => 'Former admin', 'permissions' => ['setting' => 'rw']]);
+    $actions = [
+        'backupNow' => [], 'save' => [], 'testTarget' => [], 'restoreUpload' => [],
+        'restore' => ['cortendesk-backup-20260101-000000.tar'],
+        'delete' => ['cortendesk-backup-20260101-000000.tar'],
+    ];
+    foreach ($actions as $method => $args) {
+        $admin->update(['is_admin' => true]);
+        $component = Livewire::actingAs($admin)->test(BackupManager::class);
+        $admin->update(['is_admin' => false, 'role_id' => $role->id]);
+        $component->call($method, ...$args)->assertForbidden();
+    }
+});
+
+it('lets a super-admin download a backup and 404s on anything else', function () {
     backupAdmin();
     $backup = app(BackupService::class)->create();
 

@@ -21,6 +21,7 @@ use Livewire\Attributes\Locked;
 trait EditsDevices
 {
     /** Device id being edited, 0 = creating, null = modal closed. */
+    #[Locked]
     public ?int $editingId = null;
 
     public string $formRustdeskId = '';

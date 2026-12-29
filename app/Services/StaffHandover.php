@@ -6,8 +6,6 @@ use App\Models\AddressBook;
 use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
-use App\Models\DeviceShare;
-use App\Models\DeviceShareSession;
 use App\Models\GroupAccess;
 use App\Models\OidcAuthRequest;
 use App\Models\User;
@@ -27,12 +25,14 @@ final class StaffHandover
         return DB::transaction(function () use ($actor, $from, $to, $offboard) {
             // All paths lock users first and in the same order. Retry the whole
             // transaction on contention, including audit records and ACL removal.
-            $users = User::query()->whereIn('id', array_filter([$actor->id, $from, $to]))
-                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $users = User::lockForAdministration($actor, array_filter([$from, $to]));
             $admin = $users->get($actor->id);
             abort_unless($admin?->is_admin && $admin->is_active && ! $admin->isSsoPending(), 403);
             $source = $users->get($from);
             abort_unless($source, 404);
+            if ($offboard) {
+                $source->ensureAdminRemains($users);
+            }
             $next = $to === null ? null : $users->get($to);
             if ($to !== null && (! $next?->is_active || $next->isSsoPending())) {
                 throw ValidationException::withMessages(['successor_id' => __('users.invalid_successor')]);
@@ -87,12 +87,10 @@ final class StaffHandover
     private static function revoke(User $source): array
     {
         $id = $source->id;
-        $tokens = $source->clientTokens()->count();
         $source->is_active = false;
         $source->is_admin = false;
         $source->role_id = null;
-        $source->revokeAllAccess();
-        $api = $source->apiTokens()->delete();
+        $revoked = $source->revokeAllAccess();
         $memberships = $source->groups()->detach() + $source->deviceGroups()->detach();
         $rules = AddressBookRule::where('subject_type', 'user')->where('subject_id', $id)->delete();
         GroupAccess::purgeFor(GroupAccess::ACCESSOR_USER, $id);
@@ -108,14 +106,7 @@ final class StaffHandover
                     $q->orWhere('email', $source->email);
                 }
             })->delete();
-        $shares = DeviceShare::where('user_id', $id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
-        DeviceShareSession::whereNull('ended_at')
-            ->whereIn('device_share_id', DeviceShare::where('user_id', $id)->select('id'))
-            ->update(['ended_at' => now()]);
 
-        return [
-            'client_tokens' => $tokens, 'api_tokens' => $api, 'memberships' => $memberships,
-            'rules' => $rules, 'shares' => $shares,
-        ];
+        return $revoked + ['memberships' => $memberships, 'rules' => $rules];
     }
 }

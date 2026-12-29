@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
 trait DeletesDevices
 {
     /** Device ids awaiting confirmation; null = modal closed. */
+    #[\Livewire\Attributes\Locked]
     public ?array $deleteIds = null;
 
     /** "Also remove from address books". Off unless the confirm step sets it. */

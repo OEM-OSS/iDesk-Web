@@ -177,7 +177,7 @@ class ConsoleAuditList extends Component
      * /livewire/update is reachable directly, so the component guards itself
      * rather than trusting the route it happened to be rendered under.
      */
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('audit', 'rw');
     }

@@ -49,6 +49,7 @@ class AddressBookManager extends Component
     public string $tagColor = '#2563EB';
 
     // Entry form (create when $entryId is null, edit otherwise)
+    #[Locked]
     public ?int $entryId = null;
 
     public string $entryRustdeskId = '';
@@ -103,6 +104,11 @@ class AddressBookManager extends Component
             ? Crypt::encryptString($value) : null;
         $this->bookPassword = '';
         $this->entryPassword = '';
+    }
+
+    public function boot(): void
+    {
+        $this->authorizeConsole('address_book', 'r');
     }
 
     public function mount(): void

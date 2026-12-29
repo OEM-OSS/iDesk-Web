@@ -427,3 +427,17 @@ it('caps wrong 2FA codes per account whatever the address', function () {
     $this->post('/login', ['username' => $user->username, 'password' => 'secret-password']);
     $this->post('/login/2fa', ['code' => totpFor($secret)])->assertRedirect(route('overview'));
 });
+
+it('does not spend or accept a TOTP during concurrent code validation', function () {
+    [$user, $secret] = enableTwoFactor(User::factory()->create(['password' => Hash::make('secret-password')]));
+    $this->post('/login', ['username' => $user->username, 'password' => 'secret-password']);
+    $lock = \Illuminate\Support\Facades\Cache::lock('check:code-user:'.$user->id, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->post('/login/2fa', ['code' => totpFor($secret)])->assertSessionHasErrors('code');
+        $this->assertGuest();
+    } finally {
+        $lock->release();
+    }
+    $this->post('/login/2fa', ['code' => totpFor($secret)])->assertRedirect(route('overview'));
+});

@@ -652,10 +652,9 @@ it('never lets a delegated group-manager add an accessor to a folder they cannot
 
     Livewire::actingAs($manager)
         ->test(GroupList::class)
-        ->call('edit', 'devices', $finance->id)
-        ->set('accessor_group_ids', [$support->id])
-        ->call('save')
-        ->assertHasNoErrors();
+        ->call('edit', 'devices', $finance->id)->assertForbidden();
+    Livewire::actingAs($manager)->test(GroupList::class)
+        ->call('deleteGroup', 'devices', $finance->id)->assertForbidden();
 
     expect($finance->fresh()->accessorUserGroupIds())->toBe([])
         ->and(Device::visibleTo($manager->fresh())->count())->toBe(0);
@@ -690,12 +689,12 @@ it('leaves a folder grant it cannot see alone when a delegated group-manager sav
     Livewire::actingAs($manager)
         ->test(GroupList::class)
         ->call('edit', 'users', $support->id)
-        ->set('device_group_ids', [$ours->id])
-        ->call('save')
-        ->assertHasNoErrors();
+        ->assertForbidden();
+    Livewire::actingAs($manager)->test(GroupList::class)
+        ->call('deleteGroup', 'users', $support->id)->assertForbidden();
 
     expect($support->fresh()->deviceGroups()->pluck('device_groups.id')->all())
-        ->toEqualCanonicalizing([$finance->id, $ours->id]);
+        ->toEqualCanonicalizing([$finance->id]);
 });
 
 it('still lets an administrator grant admin, roles and any device group', function () {
@@ -872,4 +871,81 @@ it('labels a role holder with their role name in the topbar', function () {
     $user = userWithRole(['device' => 'r'], 'Helpdesk');
 
     $this->actingAs($user)->get(route('overview'))->assertOk()->assertSee('Helpdesk');
+});
+
+it('retains every SSO setting and the inaccessible current default while a delegate saves other settings', function () {
+    $manager = userWithRole(['setting' => 'rw']);
+    $current = DeviceGroup::create(['name' => 'Initial']);
+    $hidden = DeviceGroup::create(['name' => 'Outside']);
+    $allowed = DeviceGroup::create(['name' => 'Allowed']);
+    $manager->deviceGroups()->attach($allowed->id);
+    Setting::put(\App\Services\DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $current->id);
+    Setting::put('oidc_discovery_url', 'https://identity.example.test');
+    Setting::put('oidc_client_secret', 'existing-encrypted-value');
+    $snapshot = fn () => Setting::query()->where('key', 'like', 'oidc_%')->orderBy('key')->pluck('value', 'key')->all();
+    $before = $snapshot();
+
+    $editor = Livewire::actingAs($manager)->test(SettingsPage::class)
+        ->assertDontSee('wire:model="oidcDiscoveryUrl"', false)->assertSet('oidcDiscoveryUrl', '')
+        ->set('oidcEnabled', true)->set('oidcDefaultAdmin', true)->set('oidcDisableLocalLogin', true)
+        ->set('oidcDiscoveryUrl', 'https://other.example.test')->set('oidcClientSecret', 'changed')
+        ->set('onlineWindow', 88)->call('save')->assertHasNoErrors();
+    expect($snapshot())->toBe($before)->and(Setting::get('online_window'))->toBe('88')
+        ->and(\App\Services\DeviceEnrollment::defaultGroup()->id)->toBe($current->id);
+    $editor->set('defaultDeviceGroupId', $hidden->id)->call('save')->assertHasErrors('defaultDeviceGroupId')
+        ->set('defaultDeviceGroupId', $allowed->id)->call('save')->assertHasNoErrors();
+    expect(\App\Services\DeviceEnrollment::defaultGroup()->id)->toBe($allowed->id);
+    $editor->call('testOidc')->assertForbidden();
+});
+
+it('keeps a new folder visible to its creator and checks access again on save', function () {
+    $manager = userWithRole(['group' => 'rw']);
+    $editor = Livewire::actingAs($manager)->test(GroupList::class)
+        ->call('create', 'devices')->set('name', 'Branch')->call('save')->assertHasNoErrors();
+    $folder = DeviceGroup::where('name', 'Branch')->sole();
+    expect($manager->accessibleDeviceGroupIds())->toContain($folder->id);
+    $editor->call('edit', 'devices', $folder->id)->set('name', 'Stale');
+    $manager->deviceGroups()->detach($folder->id);
+    $editor->call('save')->assertForbidden();
+    expect($folder->fresh()->name)->toBe('Branch');
+});
+
+it('refuses a pending invitation after the inviter loses its folder', function () {
+    $inviter = userWithRole(['user' => 'rw']);
+    $folder = DeviceGroup::create(['name' => 'Limited']);
+    $inviter->deviceGroups()->attach($folder->id);
+    [$invite, $plain] = Invitation::issue([
+        'email' => 'limited@example.test', 'username' => 'limited', 'device_group_ids' => [$folder->id],
+    ], $inviter);
+    $inviter->deviceGroups()->detach();
+    $this->post(route('invite.accept', $plain), ['password' => 'long-password', 'password_confirmation' => 'long-password'])
+        ->assertForbidden();
+    expect($invite->fresh()->accepted_at)->toBeNull()->and(User::where('username', 'limited')->exists())->toBeFalse();
+});
+
+it('reserves assignments, global defaults and whitelist groups for super-admins', function () {
+    $actor = userWithRole(['strategy' => 'rw']);
+    $strategy = \App\Models\Strategy::create(['name' => 'Scoped', 'enabled' => true]);
+    $group = DeviceGroup::create(['name' => 'Outside']);
+    $editor = fn () => Livewire::actingAs($actor)->test(\App\Livewire\StrategyList::class);
+    $editor()->assertDontSee('openAssign(')->call('openAssign', $strategy->id)->assertForbidden();
+    $editor()->call('saveAssign')->assertForbidden();
+    $editor()->call('edit', $strategy->id)->set('formIsDefault', true)->call('previewSave')->assertForbidden();
+    $editor()->call('edit', $strategy->id)->set('formIdWhitelistGroups', [$group->id])->call('previewSave')->assertForbidden();
+    $editor()->call('edit', $strategy->id)->set('formNote', 'allowed')->call('previewSave')
+        ->call('confirmSave')->assertHasNoErrors();
+    expect($strategy->fresh()->note)->toBe('allowed');
+});
+
+it('rechecks read permissions on hydrated requests and names radio groups per row', function () {
+    $actor = userWithRole(['user' => 'rw']);
+    $editor = Livewire::actingAs($actor)->test(UserList::class);
+    $actor->role->update(['permissions' => Role::normalizePermissions(['audit' => 'r'])]);
+    $actor->refresh();
+    $editor->call('resetFilters')->assertForbidden();
+    foreach (['api-token-manager' => 'at', 'role-list' => 'rl'] as $view => $prefix) {
+        expect(file_get_contents(resource_path('views/livewire/'.$view.'.blade.php')))
+            ->toContain('name="'.$prefix.'-perm-{{ $res }}"');
+    }
+    expect(substr_count(file_get_contents(resource_path('views/livewire/account-profile.blade.php')), 'name="theme"'))->toBe(3);
 });

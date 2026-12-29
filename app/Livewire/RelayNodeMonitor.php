@@ -25,9 +25,13 @@ class RelayNodeMonitor extends Component
     #[Locked]
     public ?int $selectedId = null;
 
-    public function mount(array $ids): void
+    public function boot(): void
     {
         $this->authorizeConsole('setting');
+    }
+
+    public function mount(array $ids): void
+    {
         $this->ids = $ids;
     }
 

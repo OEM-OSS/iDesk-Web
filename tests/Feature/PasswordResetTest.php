@@ -212,6 +212,7 @@ it('revokes existing sessions and client tokens on reset', function () {
     // attacker holds has to stop working.
     $user = User::factory()->create(['username' => 'marc', 'email' => 'marc@example.com']);
     ClientToken::issue($user, ['id' => '123', 'uuid' => 'u']);
+    [$api] = \App\Models\ApiToken::issue($user, 'Before reset', ['device' => 'r']);
 
     $token = requestReset('marc');
     $this->post(route('password.update', ['token' => $token]), [
@@ -220,6 +221,7 @@ it('revokes existing sessions and client tokens on reset', function () {
     ]);
 
     expect(ClientToken::query()->where('user_id', $user->id)->count())->toBe(0);
+    expect($api->fresh())->toBeNull();
     expect($user->fresh()->browser_session_version)->toHaveLength(32);
 });
 

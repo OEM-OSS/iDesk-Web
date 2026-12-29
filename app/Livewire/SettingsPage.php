@@ -121,6 +121,7 @@ class SettingsPage extends Component
     public string $oidcClientSecret = '';
 
     /** Whether a secret is already stored, so the UI can say so without revealing it. */
+    #[Locked]
     public bool $oidcClientSecretSet = false;
 
     public string $oidcScopes = '';
@@ -234,6 +235,11 @@ class SettingsPage extends Component
 
     public string $pruneResult = '';
 
+    public function boot(): void
+    {
+        $this->authorizeConsole('setting', 'r');
+    }
+
     public function mount(): void
     {
         // "View" opens the screen read-only; every mutator below re-checks for
@@ -242,7 +248,6 @@ class SettingsPage extends Component
         // credentials out of the component state. Keep it that way: any future
         // card that hydrates a plaintext secret into a public property would
         // leak it to a view-only role.
-        $this->authorizeConsole('setting', 'r');
 
         // Only an explicit override belongs in the form. Saving another tab
         // must not pin the ID server inherited from IDESK_ID_SERVER or APP_URL.
@@ -264,20 +269,22 @@ class SettingsPage extends Component
         $this->twoFactorRequired = Setting::get('two_factor_required', '0') === '1';
         $this->twoFactorRequiredAdmins = Setting::get('two_factor_required_admins', '0') === '1';
 
-        $this->oidcEnabled = Setting::get('oidc_enabled', '0') === '1';
-        $this->oidcDiscoveryUrl = Setting::get('oidc_discovery_url', '') ?? '';
-        $this->oidcPublicBaseUrl = Setting::get('oidc_public_base_url', '') ?? '';
-        $this->oidcClientId = Setting::get('oidc_client_id', '') ?? '';
-        $this->oidcClientSecretSet = trim((string) Setting::get('oidc_client_secret', '')) !== '';
-        $this->oidcScopes = Setting::get('oidc_scopes', 'openid email profile') ?? '';
-        $this->oidcButtonLabel = Setting::get('oidc_button_label', '') ?? '';
-        $this->oidcNewUserPolicy = Setting::get('oidc_new_user_policy', 'deny') ?? 'deny';
-        $this->oidcDefaultAdmin = Setting::get('oidc_default_admin', '0') === '1';
-        $this->oidcDefaultGroupId = (int) (Setting::get('oidc_default_group_id', '0') ?: 0);
-        $this->oidcAllowedDomains = Setting::get('oidc_allowed_domains', '') ?? '';
-        $this->oidcRequireVerifiedEmail = Setting::get('oidc_require_verified_email', '0') === '1';
-        $this->oidcLogoutEnabled = Setting::get('oidc_logout_enabled', '0') === '1';
-        $this->oidcDisableLocalLogin = Setting::get('oidc_disable_local_login', '0') === '1';
+        if (auth()->user()->is_admin) {
+            $this->oidcEnabled = Setting::get('oidc_enabled', '0') === '1';
+            $this->oidcDiscoveryUrl = Setting::get('oidc_discovery_url', '') ?? '';
+            $this->oidcPublicBaseUrl = Setting::get('oidc_public_base_url', '') ?? '';
+            $this->oidcClientId = Setting::get('oidc_client_id', '') ?? '';
+            $this->oidcClientSecretSet = trim((string) Setting::get('oidc_client_secret', '')) !== '';
+            $this->oidcScopes = Setting::get('oidc_scopes', 'openid email profile') ?? '';
+            $this->oidcButtonLabel = Setting::get('oidc_button_label', '') ?? '';
+            $this->oidcNewUserPolicy = Setting::get('oidc_new_user_policy', 'deny') ?? 'deny';
+            $this->oidcDefaultAdmin = Setting::get('oidc_default_admin', '0') === '1';
+            $this->oidcDefaultGroupId = (int) (Setting::get('oidc_default_group_id', '0') ?: 0);
+            $this->oidcAllowedDomains = Setting::get('oidc_allowed_domains', '') ?? '';
+            $this->oidcRequireVerifiedEmail = Setting::get('oidc_require_verified_email', '0') === '1';
+            $this->oidcLogoutEnabled = Setting::get('oidc_logout_enabled', '0') === '1';
+            $this->oidcDisableLocalLogin = Setting::get('oidc_disable_local_login', '0') === '1';
+        }
 
         $this->smtpEnabled = Setting::get('smtp_enabled', '0') === '1';
         $this->smtpHost = Setting::get('smtp_host', '') ?? '';
@@ -418,6 +425,7 @@ class SettingsPage extends Component
     public function save(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $actor = auth()->user();
 
         try {
             $this->validate([
@@ -433,15 +441,17 @@ class SettingsPage extends Component
                 'relayServers' => 'array',
                 'relayServers.*.address' => 'nullable|string|max:255',
                 'relayServers.*.geo' => 'nullable|string|max:64',
-                'oidcDiscoveryUrl' => 'nullable|url|max:255',
-                'oidcPublicBaseUrl' => 'nullable|url|max:255',
-                'oidcClientId' => 'nullable|string|max:255',
-                'oidcClientSecret' => 'nullable|string|max:512',
-                'oidcScopes' => 'nullable|string|max:255',
-                'oidcButtonLabel' => 'nullable|string|max:64',
-                'oidcNewUserPolicy' => 'required|in:deny,pending,active',
-                'oidcDefaultGroupId' => 'nullable|integer|min:0',
-                'oidcAllowedDomains' => 'nullable|string|max:512',
+                ...($actor->is_admin ? [
+                    'oidcDiscoveryUrl' => 'nullable|url|max:255',
+                    'oidcPublicBaseUrl' => 'nullable|url|max:255',
+                    'oidcClientId' => 'nullable|string|max:255',
+                    'oidcClientSecret' => 'nullable|string|max:512',
+                    'oidcScopes' => 'nullable|string|max:255',
+                    'oidcButtonLabel' => 'nullable|string|max:64',
+                    'oidcNewUserPolicy' => 'required|in:deny,pending,active',
+                    'oidcDefaultGroupId' => 'nullable|integer|min:0',
+                    'oidcAllowedDomains' => 'nullable|string|max:512',
+                ] : []),
                 'smtpHost' => 'nullable|string|max:255',
                 'smtpPort' => 'required|integer|min:1|max:65535',
                 'smtpEncryption' => 'required|in:starttls,ssl,none',
@@ -481,7 +491,11 @@ class SettingsPage extends Component
             return;
         }
 
-        if ($this->defaultDeviceGroupId > 0 && ! DeviceGroup::query()->whereKey($this->defaultDeviceGroupId)->exists()) {
+        $groupChanged = $this->defaultDeviceGroupId !== (DeviceEnrollment::defaultGroup()?->id ?? 0);
+        if ($groupChanged && $this->defaultDeviceGroupId > 0 && (
+            (! $actor->is_admin && ! in_array($this->defaultDeviceGroupId, $actor->accessibleDeviceGroupIds(), true))
+            || ! DeviceGroup::query()->whereKey($this->defaultDeviceGroupId)->exists()
+        )) {
             $this->tab = 'server';
             $this->addError('defaultDeviceGroupId', __('messages.group_gone'));
 
@@ -490,7 +504,7 @@ class SettingsPage extends Component
 
         // Turning SSO on without the three fields needed to reach a provider
         // would hide the password form behind a door that doesn't open.
-        if ($this->oidcEnabled) {
+        if ($actor->is_admin && $this->oidcEnabled) {
             $missingSecret = $this->oidcClientSecret === '' && ! $this->oidcClientSecretSet;
 
             if ($this->oidcDiscoveryUrl === '' || $this->oidcClientId === '' || $missingSecret) {
@@ -538,7 +552,9 @@ class SettingsPage extends Component
         Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
         $this->webClientIceServers = (string) IceServers::normalize($this->webClientIceServers);
         Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $this->webClientIceServers);
-        Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
+        if ($groupChanged) {
+            Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
+        }
         if ($this->serverAccessMode !== ServerLink::mode()) {
             Setting::put('server_access_mode', $this->serverAccessMode);
             ConsoleAudit::record('settings.server-access', 'Server access set to '.$this->serverAccessMode, 'settings', null);
@@ -550,26 +566,29 @@ class SettingsPage extends Component
         Setting::put('two_factor_required', $this->twoFactorRequired ? '1' : '0');
         Setting::put('two_factor_required_admins', $this->twoFactorRequiredAdmins ? '1' : '0');
 
-        Setting::put('oidc_enabled', $this->oidcEnabled ? '1' : '0');
-        Setting::put('oidc_discovery_url', rtrim(trim($this->oidcDiscoveryUrl), '/'));
-        Setting::put('oidc_public_base_url', rtrim(trim($this->oidcPublicBaseUrl), '/'));
-        Setting::put('oidc_client_id', trim($this->oidcClientId));
-        Setting::put('oidc_scopes', trim($this->oidcScopes));
-        Setting::put('oidc_button_label', trim($this->oidcButtonLabel));
-        Setting::put('oidc_new_user_policy', $this->oidcNewUserPolicy);
-        Setting::put('oidc_default_admin', $this->oidcDefaultAdmin ? '1' : '0');
-        Setting::put('oidc_default_group_id', (string) $this->oidcDefaultGroupId);
-        Setting::put('oidc_allowed_domains', trim($this->oidcAllowedDomains));
-        Setting::put('oidc_require_verified_email', $this->oidcRequireVerifiedEmail ? '1' : '0');
-        Setting::put('oidc_logout_enabled', $this->oidcLogoutEnabled ? '1' : '0');
-        Setting::put('oidc_disable_local_login', $this->oidcDisableLocalLogin ? '1' : '0');
+        if ($actor->is_admin) {
+            Setting::put('oidc_enabled', $this->oidcEnabled ? '1' : '0');
+            Setting::put('oidc_discovery_url', rtrim(trim($this->oidcDiscoveryUrl), '/'));
+            Setting::put('oidc_public_base_url', rtrim(trim($this->oidcPublicBaseUrl), '/'));
+            Setting::put('oidc_client_id', trim($this->oidcClientId));
+            Setting::put('oidc_scopes', trim($this->oidcScopes));
+            Setting::put('oidc_button_label', trim($this->oidcButtonLabel));
+            Setting::put('oidc_new_user_policy', $this->oidcNewUserPolicy);
+            Setting::put('oidc_default_admin', $this->oidcDefaultAdmin ? '1' : '0');
+            Setting::put('oidc_default_group_id', (string) $this->oidcDefaultGroupId);
+            Setting::put('oidc_allowed_domains', trim($this->oidcAllowedDomains));
+            Setting::put('oidc_require_verified_email', $this->oidcRequireVerifiedEmail ? '1' : '0');
+            Setting::put('oidc_logout_enabled', $this->oidcLogoutEnabled ? '1' : '0');
+            Setting::put('oidc_disable_local_login', $this->oidcDisableLocalLogin ? '1' : '0');
 
-        // Blank means "leave the stored secret alone" — the field is never
-        // populated with the real value, so a save from the UI must not wipe it.
-        if ($this->oidcClientSecret !== '') {
-            Setting::put('oidc_client_secret', Crypt::encryptString($this->oidcClientSecret));
-            $this->oidcClientSecret = '';
-            $this->oidcClientSecretSet = true;
+            // Blank means "leave the stored secret alone" — the field is never
+            // populated with the real value, so a save from the UI must not wipe it.
+            if ($this->oidcClientSecret !== '') {
+                Setting::put('oidc_client_secret', Crypt::encryptString($this->oidcClientSecret));
+                $this->oidcClientSecret = '';
+                $this->oidcClientSecretSet = true;
+            }
+            app(OidcService::class)->forgetCaches();
         }
 
         Setting::put('smtp_enabled', $this->smtpEnabled ? '1' : '0');
@@ -625,9 +644,6 @@ class SettingsPage extends Component
         $canVerifyByEmail = app(MailSettings::class)->isEnabled();
         $this->emailLoginVerification = $this->emailLoginVerification && $canVerifyByEmail;
         Setting::put('email_login_verification', $this->emailLoginVerification ? '1' : '0');
-
-        // Endpoints and keys may have moved with the provider URL.
-        app(OidcService::class)->forgetCaches();
 
         ConsoleAudit::record('settings.update', 'Updated server settings', 'settings', null);
 
@@ -698,7 +714,7 @@ class SettingsPage extends Component
      */
     public function testOidc(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $service = app(OidcService::class);
 
@@ -847,8 +863,8 @@ class SettingsPage extends Component
 
         if (! $actor?->is_admin) {
             $visible = $actor?->accessibleDeviceGroupIds() ?? [];
-            if ($this->defaultDeviceGroupId > 0) {
-                $visible[] = $this->defaultDeviceGroupId;
+            if ($current = DeviceEnrollment::defaultGroup()) {
+                $visible[] = $current->id;
             }
             $query->whereIn('id', $visible);
         }

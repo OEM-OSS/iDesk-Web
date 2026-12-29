@@ -8,6 +8,7 @@ use App\Models\ConsoleAudit;
 use App\Support\ClientPlatform;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
@@ -33,6 +34,7 @@ class ClientDownloadManager extends Component
     public bool $showModal = false;
 
     /** null = uploading a new build, otherwise the row being edited. */
+    #[Locked]
     public ?int $editing = null;
 
     /**
@@ -63,7 +65,7 @@ class ClientDownloadManager extends Component
 
     public bool $touchedPlatform = false;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('setting', 'r');
     }

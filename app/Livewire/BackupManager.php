@@ -3,7 +3,6 @@
 namespace App\Livewire;
 
 use App\Support\Label;
-use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\ConsoleAudit;
 use App\Models\Setting;
 use App\Services\Backups\BackupService;
@@ -24,12 +23,10 @@ use Throwable;
  * file upload and long-running actions, and because its save is independent
  * of the one giant validate() the other tabs share.
  *
- * mount() checks View; every mutator re-checks Manage, because /livewire/update
- * is reachable directly (see the AuthorizesConsole docblock).
+ * Only super-admins may access backup settings, archives or restore actions.
  */
 class BackupManager extends Component
 {
-    use AuthorizesConsole;
     use WithFileUploads;
 
     public bool $enabled = true;
@@ -94,9 +91,15 @@ class BackupManager extends Component
 
     public bool $saved = false;
 
+    public function boot(): void
+    {
+        $actor = auth()->user();
+        abort_unless($actor?->is_active && $actor->is_admin, 403);
+    }
+
     public function mount(): void
     {
-        $this->authorizeConsole('setting', 'r');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $settings = BackupService::settings();
         $this->enabled = $settings['enabled'];
@@ -123,7 +126,7 @@ class BackupManager extends Component
 
     public function save(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
         $this->notice = null;
         $this->testResult = null;
@@ -221,7 +224,7 @@ class BackupManager extends Component
 
     public function backupNow(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
 
         $this->allowArchiveTime();
@@ -278,7 +281,7 @@ class BackupManager extends Component
 
     public function delete(string $name): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
 
         $backups = app(BackupService::class);
@@ -303,7 +306,7 @@ class BackupManager extends Component
 
     public function restore(string $name): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
 
         $backups = app(BackupService::class);
@@ -320,7 +323,7 @@ class BackupManager extends Component
 
     public function restoreUpload(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
 
         $this->validate(['upload' => ['required', 'file']], [

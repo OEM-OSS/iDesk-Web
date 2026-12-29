@@ -10,6 +10,7 @@ use App\Services\MailSettings;
 use App\Services\OidcService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
@@ -88,20 +89,19 @@ class PasswordResetController extends Controller
                 ->withErrors(['username' => __('messages.reset_invalid')]);
         }
 
-        // Burn the link BEFORE changing anything: if two submissions race, only
-        // the one that claims the row proceeds.
-        if (! $reset->claim()) {
+        $user = DB::transaction(function () use ($reset, $request) {
+            $user = User::query()->lockForUpdate()->find($reset->user_id);
+            if (! $user || ! $this->mayReset($user) || $reset->expires_at->isPast() || ! $reset->claim()) {
+                return null;
+            }
+            $user->forceFill(['password' => $request->input('password')])->revokeAllAccess();
+
+            return $user;
+        }, 3);
+        if (! $user) {
             return redirect()->route('login')
                 ->withErrors(['username' => __('messages.reset_used')]);
         }
-
-        $user = $reset->user;
-        $user->forceFill(['password' => $request->input('password')]);
-
-        // A reset is the recovery path for a compromised account, so it must
-        // also end every session and client token the attacker may hold. This
-        // is the same revocation an admin's "force logout" performs.
-        $user->revokeAllAccess();
 
         LoginLog::create([
             'user_id' => $user->id,

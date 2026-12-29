@@ -44,6 +44,11 @@ class AccountProfile extends Component
     /** Console language: a code from User::LOCALES, or '' to follow the browser. */
     public string $locale = '';
 
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->is_active, 403);
+    }
+
     public function mount(): void
     {
         $user = $this->user();

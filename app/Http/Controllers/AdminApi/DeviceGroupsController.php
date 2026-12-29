@@ -116,7 +116,9 @@ class DeviceGroupsController extends AdminApiController
 
     private function resolveDevice(Request $request): ?Device
     {
-        $visible = Device::visibleTo($this->token($request)->user);
+        $token = $this->token($request);
+        abort_unless($token->allows('device', 'rw') && $token->user->consoleAllows('device', 'rw'), 403);
+        $visible = Device::visibleTo($token->user);
         if ($request->filled('device_id')) {
             return $visible->find($request->input('device_id'));
         }

@@ -13,7 +13,7 @@ class ActiveSessions extends Component
 {
     use AuthorizesConsole, WithPagination;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('audit', 'r');
     }

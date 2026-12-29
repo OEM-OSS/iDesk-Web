@@ -16,6 +16,7 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 #[Fillable(['username', 'name', 'email', 'password', 'avatar', 'is_admin', 'role_id', 'is_active', 'note', 'devices_columns', 'devices_sort', 'devices_sort_direction', 'theme', 'locale', 'setup_wizard_dismissed_at', 'setup_wizard_completed_at'])]
 #[Hidden(['password', 'remember_token', 'totp_secret', 'browser_session_version', 'account_uid'])]
@@ -248,12 +249,43 @@ class User extends Authenticatable
      * reset is the recovery path for a compromised account, so leaving the
      * attacker's session or client token alive would defeat it.
      */
-    public function revokeAllAccess(): void
+    public function revokeAllAccess(): array
     {
-        DB::transaction(function () {
+        return DB::transaction(function () {
             $this->revokeBrowserSessions();
-            $this->clientTokens()->delete();
+            $clients = $this->clientTokens()->delete();
+            $api = $this->apiTokens()->delete();
+            $links = DeviceShare::where('user_id', $this->id);
+            $shares = (clone $links)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+            DeviceShareSession::whereNull('ended_at')
+                ->whereIn('device_share_id', $links->select('id'))
+                ->update(['ended_at' => now()]);
+
+            return ['client_tokens' => $clients, 'api_tokens' => $api, 'shares' => $shares];
         });
+    }
+
+    /** Lock the actor, targets and possible successors in one order inside the caller's transaction. */
+    public static function lockForAdministration(User $actor, array $ids): Collection
+    {
+        $users = self::query()->whereIn('id', [$actor->id, ...$ids])
+            ->orWhere('is_admin', true)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $current = $users->get($actor->id);
+        abort_unless($current?->is_active && ! $current->isSsoPending()
+            && $current->consoleAllows('user', 'rw')
+            && $current->browser_session_version === $actor->browser_session_version, 403);
+
+        return $users;
+    }
+
+    /** Call before changing the locked target's role, active flag or existence. */
+    public function ensureAdminRemains(Collection $lockedUsers): void
+    {
+        if ($this->is_admin && $this->is_active && ! $this->isSsoPending()
+            && ! $lockedUsers->contains(fn (User $u) => $u->id !== $this->id
+                && $u->is_admin && $u->is_active && ! $u->isSsoPending())) {
+            throw ValidationException::withMessages(['is_admin' => __('users.last_admin')]);
+        }
     }
 
     public function revokeBrowserSessions(): void

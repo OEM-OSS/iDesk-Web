@@ -197,7 +197,7 @@ it('non-admin cannot pre-register a device into a group they cannot reach', func
 
     $this->actingAs($u);
     Livewire::test(DeviceList::class)
-        ->set('editingId', 0)
+        ->call('create')
         ->set('formRustdeskId', '900111222')
         ->set('formGroupId', $other->id)
         ->call('save')

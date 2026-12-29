@@ -33,9 +33,13 @@ class ApiTokenManager extends Component
     /** Plaintext token surfaced once immediately after creation. */
     public ?string $plaintext = null;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('token', 'r');
+    }
+
+    public function mount(): void
+    {
         $this->resetForm();
     }
 

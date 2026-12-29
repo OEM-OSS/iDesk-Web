@@ -177,6 +177,7 @@ class AuthController extends Controller
         // 2FA enrolled → stash a pending marker and hand off to the challenge.
         if ($user->hasTwoFactorEnabled()) {
             $request->session()->put('2fa', [
+                'challenge' => $this->newChallenge(self::PENDING_TTL),
                 'user_id' => $user->id,
                 User::BROWSER_SESSION => $user->browser_session_version,
                 'at' => now()->timestamp,
@@ -230,7 +231,39 @@ class AuthController extends Controller
         ]);
     }
 
+    private function newChallenge(int $ttl): string
+    {
+        $key = 'web-challenge:'.bin2hex(random_bytes(24));
+        Cache::put($key, true, $ttl);
+
+        return $key;
+    }
+
+    private function withChallenge(Request $request, string $kind, callable $verify): RedirectResponse
+    {
+        $pending = $request->session()->get($kind);
+        if (empty($pending['user_id']) || empty($pending['challenge'])) {
+            return redirect()->route('login')->withErrors(['code' => __('messages.signin_session_expired')]);
+        }
+
+        // Another request can already hold the same pre-login session snapshot.
+        $lock = Cache::lock('check:code-user:'.$pending['user_id'], 60);
+
+        return $lock->get(function () use ($pending, $verify) {
+            if (! Cache::has($pending['challenge'])) {
+                return redirect()->route('login')->withErrors(['code' => __('messages.signin_session_expired')]);
+            }
+
+            return $verify();
+        }) ?: back()->withErrors(['code' => __('messages.too_many_attempts', ['seconds' => 1])]);
+    }
+
     public function emailChallenge(Request $request): RedirectResponse
+    {
+        return $this->withChallenge($request, 'email_verify', fn () => $this->emailChallengeLocked($request));
+    }
+
+    private function emailChallengeLocked(Request $request): RedirectResponse
     {
         $user = $this->emailPendingUser($request);
 
@@ -262,6 +295,9 @@ class AuthController extends Controller
             return back()->withErrors(['code' => __('messages.code_incorrect_or_expired')]);
         }
 
+        if (! Cache::forget($pending['challenge'])) {
+            return redirect()->route('login')->withErrors(['code' => __('messages.signin_session_expired')]);
+        }
         RateLimiter::clear($throttleKey);
         RateLimiter::clear(self::codeUserKey($user));
 
@@ -278,6 +314,11 @@ class AuthController extends Controller
     /** Mint and send a fresh code, invalidating the previous one. */
     public function resendEmailCode(Request $request): RedirectResponse
     {
+        return $this->withChallenge($request, 'email_verify', fn () => $this->resendEmailCodeLocked($request));
+    }
+
+    private function resendEmailCodeLocked(Request $request): RedirectResponse
+    {
         $user = $this->emailPendingUser($request);
 
         if (! $user) {
@@ -289,6 +330,7 @@ class AuthController extends Controller
         RateLimiter::hit($resendKey, self::DECAY);
 
         $remember = (bool) $request->session()->get('email_verify.remember', false);
+        Cache::forget($request->session()->get('email_verify.challenge'));
 
         if (! $this->startEmailVerification($user, $request, $remember)) {
             // The relay failed mid-challenge. Same rule as the login path: only
@@ -344,6 +386,7 @@ class AuthController extends Controller
         }
 
         $request->session()->put('email_verify', [
+            'challenge' => $this->newChallenge(self::EMAIL_PENDING_TTL),
             'user_id' => $user->id,
             User::BROWSER_SESSION => $user->browser_session_version,
             'at' => now()->timestamp,
@@ -374,7 +417,7 @@ class AuthController extends Controller
 
         $user = User::find($pending['user_id']);
 
-        return ($user && $user->is_active
+        return ($user && $user->is_active && ($pending['sent_to'] ?? null) === $user->email
             && ($pending[User::BROWSER_SESSION] ?? null) === $user->browser_session_version) ? $user : null;
     }
 
@@ -389,6 +432,11 @@ class AuthController extends Controller
     }
 
     public function twoFactorChallenge(Request $request): RedirectResponse
+    {
+        return $this->withChallenge($request, '2fa', fn () => $this->twoFactorChallengeLocked($request));
+    }
+
+    private function twoFactorChallengeLocked(Request $request): RedirectResponse
     {
         $user = $this->pendingUser($request);
         if (! $user) {
@@ -427,6 +475,9 @@ class AuthController extends Controller
             return back()->withErrors(['code' => $result['message']]);
         }
 
+        if (! Cache::forget($pending['challenge'])) {
+            return redirect()->route('login')->withErrors(['code' => __('messages.signin_session_expired')]);
+        }
         RateLimiter::clear($throttleKey);
         RateLimiter::clear(self::codeUserKey($user));
 

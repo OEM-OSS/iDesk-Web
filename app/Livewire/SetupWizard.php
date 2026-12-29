@@ -15,9 +15,13 @@ class SetupWizard extends Component
 
     public bool $deviceConnected = false;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('setting', 'r');
+    }
+
+    public function mount(): void
+    {
         $this->deviceConnected = Device::query()->whereNotNull('last_online_at')->exists();
     }
 

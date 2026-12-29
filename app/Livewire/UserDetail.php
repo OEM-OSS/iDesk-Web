@@ -11,6 +11,7 @@ use App\Models\Device;
 use App\Models\LoginLog;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -31,11 +32,16 @@ class UserDetail extends Component
     /** Rows per activity list; the full history is on the log screens. */
     public const RECENT = 25;
 
+    #[Locked]
     public int $userId;
+
+    public function boot(): void
+    {
+        $this->authorizeConsole('user', 'r');
+    }
 
     public function mount(int $userId): void
     {
-        $this->authorizeConsole('user', 'r');
         $this->userId = $userId;
         $this->target();
     }

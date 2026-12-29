@@ -356,6 +356,7 @@
 
                                         {{-- Delegated role (PLAN D4). Only a full administrator may
                                              grant one; save() strips it from anyone else's payload. --}}
+                                        @error('is_admin') <div class="text-danger fs-13">{{ $message }}</div> @enderror
                                         @unless ($is_admin)
                                             <div class="mb-3">
                                                 <label class="form-label" for="ul-role">{{ __('common.role') }}</label>

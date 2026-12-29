@@ -43,9 +43,13 @@ class ConnectionReport extends Component
     /** @var array<string,string> */
     public array $target = [];
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('audit');
+    }
+
+    public function mount(): void
+    {
         $this->period('this');
     }
 

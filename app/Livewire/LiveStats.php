@@ -11,6 +11,11 @@ use Livewire\Component;
 
 class LiveStats extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->is_active, 403);
+    }
+
     public function render()
     {
         $user = auth()->user();

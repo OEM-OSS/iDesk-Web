@@ -11,14 +11,15 @@ use Illuminate\Support\Collection;
  *
  * Route middleware only gates the initial page load; /livewire/update is
  * reachable directly, and a single screen commonly mixes read and write, so the
- * component is the authoritative surface. Mount checks the read level, every
+ * component is the authoritative surface. Boot checks the read level on every request, each
  * mutator re-checks the write level.
  */
 trait AuthorizesConsole
 {
     protected function authorizeConsole(string $resource, string $level = 'r'): void
     {
-        abort_unless(auth()->user()?->consoleAllows($resource, $level), 403);
+        $actor = auth()->user();
+        abort_unless($actor?->is_active && $actor->consoleAllows($resource, $level), 403);
     }
 
     /** Convenience for views/components that need the answer without aborting. */

@@ -44,11 +44,8 @@ class InvitationManager extends Component
     /** Whether the last create/resend actually reached the relay. */
     public bool $mailSent = false;
 
-    public function mount(): void
+    public function boot(): void
     {
-        // /livewire/update is reachable directly, so the component guards itself
-        // rather than trusting the route group it happens to be rendered under.
-        // Inviting creates a user, so it needs "Manage" on users (PLAN D4).
         $this->authorizeConsole('user', 'rw');
     }
 
