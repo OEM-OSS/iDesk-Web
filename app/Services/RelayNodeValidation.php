@@ -34,6 +34,14 @@ final class RelayNodeValidation
         return $port === $idPort || $port === $idPort - 1;
     }
 
+    // Native clients use a single WebSocket route per DNS name, regardless of TCP port.
+    public static function nativeWsDomain(string $host): ?string
+    {
+        $host = strtolower(rtrim(trim($host), '.'));
+
+        return $host === '' || filter_var($host, FILTER_VALIDATE_IP) !== false ? null : $host;
+    }
+
     // Match the browser's authority and default path. Reject ambiguous numeric hosts
     // and dot segments instead of letting the URL parser redirect to another endpoint.
     public static function wssKey(string $url): ?string

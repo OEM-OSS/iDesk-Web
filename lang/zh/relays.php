@@ -207,6 +207,7 @@ return [
     'no_command' => '请检查公网 HTTPS 地址 APP_URL、匹配的 Server 镜像版本及端口映射，确认后再生成命令。',
     'invalid_host' => '请填写域名或 IP，不含端口和协议。',
     'invalid_wss' => '请输入不含凭据和片段的 wss:// 地址。不能使用回环、未指定或含歧义的主机。',
+    'duplicate_native_ws' => '此域名已有节点启用原生 WebSocket。请更换域名，或在其中一个节点上关闭原生 WebSocket。',
     'duplicate_wss' => '此 WSS 地址已用于其他节点。',
     'key_conflict' => '409 表示实例或服务指纹冲突。主控更换 Ed25519 公钥后，请先核实新公钥并重置节点令牌，停止旧独立中继，卸载并清卷，或仅删除远端节点数据目录中的 node_snapshot.json 和 instance_uid，再使用新令牌重新注册。',
     'id_conflict' => '原生 WebSocket 将 ID 端口及其前一个端口用作 ID 和在线状态入口，请改用其他中继端口。',

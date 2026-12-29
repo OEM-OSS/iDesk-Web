@@ -71,6 +71,7 @@ class RelayPool
             $key = RelayNodeManager::fingerprint();
             $candidates = RelayNode::query()->where('enabled', true)->where('draining', false)
                 ->orderBy('sort_order')->orderBy('id')->get();
+            $nativeDomains = [];
             foreach ($candidates as $node) {
                 if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
                     continue;
@@ -79,12 +80,18 @@ class RelayPool
                     || ! $key || $node->key_fingerprint !== $key)) {
                     continue;
                 }
+                $nativeWs = $node->native_ws_enabled;
+                $domain = $nativeWs ? RelayNodeValidation::nativeWsDomain($node->advertise_host) : null;
+                if ($domain !== null) {
+                    $nativeWs = ! isset($nativeDomains[$domain]);
+                    $nativeDomains[$domain] = true;
+                }
                 $nodes[] = array_filter([
                     'uid' => strtolower($node->node_uid),
                     'host' => $node->advertise_host,
                     'port' => $node->advertise_port,
                     'native_enabled' => $node->native_enabled,
-                    'native_ws_enabled' => $node->native_ws_enabled,
+                    'native_ws_enabled' => $nativeWs,
                     'group' => $node->relay_group,
                     'probe_host' => $node->probe_host,
                     'probe_port' => $node->probe_port,
@@ -104,6 +111,7 @@ class RelayPool
     {
         $nodes = RelayNode::with('credential')->get()->keyBy(fn ($node) => strtolower($node->node_uid));
         $context = $this->context();
+        $context['probes'] = $this->probes($pool['version'])['probes'] ?? [];
         $health = app(RelayHealth::class);
         $rows = [];
         $blocked = false;
@@ -113,7 +121,8 @@ class RelayPool
             $node = $nodes->get($uid);
             $state = $node ? $health->status($node, $context) : [];
             $key = RelayNodeValidation::wssKey((string) $node?->ws_url);
-            $ready = $key !== null && ! isset($seen[$key]) && ($state['wss'] ?? null) !== 'down';
+            $ready = ($state['tcp'] ?? null) === '1' && $key !== null
+                && ! isset($seen[$key]) && ($state['wss'] ?? null) !== 'down';
             if ($ready) {
                 $seen[$key] = true;
             }

@@ -79,6 +79,12 @@ class RelayNodeManager
             ->when($node->exists, fn ($q) => $q->whereKeyNot($node->id))->exists()) {
             throw ValidationException::withMessages(['advertise_host' => __('relays.duplicate')]);
         }
+        $domain = $node->native_ws_enabled ? RelayNodeValidation::nativeWsDomain($node->advertise_host) : null;
+        if ($domain !== null && RelayNode::where('native_ws_enabled', true)
+            ->when($node->exists, fn ($q) => $q->whereKeyNot($node->id))
+            ->pluck('advertise_host')->contains(fn ($host) => RelayNodeValidation::nativeWsDomain($host) === $domain)) {
+            throw ValidationException::withMessages(['form.advertise_host' => __('relays.duplicate_native_ws')]);
+        }
     }
 
     public function create(array $data): array

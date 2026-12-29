@@ -211,6 +211,71 @@ it('rejects private loopback and ambiguous browser relay addresses', function (s
 })->with(['LOCALHOST.', 'node.localhost', '127.0.0.2', '0.0.0.0', '[::1]', '[::]',
     '[::ffff:127.0.0.1]', '[::ffff:0.0.0.0]', '0x7f000001', '127.1']);
 
+it('reserves native WebSockets by canonical domain on create and edit but not by IP', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $a = $manager->createLegacy([
+        'name' => 'A', 'advertise_host' => 'edge.example', 'advertise_port' => 31117, 'native_ws_enabled' => true,
+    ]);
+    $manager->update($a, ['name' => 'Renamed']);
+    $data = ['name' => 'B', 'advertise_host' => 'EDGE.EXAMPLE.', 'advertise_port' => 32117];
+    expect(fn () => $manager->create($data + ['native_ws_enabled' => true]))
+        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    $b = $manager->createLegacy($data + ['native_ws_enabled' => false]);
+    expect(fn () => $manager->update($b, ['native_ws_enabled' => true]))
+        ->toThrow(\Illuminate\Validation\ValidationException::class);
+    expect($b->fresh()->native_ws_enabled)->toBeFalse();
+    foreach ([33117, 34117] as $port) {
+        $manager->createLegacy([
+            'name' => 'IP '.$port, 'advertise_host' => '203.0.113.42',
+            'advertise_port' => $port, 'native_ws_enabled' => true,
+        ]);
+    }
+    expect(array_column($this->pool->published()['nodes'], 'native_ws_enabled'))->toBe([true, false, true, true]);
+});
+
+it('publishes native WebSockets only for the first eligible historical domain in pool order', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $later = $manager->createLegacy([
+        'name' => 'Later', 'advertise_host' => 'shared.example', 'sort_order' => 20, 'native_ws_enabled' => true,
+    ]);
+    $first = $manager->createLegacy([
+        'name' => 'First', 'advertise_host' => 'shared.example', 'sort_order' => 1, 'advertise_port' => 32117,
+    ]);
+    RelayNode::whereKey($first->id)->update(['advertise_host' => 'SHARED.EXAMPLE.', 'native_ws_enabled' => true]);
+    $nodes = $this->pool->published()['nodes'];
+    expect(array_column($nodes, 'uid'))->toBe([$first->node_uid, $later->node_uid])
+        ->and(array_column($nodes, 'native_ws_enabled'))->toBe([true, false])
+        ->and(array_column($nodes, 'native_enabled'))->toBe([true, true])
+        ->and($later->fresh()->native_ws_enabled)->toBeTrue();
+    $manager->enable($first, false);
+    expect(array_column($this->pool->published()['nodes'], 'native_ws_enabled'))->toBe([true]);
+});
+
+it('filters TCP failures before resolving duplicate browser endpoints in runtime and discovery', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $a = $manager->createLegacy(['name' => 'A', 'advertise_host' => 'a.example', 'ws_url' => 'wss://entry.example']);
+    $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example']);
+    $b->update(['ws_url' => 'wss://ENTRY.example.:443/']);
+    $manager->setWeb($b);
+    $version = (string) $this->pool->published()['version'];
+    $headers = $this->policyHeaders + [
+        'X-IDesk-Relay-Runtime' => '1', 'X-IDesk-Relay-Applied-Version' => $version,
+        'X-IDesk-Relay-Probe-Version' => $version,
+    ];
+    foreach (['01', '?1', '11'] as $bits) {
+        $runtime = $this->getJson('/api/server/policy', $headers + ['X-IDesk-Relay-Probe-Result' => $bits])
+            ->assertOk()->json('relay_runtime');
+        $first = $bits === '11';
+        expect(array_column($runtime['nodes'], 'web_ready'))->toBe([$first, ! $first])
+            ->and($runtime['web_blocked'])->toBe($first)
+            ->and(array_column($this->pool->candidates(true)['nodes'], 'uid'))
+            ->toBe([$first ? $a->node_uid : $b->node_uid]);
+    }
+});
+
 it('rejects WSS aliases on save and isolates legacy duplicates and invalid endpoints at discovery', function () {
     $this->migration->migrate();
     $manager = app(RelayNodeManager::class);

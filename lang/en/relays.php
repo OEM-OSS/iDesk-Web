@@ -207,6 +207,7 @@ return [
     'no_command' => 'Check the public HTTPS APP_URL, matching Server image reference and port mappings before generating a command.',
     'invalid_host' => 'Enter a domain or IP without a port or protocol.',
     'invalid_wss' => 'Use a wss:// URL without credentials or fragments. Loopback, unspecified and ambiguous hosts are unavailable.',
+    'duplicate_native_ws' => 'Another node uses native WebSockets on this domain. Use a different domain or disable native WebSockets on one node.',
     'duplicate_wss' => 'Another node already uses this WSS URL.',
     'key_conflict' => '409 indicates an instance or service fingerprint conflict. If the controller Ed25519 key changed, verify the new public key and reset the node token. Stop the old standalone relay. Uninstall and clear its volume, or delete node_snapshot.json and instance_uid from its remote data directory, then register with the new token.',
     'id_conflict' => 'Native WebSockets reserve the ID port and the port immediately below it. Choose a different relay port.',

@@ -130,7 +130,7 @@ SH,
 
     private function proxy(string $url, int $port): string
     {
-        $raw = RelayNodeValidation::validUrl($url, 'wss') ? (string) parse_url($url, PHP_URL_PATH) : '';
+        $raw = RelayNodeValidation::validUrl($url, 'wss') ? (parse_url($url, PHP_URL_PATH) ?? '/') : '';
         $path = rtrim($raw, '/');
         // Only plain path segments may become part of an unquoted nginx directive.
         if (! preg_match('#\A(?:/(?!\.{1,2}(?:/|$))[a-zA-Z0-9._~-]+)+\z#', $path)) {
@@ -152,6 +152,6 @@ location __LOCATION__ {
     proxy_send_timeout 3600s;
     proxy_buffering off;
 }
-NGINX, ['__LOCATION__' => $raw === '/' ? '/' : '^~ '.$path, '__PORT__' => (string) $port]);
+NGINX, ['__LOCATION__' => $raw === '/' ? '= /' : '^~ '.$path, '__PORT__' => (string) $port]);
     }
 }
