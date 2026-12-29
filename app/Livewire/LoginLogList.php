@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
+use App\Livewire\Concerns\ManagesLogSelection;
 use App\Models\LoginLog;
 use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
@@ -13,7 +14,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LoginLogList extends Component
 {
-    use AuthorizesConsole, WithPagination;
+    use AuthorizesConsole, ManagesLogSelection, WithPagination;
 
     protected string $paginationTheme = 'bootstrap';
 
@@ -38,35 +39,22 @@ class LoginLogList extends Component
         $this->authorizeConsole('audit', 'rw');
     }
 
-    public function updatedSearch(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateFrom(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateTo(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedPerPage(): void
-    {
-        $this->resetPage();
-    }
-
     public function resetFilters(): void
     {
         $this->reset('search', 'dateFrom', 'dateTo');
-        $this->resetPage();
+        $this->resetLogPage();
+    }
+
+    protected function visibleLogs(): Builder
+    {
+        $this->authorizeConsole('audit', 'rw');
+
+        return LoginLog::query();
     }
 
     protected function query(): Builder
     {
-        return LoginLog::query()
+        return $this->visibleLogs()
             ->when($this->search !== '', function (Builder $q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function (Builder $q) use ($s) {
@@ -106,8 +94,6 @@ class LoginLogList extends Component
 
     public function render()
     {
-        return view('livewire.login-log-list', [
-            'logs' => $this->query()->paginate($this->perPage),
-        ]);
+        return view('livewire.login-log-list', $this->logViewData('logs', $this->query()));
     }
 }

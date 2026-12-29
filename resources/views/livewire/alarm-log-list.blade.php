@@ -23,19 +23,17 @@
                 <option value="50">50</option>
                 <option value="100">100</option>
             </select>
-            <div class="rd-toolbar-actions">
-                <button type="button" class="btn btn-outline-light" wire:click="resetFilters">{{ __('common.reset') }}</button>
-                <button type="button" class="btn btn-primary" wire:click="export">
-                    <i class="ri-download-2-line"></i>{{ __('common.export_csv') }}
-                </button>
-            </div>
+            @include('logs.actions', ['clearConfirmation' => __('logs.clear_alarms_confirm')])
         </div>
+
+        @include('logs.selection')
 
         {{-- Desktop table (md and up) --}}
         <div class="table-responsive d-none d-md-block">
             <table class="table table-hover table-centered mb-0">
                 <thead>
                 <tr>
+                    @include('logs.select-page')
                     <th>{{ __('logs.when') }}</th>
                     <th>{{ __('common.device') }}</th>
                     <th>{{ __('common.type') }}</th>
@@ -46,6 +44,11 @@
                 <tbody>
                 @forelse ($alarms as $alarm)
                     <tr wire:key="a{{ $alarm->id }}">
+                        @if ($canManageLogs)
+                            <td class="rd-selcol">
+                                @include('logs.select-row', ['logId' => $alarm->id])
+                            </td>
+                        @endif
                         <td>
                             <span title="{{ $alarm->created_at }}">{{ $alarm->created_at?->diffForHumans() }}</span>
                         </td>
@@ -81,7 +84,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="5" class="rd-empty-cell">
+                        <td colspan="{{ $canManageLogs ? 6 : 5 }}" class="rd-empty-cell">
                             <div class="rd-empty">
                                 <div class="rd-empty-icon"><i class="ri-alarm-warning-line"></i></div>
                                 <p class="rd-empty-title">{{ __('logs.no_alarms_match_your_filters') }}</p>
@@ -100,7 +103,8 @@
             @forelse ($alarms as $alarm)
                 <div class="rd-mini" wire:key="ma{{ $alarm->id }}">
                     <div class="rd-mini-head">
-                        <div class="min-width-0">
+                        @include('logs.select-row', ['logId' => $alarm->id])
+                        <div class="min-width-0 flex-grow-1">
                             <span class="rd-mini-title">{{ $alarm->rustdesk_id }}</span>
                             @if ($alarm->rustdesk_id !== \App\Models\AlarmLog::CONSOLE_SOURCE && filled($alarm->controlledDevice?->alias))
                                 <span class="rd-cell-sub">{{ $alarm->controlledDevice->alias }}</span>

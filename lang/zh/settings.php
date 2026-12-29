@@ -1,7 +1,7 @@
 <?php
 
 return [
-    '0_keeps_logs_forever' => '设为 0 则永久保留日志。',
+    '0_keeps_logs_forever' => '设为 0 可关闭定时清理。',
     'about' => '关于',
     'above_as_fallback' => '作为后备。',
     'account_with_no_email_address' => '没有邮箱地址的账户，或 SMTP 发生故障时，仅凭密码即可登录——中继故障不能把所有人都锁在门外。',
@@ -39,7 +39,7 @@ return [
     'config_geo_tags_are_for' => '配置。地理标签仅供你自己记录。留空则使用上方单个',
     'configuration_key' => '配置键',
     'configure_and_enable_mail_relay' => '请先在',
-    'connection_file_transfer_login_and' => '早于此期限的连接、文件传输、登录和告警日志会在每晚被删除。',
+    'connection_file_transfer_login_and' => '每晚清理超过保留期限的日志，保留进行中的会话。',
     'contacting_provider' => '正在联系提供商…',
     'contents_of_id_ed25519_pub' => 'id_ed25519.pub 的内容',
     'cooldown_minutes' => '冷却时间（分钟）',
@@ -50,6 +50,10 @@ return [
     'default_group_for_new_users' => '新用户的默认组',
     'delete_logs_older_than_confirm' => '确定删除 :cutoff 之前创建的日志（保留 :days 天）？进行中的会话会保留。本次操作不会修改定时清理设置。',
     'preview_prune' => '核对清理范围',
+    'clear_all_logs' => '立即清除所有日志',
+    'clear_all_logs_confirm' => '确定清除全服所有历史日志，包括控制台审计和通知投递记录？进行中的会话将保留，定时保留天数不变。本次清除将留下审计记录，操作不可撤销。',
+    'cleared_table' => ':table 已删除 :count 条',
+    'cleared_total' => '共清除 :count 条历史日志。',
     'preview_again' => '请重新核对日志清理范围后再确认。',
     'server_env_write_failed' => '服务配置文件写入失败。部分设置可能已保存，请检查目录权限后重试。',
     'deleted_target' => '已删除的目标',

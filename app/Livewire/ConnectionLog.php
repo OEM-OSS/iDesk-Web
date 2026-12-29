@@ -3,8 +3,8 @@
 namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
+use App\Livewire\Concerns\ManagesLogSelection;
 use App\Models\AuditConnection;
-use App\Models\Device;
 use App\Models\RelaySession;
 use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ConnectionLog extends Component
 {
-    use AuthorizesConsole, WithPagination;
+    use AuthorizesConsole, ManagesLogSelection, WithPagination;
 
     protected string $paginationTheme = 'bootstrap';
 
@@ -49,57 +49,30 @@ class ConnectionLog extends Component
         $this->authorizeConsole('audit', 'r');
     }
 
-    public function updatedSearch(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateFrom(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateTo(): void
-    {
-        $this->resetPage();
-    }
-
     public function updatedPath(): void
     {
-        $this->resetPage();
+        $this->resetLogPage();
     }
 
     public function updatedRelayNode(): void
     {
-        $this->resetPage();
-    }
-
-    public function updatedPerPage(): void
-    {
-        $this->resetPage();
+        $this->resetLogPage();
     }
 
     public function resetFilters(): void
     {
         $this->reset('search', 'dateFrom', 'dateTo', 'path', 'relayNode');
-        $this->resetPage();
+        $this->resetLogPage();
     }
 
-    private function visibleConnections(): Builder
+    protected function visibleLogs(): Builder
     {
-        $this->authorizeConsole('audit');
-        $user = auth()->user();
-
-        return AuditConnection::query()
-            ->when(! $user->seesAllDevices(), fn (Builder $q) => $q->whereIn(
-                'rustdesk_id',
-                Device::query()->visibleTo($user)->select('rustdesk_id')
-            ));
+        return $this->visibleDeviceLogs(AuditConnection::query());
     }
 
     protected function query(): Builder
     {
-        return $this->visibleConnections()
+        return $this->visibleLogs()
             ->when($this->search !== '', function (Builder $q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function (Builder $q) use ($s) {
@@ -159,16 +132,15 @@ class ConnectionLog extends Component
     {
         // A log reader can see historical names for their devices, never the full admin inventory.
         $lastSessions = RelaySession::query()->selectRaw('MAX(id)')
-            ->whereIn('id', $this->visibleConnections()->select('relay_session_id')->whereNotNull('relay_session_id'))
+            ->whereIn('id', $this->visibleLogs()->select('relay_session_id')->whereNotNull('relay_session_id'))
             ->whereNotNull('relay_node_id')->groupBy('relay_node_id');
 
-        return view('livewire.connection-log', [
+        return view('livewire.connection-log', $this->logViewData('connections', $this->query()->with([
+            'noteUser', 'relaySession',
+            'controlledDevice' => fn ($q) => $q->visibleTo(auth()->user())->select('rustdesk_id', 'alias'),
+        ])) + [
             'relayNodes' => RelaySession::query()->whereIn('id', $lastSessions)
                 ->orderBy('relay_node_name')->pluck('relay_node_name', 'relay_node_id'),
-            'connections' => $this->query()->with([
-                'noteUser', 'relaySession',
-                'controlledDevice' => fn ($q) => $q->visibleTo(auth()->user())->select('rustdesk_id', 'alias'),
-            ])->paginate($this->perPage),
         ]);
     }
 }

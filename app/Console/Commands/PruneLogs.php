@@ -5,11 +5,13 @@ namespace App\Console\Commands;
 use App\Models\Setting;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Delete audit/log rows older than the configured retention window.
- * Retention is a Setting ('log_retention_days'); 0 (or empty) = keep forever.
+ * A zero retention window disables scheduled pruning. An explicit clear from
+ * the maintenance screen is independent of that policy.
  * Scheduled daily; also runnable from Settings ("Prune now") or the CLI.
  */
 class PruneLogs extends Command
@@ -53,30 +55,69 @@ class PruneLogs extends Command
     /** Use the cutoff shown at confirmation, even if the user waited before clicking. */
     public static function pruneBefore(CarbonInterface $cutoff, int $days): string
     {
+        $counts = self::deleteMatching($cutoff);
         $lines = [];
-        $total = 0;
-
-        foreach (self::TABLES as $table) {
-            $deleted = 0;
-            // Chunked deletes keep lock times short on big tables.
-            do {
-                $batch = DB::table($table)
-                    ->where('created_at', '<', $cutoff)
-                    ->when($table === 'audit_connections', fn ($q) => $q->whereNotNull('closed_at'))
-                    ->when($table === 'relay_sessions', fn ($q) => $q->whereNotNull('ended_at'))
-                    ->limit(self::CHUNK)
-                    ->delete();
-                $deleted += $batch;
-            } while ($batch === self::CHUNK);
-
+        foreach ($counts as $table => $deleted) {
             if ($deleted > 0) {
                 $lines[] = "{$table}: deleted {$deleted}";
             }
-            $total += $deleted;
         }
-
+        $total = array_sum($counts);
         $lines[] = "Pruned {$total} log rows older than {$days} days.";
 
         return implode("\n", $lines);
+    }
+
+    public static function clearAll(): string
+    {
+        $counts = self::deleteMatching(null);
+        $lines = [];
+        foreach ($counts as $table => $deleted) {
+            $lines[] = __('settings.cleared_table', ['table' => $table, 'count' => $deleted]);
+        }
+        $lines[] = __('settings.cleared_total', ['count' => array_sum($counts)]);
+
+        return implode("\n", $lines);
+    }
+
+    /** @return array<string,int> */
+    private static function deleteMatching(?CarbonInterface $cutoff): array
+    {
+        // Bound a full clear before deleting anything, so concurrent logging
+        // cannot keep extending the operation or erase a later audit event.
+        $lastIds = [];
+        if ($cutoff === null) {
+            foreach (self::TABLES as $table) {
+                $lastIds[$table] = DB::table($table)->max('id') ?? 0;
+            }
+        }
+
+        $counts = [];
+        foreach (self::TABLES as $table) {
+            $query = DB::table($table)
+                ->when($table === 'audit_connections', fn ($q) => $q->whereNotNull('closed_at'))
+                ->when($table === 'relay_sessions', fn ($q) => $q->whereNotNull('ended_at'));
+            if ($cutoff === null) {
+                $query->where('id', '<=', $lastIds[$table]);
+            } else {
+                $query->where('created_at', '<', $cutoff);
+            }
+
+            $counts[$table] = self::deleteInBatches($query);
+        }
+
+        return $counts;
+    }
+
+    /** Callers supply the full visibility, session and cutoff constraints. */
+    public static function deleteInBatches(Builder $query): int
+    {
+        $deleted = 0;
+        do {
+            $batch = (clone $query)->limit(self::CHUNK)->delete();
+            $deleted += $batch;
+        } while ($batch === self::CHUNK);
+
+        return $deleted;
     }
 }

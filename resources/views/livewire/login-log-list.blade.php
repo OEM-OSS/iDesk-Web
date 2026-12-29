@@ -17,19 +17,17 @@
                 <option value="50">50</option>
                 <option value="100">100</option>
             </select>
-            <div class="rd-toolbar-actions">
-                <button type="button" class="btn btn-outline-light" wire:click="resetFilters">{{ __('common.reset') }}</button>
-                <button type="button" class="btn btn-primary" wire:click="export">
-                    <i class="ri-download-2-line"></i>{{ __('common.export_csv') }}
-                </button>
-            </div>
+            @include('logs.actions', ['clearConfirmation' => __('logs.clear_logins_confirm')])
         </div>
+
+        @include('logs.selection')
 
         {{-- Desktop table (md and up) --}}
         <div class="table-responsive d-none d-md-block">
             <table class="table table-hover table-centered mb-0">
                 <thead>
                 <tr>
+                    @include('logs.select-page')
                     <th>{{ __('logs.when') }}</th>
                     <th>{{ __('common.username') }}</th>
                     <th>{{ __('logs.client') }}</th>
@@ -41,6 +39,11 @@
                 <tbody>
                 @forelse ($logs as $log)
                     <tr wire:key="l{{ $log->id }}">
+                        @if ($canManageLogs)
+                            <td class="rd-selcol">
+                                @include('logs.select-row', ['logId' => $log->id])
+                            </td>
+                        @endif
                         <td>
                             <span title="{{ $log->created_at }}">{{ $log->created_at?->diffForHumans() }}</span>
                         </td>
@@ -78,7 +81,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="rd-empty-cell">
+                        <td colspan="{{ $canManageLogs ? 7 : 6 }}" class="rd-empty-cell">
                             <div class="rd-empty">
                                 <div class="rd-empty-icon"><i class="ri-login-circle-line"></i></div>
                                 <p class="rd-empty-title">{{ __('logs.no_logins_match_your_filters') }}</p>
@@ -97,7 +100,8 @@
             @forelse ($logs as $log)
                 <div class="rd-mini" wire:key="ml{{ $log->id }}">
                     <div class="rd-mini-head">
-                        <div class="min-width-0">
+                        @include('logs.select-row', ['logId' => $log->id])
+                        <div class="min-width-0 flex-grow-1">
                             <span class="rd-mini-title">{{ $log->username }}</span>
                             <span class="rd-mini-sub">{{ $log->device_id ?: '—' }}@if ($log->device_os) · {{ $log->device_os }}@endif</span>
                         </div>

@@ -1,7 +1,7 @@
 <?php
 
 return [
-    '0_keeps_logs_forever' => '0 keeps logs forever.',
+    '0_keeps_logs_forever' => 'Set this to 0 to disable scheduled cleanup.',
     'about' => 'About',
     'above_as_fallback' => 'above as the fallback.',
     'account_with_no_email_address' => 'An account with no email address, or an SMTP outage, lets the sign-in through on the password alone — a broken relay must not lock everyone out.',
@@ -39,7 +39,7 @@ return [
     'config_geo_tags_are_for' => 'config. Geo tags are for your own documentation. Leave empty to use the single',
     'configuration_key' => 'Configuration key',
     'configure_and_enable_mail_relay' => 'Configure and enable a mail relay on the',
-    'connection_file_transfer_login_and' => 'Connection, file-transfer, login and alarm logs older than this are deleted nightly.',
+    'connection_file_transfer_login_and' => 'Nightly cleanup removes logs older than this limit and keeps ongoing sessions.',
     'contacting_provider' => 'Contacting provider…',
     'contents_of_id_ed25519_pub' => 'contents of id_ed25519.pub',
     'cooldown_minutes' => 'Cooldown (minutes)',
@@ -50,6 +50,10 @@ return [
     'default_group_for_new_users' => 'Default group for new users',
     'delete_logs_older_than_confirm' => 'Delete logs created before :cutoff (:days days)? Open sessions are kept. This does not change scheduled retention.',
     'preview_prune' => 'Review cleanup',
+    'clear_all_logs' => 'Clear all logs now',
+    'clear_all_logs_confirm' => 'Permanently clear all historical logs across the server, including console audits and notification deliveries? Ongoing sessions and scheduled retention days will stay unchanged. This action will be audited and cannot be undone.',
+    'cleared_table' => ':table: deleted :count',
+    'cleared_total' => 'Cleared :count historical log entries.',
     'preview_again' => 'Review the cleanup cutoff again before deleting logs.',
     'server_env_write_failed' => 'The server configuration file could not be updated. Some settings may already be saved. Check the directory permissions and retry.',
     'deleted_target' => 'Deleted target',

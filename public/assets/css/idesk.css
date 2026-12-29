@@ -2958,6 +2958,21 @@ a.rd-mini-sub:hover {
     }
 }
 
+/* The three log actions share the phone row, with room for the CSV label. */
+@media (max-width: 575.98px) {
+    .rd-log-actions { flex-wrap: wrap; }
+    .rd-log-actions > .btn { flex: 1 1 auto; }
+    .rd-toolbar .rd-log-actions > .btn,
+    .rd-log-selection > .btn { padding-inline: 8px; }
+}
+
+.rd-mini-head > .rd-log-check {
+    width: 24px;
+    height: 24px;
+}
+
+.rd-mini-head > .rd-log-check + .min-width-0 { overflow-wrap: anywhere; }
+
 /* Bulk-selection column on the device table (issue #15): as narrow as the
    checkbox, so twelve data columns don't lose width to it. */
 .rd-selcol {

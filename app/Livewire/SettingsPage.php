@@ -680,6 +680,18 @@ class SettingsPage extends Component
         ConsoleAudit::record('logs.prune', 'Pruned logs before '.$preview['cutoff'].' ('.$preview['days'].' days)', 'logs', null);
     }
 
+    public function clearAllLogs(): void
+    {
+        $this->authorizeConsole('setting', 'rw');
+        $this->authorizeConsole('audit', 'rw');
+
+        $this->prunePreview = null;
+        $this->resetValidation('logRetentionDays');
+        $this->pruneResult = PruneLogs::clearAll();
+        // The new audit entry must survive clearing console_audits.
+        ConsoleAudit::record('logs.clear', 'Cleared all historical logs and retained ongoing sessions', 'logs', null);
+    }
+
     /**
      * Probe the configured provider without saving, so an operator can prove
      * the URL and network path work before switching SSO on.

@@ -3,8 +3,8 @@
 namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
+use App\Livewire\Concerns\ManagesLogSelection;
 use App\Models\AuditFileTransfer;
-use App\Models\Device;
 use App\Support\Csv;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Url;
@@ -14,7 +14,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class FileTransferLog extends Component
 {
-    use AuthorizesConsole, WithPagination;
+    use AuthorizesConsole, ManagesLogSelection, WithPagination;
 
     protected string $paginationTheme = 'bootstrap';
 
@@ -39,41 +39,20 @@ class FileTransferLog extends Component
         $this->authorizeConsole('audit', 'r');
     }
 
-    public function updatedSearch(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateFrom(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateTo(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedPerPage(): void
-    {
-        $this->resetPage();
-    }
-
     public function resetFilters(): void
     {
         $this->reset('search', 'dateFrom', 'dateTo');
-        $this->resetPage();
+        $this->resetLogPage();
+    }
+
+    protected function visibleLogs(): Builder
+    {
+        return $this->visibleDeviceLogs(AuditFileTransfer::query());
     }
 
     protected function query(): Builder
     {
-        $user = auth()->user();
-
-        return AuditFileTransfer::query()
-            ->when(! $user->seesAllDevices(), fn (Builder $q) => $q->whereIn(
-                'rustdesk_id',
-                Device::query()->visibleTo($user)->pluck('rustdesk_id')
-            ))
+        return $this->visibleLogs()
             ->when($this->search !== '', function (Builder $q) {
                 $s = '%'.$this->search.'%';
                 $q->where(function (Builder $q) use ($s) {
@@ -119,10 +98,8 @@ class FileTransferLog extends Component
 
     public function render()
     {
-        return view('livewire.file-transfer-log', [
-            'transfers' => $this->query()->with([
-                'controlledDevice' => fn ($q) => $q->visibleTo(auth()->user())->select('rustdesk_id', 'alias'),
-            ])->paginate($this->perPage),
-        ]);
+        return view('livewire.file-transfer-log', $this->logViewData('transfers', $this->query()->with([
+            'controlledDevice' => fn ($q) => $q->visibleTo(auth()->user())->select('rustdesk_id', 'alias'),
+        ])));
     }
 }

@@ -34,19 +34,17 @@
                 <option value="50">50</option>
                 <option value="100">100</option>
             </select>
-            <div class="rd-toolbar-actions">
-                <button type="button" class="btn btn-outline-light" wire:click="resetFilters">{{ __('common.reset') }}</button>
-                <button type="button" class="btn btn-primary" wire:click="export">
-                    <i class="ri-download-2-line"></i>{{ __('common.export_csv') }}
-                </button>
-            </div>
+            @include('logs.actions', ['clearConfirmation' => __('logs.clear_connections_confirm')])
         </div>
+
+        @include('logs.selection')
 
         {{-- Desktop table (md and up) --}}
         <div class="table-responsive d-none d-md-block">
             <table class="table table-hover table-centered mb-0">
                 <thead>
                 <tr>
+                    @include('logs.select-page')
                     <th>{{ __('logs.when') }}</th>
                     <th>{{ __('logs.controlled_device') }}</th>
                     <th>{{ __('common.from') }}</th>
@@ -60,6 +58,11 @@
                 <tbody>
                 @forelse ($connections as $conn)
                     <tr wire:key="c{{ $conn->id }}">
+                        @if ($canManageLogs)
+                            <td class="rd-selcol">
+                                @include('logs.select-row', ['logId' => $conn->closed_at !== null ? $conn->id : null])
+                            </td>
+                        @endif
                         <td>
                             <span title="{{ $conn->created_at }}">{{ $conn->created_at?->diffForHumans() }}</span>
                         </td>
@@ -104,7 +107,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="8" class="rd-empty-cell">
+                        <td colspan="{{ $canManageLogs ? 9 : 8 }}" class="rd-empty-cell">
                             <div class="rd-empty">
                                 <div class="rd-empty-icon"><i class="ri-remote-control-line"></i></div>
                                 <p class="rd-empty-title">{{ __('logs.no_connections_match_your_filters') }}</p>
@@ -123,7 +126,8 @@
             @forelse ($connections as $conn)
                 <div class="rd-mini" wire:key="mc{{ $conn->id }}">
                     <div class="rd-mini-head">
-                        <div class="min-width-0">
+                        @include('logs.select-row', ['logId' => $conn->closed_at !== null ? $conn->id : null])
+                        <div class="min-width-0 flex-grow-1">
                             <span class="rd-mini-title">{{ $conn->rustdesk_id }}</span>
                             @if (filled($conn->controlledDevice?->alias))
                                 <span class="rd-cell-sub">{{ $conn->controlledDevice->alias }}</span>

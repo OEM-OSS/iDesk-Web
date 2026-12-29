@@ -1,8 +1,11 @@
 <?php
 
+use App\Console\Commands\PruneLogs;
 use App\Livewire\SettingsPage;
 use App\Models\AlarmLog;
 use App\Models\AuditConnection;
+use App\Models\ConsoleAudit;
+use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
@@ -98,4 +101,72 @@ it('registers the daily schedule', function () {
     $events = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events());
     $match = $events->first(fn ($e) => str_contains($e->command ?? '', 'idesk:prune-logs'));
     expect($match)->not->toBeNull();
+});
+
+it('clears all seven log histories independently of retention and keeps ongoing sessions and the new audit', function (string $days) {
+    Setting::put('log_retention_days', $days);
+    makeOldAndNewLogs();
+    DB::table('relay_sessions')->insert([
+        ['uuid' => 'closed', 'rustdesk_id' => '111', 'ended_at' => now()],
+        ['uuid' => 'open', 'rustdesk_id' => '222', 'ended_at' => null],
+    ]);
+    DB::table('audit_file_transfers')->insert(['rustdesk_id' => '222']);
+    DB::table('login_logs')->insert(['username' => 'operator']);
+    DB::table('notification_deliveries')->insert(['event' => 'alarm', 'status' => 'sent', 'title' => 'Alert']);
+    ConsoleAudit::system('logs.prune', 'Previous cleanup');
+
+    $admin = User::factory()->admin()->create();
+    $page = Livewire::actingAs($admin)->test(SettingsPage::class)->set('tab', 'maintenance')
+        ->assertSeeHtml('wire:click="pruneNow"')->assertSeeHtml('wire:click="clearAllLogs"')
+        ->assertSeeHtml('wire:confirm="'.e(__('settings.clear_all_logs_confirm')).'"');
+    if ($days === '0') {
+        $page->call('pruneNow')->assertHasErrors('logRetentionDays');
+    } else {
+        $page->set('logRetentionDays', 30)->call('pruneNow')->assertSet('prunePreview.days', 30);
+    }
+    $page->call('clearAllLogs')->assertHasNoErrors()->assertSet('prunePreview', null);
+
+    $result = $page->get('pruneResult');
+    foreach (PruneLogs::TABLES as $table) {
+        expect($result)->toContain(__('settings.cleared_table', ['table' => $table, 'count' => $table === 'alarm_logs' ? 2 : 1]));
+    }
+    expect($result)->toContain(__('settings.cleared_total', ['count' => 8]))
+        ->and(Setting::get('log_retention_days'))->toBe($days)
+        ->and(AuditConnection::sole()->rustdesk_id)->toBe('222')
+        ->and(DB::table('relay_sessions')->pluck('uuid')->all())->toBe(['open']);
+    foreach (['audit_file_transfers', 'login_logs', 'alarm_logs', 'notification_deliveries'] as $table) {
+        expect(DB::table($table)->count())->toBe(0);
+    }
+    $audit = ConsoleAudit::sole();
+    expect($audit->action)->toBe('logs.clear')->and($audit->user_id)->toBe($admin->id)
+        ->and($audit->target_type)->toBe('logs');
+    $page->set('logRetentionDays', 30)->call('confirmPrune')->assertHasErrors('logRetentionDays');
+})->with(['0', '365']);
+
+it('hides and rejects a full clear without both write grants', function (string $setting, string $audit) {
+    $role = Role::create(['name' => 'Delegate', 'permissions' => Role::normalizePermissions(compact('setting', 'audit'))]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    makeOldAndNewLogs();
+
+    Livewire::actingAs($user)->test(SettingsPage::class)->set('tab', 'maintenance')
+        ->assertDontSeeHtml('wire:click="clearAllLogs"')
+        ->call('clearAllLogs')->assertForbidden();
+
+    expect(AlarmLog::count())->toBe(2)->and(AuditConnection::count())->toBe(2)
+        ->and(ConsoleAudit::where('action', 'logs.clear')->exists())->toBeFalse();
+})->with([['rw', 'none'], ['rw', 'r'], ['r', 'rw']]);
+
+it('counts all batches for a full clear by a delegate with both write grants', function () {
+    $role = Role::create(['name' => 'Cleanup', 'permissions' => ['setting' => 'rw', 'audit' => 'rw']]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    $batch = array_fill(0, 500, ['username' => 'sample']);
+    for ($i = 0; $i < 20; $i++) {
+        DB::table('login_logs')->insert($batch);
+    }
+    DB::table('login_logs')->insert(['username' => 'last']);
+
+    Livewire::actingAs($user)->test(SettingsPage::class)->call('clearAllLogs')->assertHasNoErrors()
+        ->assertSee(__('settings.cleared_table', ['table' => 'login_logs', 'count' => 10_001]))
+        ->assertSee(__('settings.cleared_total', ['count' => 10_001]));
+    expect(DB::table('login_logs')->count())->toBe(0)->and(ConsoleAudit::sole()->user_id)->toBe($user->id);
 });

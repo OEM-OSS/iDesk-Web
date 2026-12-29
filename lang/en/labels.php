@@ -67,6 +67,8 @@ return [
     'audit_action_group_delete' => 'Group deleted',
     'audit_action_group_update' => 'Group updated',
     'audit_action_logs_prune' => 'Logs pruned',
+    'audit_action_logs_delete' => 'Selected logs deleted',
+    'audit_action_logs_clear' => 'Logs cleared',
     'audit_action_relay_create' => 'Relay node created',
     'audit_action_relay_offline' => 'Relay TCP unreachable',
     'audit_action_relay_online' => 'Relay TCP recovered',

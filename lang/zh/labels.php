@@ -67,6 +67,8 @@ return [
     'audit_action_group_delete' => '组已删除',
     'audit_action_group_update' => '组已更新',
     'audit_action_logs_prune' => '日志已清理',
+    'audit_action_logs_delete' => '已删除所选日志',
+    'audit_action_logs_clear' => '已清空日志',
     'audit_action_relay_create' => '已创建中继节点',
     'audit_action_relay_offline' => '中继 TCP 不可达',
     'audit_action_relay_online' => '中继 TCP 已恢复',

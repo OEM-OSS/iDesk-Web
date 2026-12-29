@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Support\Label;
 use App\Livewire\Concerns\AuthorizesConsole;
+use App\Livewire\Concerns\ManagesLogSelection;
 use App\Models\ConsoleAudit;
 use App\Services\RelayAlerts;
 use App\Support\Csv;
@@ -15,7 +16,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ConsoleAuditList extends Component
 {
-    use AuthorizesConsole, WithPagination;
+    use AuthorizesConsole, ManagesLogSelection, WithPagination;
 
     protected string $paginationTheme = 'bootstrap';
 
@@ -83,6 +84,8 @@ class ConsoleAuditList extends Component
         'group.update' => 'Group updated',
         'group.delete' => 'Group deleted',
         'logs.prune' => 'Logs pruned',
+        'logs.delete' => 'Selected logs deleted',
+        'logs.clear' => 'Logs cleared',
         'relay.create' => 'Relay node created',
         ...RelayAlerts::EVENTS,
         'relay.drain_started' => 'Relay drain started',
@@ -179,40 +182,27 @@ class ConsoleAuditList extends Component
         $this->authorizeConsole('audit', 'rw');
     }
 
-    public function updatedSearch(): void
-    {
-        $this->resetPage();
-    }
-
     public function updatedAction(): void
     {
-        $this->resetPage();
-    }
-
-    public function updatedDateFrom(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedDateTo(): void
-    {
-        $this->resetPage();
-    }
-
-    public function updatedPerPage(): void
-    {
-        $this->resetPage();
+        $this->resetLogPage();
     }
 
     public function resetFilters(): void
     {
         $this->reset('search', 'action', 'dateFrom', 'dateTo');
-        $this->resetPage();
+        $this->resetLogPage();
+    }
+
+    protected function visibleLogs(): Builder
+    {
+        $this->authorizeConsole('audit', 'rw');
+
+        return ConsoleAudit::query();
     }
 
     protected function query(): Builder
     {
-        return ConsoleAudit::query()
+        return $this->visibleLogs()
             ->with('user')
             ->when($this->search !== '', function (Builder $q) {
                 $s = '%'.$this->search.'%';
@@ -269,8 +259,7 @@ class ConsoleAuditList extends Component
 
     public function render()
     {
-        return view('livewire.console-audit-list', [
-            'audits' => $this->query()->paginate($this->perPage),
+        return view('livewire.console-audit-list', $this->logViewData('audits', $this->query()) + [
             'actionGroups' => collect(self::groupedActions())
                 ->mapWithKeys(fn ($actions, $area) => [
                     Label::get('audit_area', $area, $area) => collect($actions)

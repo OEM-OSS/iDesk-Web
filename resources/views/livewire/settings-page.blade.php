@@ -941,11 +941,17 @@
                                 @error('logRetentionDays') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                 <div class="form-text">{{ __('settings.connection_file_transfer_login_and') }} <strong>{{ __('settings.0_keeps_logs_forever') }}</strong></div>
                             </div>
-                            <div class="d-flex gap-2">
+                            <div class="d-flex flex-wrap gap-2">
                                 <button type="button" class="btn btn-primary" wire:click="save" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('common.save') }}</button>
                                 <button type="button" class="btn btn-light" wire:click="pruneNow" @disabled(! $canManageSettings)>
                                     <i class="ri-delete-bin-6-line me-1"></i>{{ __('settings.preview_prune') }}
                                 </button>
+                                @if ($canManageSettings && auth()->user()?->consoleAllows('audit', 'rw'))
+                                    <button type="button" class="btn btn-outline-danger" wire:click="clearAllLogs"
+                                            wire:confirm="{{ __('settings.clear_all_logs_confirm') }}" wire:loading.attr="disabled">
+                                        <i class="ri-delete-bin-line me-1" aria-hidden="true"></i>{{ __('settings.clear_all_logs') }}
+                                    </button>
+                                @endif
                             </div>
                             @if ($prunePreview && $canManageSettings)
                                 <div class="alert alert-warning mt-2" role="alert">

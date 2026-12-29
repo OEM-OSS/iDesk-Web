@@ -27,19 +27,17 @@
                 <option value="50">50</option>
                 <option value="100">100</option>
             </select>
-            <div class="rd-toolbar-actions">
-                <button type="button" class="btn btn-outline-light" wire:click="resetFilters">{{ __('common.reset') }}</button>
-                <button type="button" class="btn btn-primary" wire:click="export">
-                    <i class="ri-download-2-line"></i>{{ __('common.export_csv') }}
-                </button>
-            </div>
+            @include('logs.actions', ['clearConfirmation' => __('logs.clear_audit_confirm')])
         </div>
+
+        @include('logs.selection')
 
         {{-- Desktop table (md and up) --}}
         <div class="table-responsive d-none d-md-block">
             <table class="table table-hover table-centered mb-0">
                 <thead>
                 <tr>
+                    @include('logs.select-page')
                     <th>{{ __('logs.time') }}</th>
                     <th>{{ __('logs.operator') }}</th>
                     <th>{{ __('common.action') }}</th>
@@ -51,6 +49,11 @@
                 <tbody>
                 @forelse ($audits as $audit)
                     <tr wire:key="a{{ $audit->id }}">
+                        @if ($canManageLogs)
+                            <td class="rd-selcol">
+                                @include('logs.select-row', ['logId' => $audit->id])
+                            </td>
+                        @endif
                         <td>
                             <span title="{{ $audit->created_at }}">{{ $audit->created_at?->diffForHumans() }}</span>
                         </td>
@@ -76,7 +79,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="rd-empty-cell">
+                        <td colspan="{{ $canManageLogs ? 7 : 6 }}" class="rd-empty-cell">
                             <div class="rd-empty">
                                 <div class="rd-empty-icon"><i class="ri-history-line"></i></div>
                                 <p class="rd-empty-title">{{ __('logs.no_audit_entries_match_your') }}</p>
@@ -95,7 +98,8 @@
             @forelse ($audits as $audit)
                 <div class="rd-mini" wire:key="ma{{ $audit->id }}">
                     <div class="rd-mini-head">
-                        <div class="min-width-0">
+                        @include('logs.select-row', ['logId' => $audit->id])
+                        <div class="min-width-0 flex-grow-1">
                             <span class="rd-mini-title">{{ $audit->username }}</span>
                             <span class="rd-mini-sub">{{ $audit->summary }}</span>
                         </div>
