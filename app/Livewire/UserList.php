@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AddressBook;
+use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Role;
@@ -80,6 +81,10 @@ class UserList extends Component
 
     /** @var array<int,int> device ids selected in the assign modal */
     public array $assignDeviceIds = [];
+
+    /** @var array<int,int> visible devices already owned when the modal opened */
+    #[Locked]
+    public array $assignInitialDeviceIds = [];
 
     /** The Users screen needs "View"; every mutator below re-checks "Manage". */
     #[Locked]
@@ -405,11 +410,44 @@ class UserList extends Component
                 $groups = $user->userGroupIds();
                 abort_if(array_diff($groups, UserGroup::grantableIds($actor, $groups)) !== []
                     || array_diff($user->accessibleDeviceGroupIds(), $actor->accessibleDeviceGroupIds()) !== [], 403);
+                $this->checkDirectSsoGrants($actor, $user);
             }
 
             $user->forceFill(['oidc_status' => 'active'])->saveOrFail();
             ConsoleAudit::record('user.approve', 'Approved SSO user '.$user->username, 'user', $user->username, $actor);
         }, 3);
+    }
+
+    /** Check the pending user's own grants, including rows outside the approver's scope. */
+    private function checkDirectSsoGrants(User $actor, User $user): void
+    {
+        $direct = AddressBookRule::where('subject_type', 'user')->where('subject_id', $user->id)
+            ->orderBy('id')->lockForUpdate()->get()->groupBy('address_book_id');
+        // Include ownership even without a rule. Load every rule on each affected
+        // book so rightsFor() can combine the approver's group and personal grants.
+        $books = AddressBook::where('is_personal', false)
+            ->where(fn ($q) => $q->whereIntegerInRaw('id', $direct->keys()->all())
+                ->orWhere('owner_user_id', $user->id))
+            ->with(['rules' => fn ($rules) => $rules->orderBy('id')->lockForUpdate()])
+            ->orderBy('id')->lockForUpdate()->get(['id', 'owner_user_id', 'is_personal']);
+        if ($books->isNotEmpty()) {
+            abort_unless($actor->consoleAllows('address_book', 'rw'), 403);
+            $actorGroups = $actor->userGroupIds();
+            foreach ($books as $book) {
+                abort_if((int) $book->owner_user_id === $user->id, 403);
+                $rights = $book->rightsFor($actor, $actorGroups);
+                foreach ($direct->get($book->id) as $rule) {
+                    abort_unless($rule->within($rights), 403);
+                }
+            }
+        }
+
+        $owned = Device::where('user_id', $user->id)->orderBy('id')->lockForUpdate();
+        $ids = (clone $owned)->pluck('id')->all();
+        if ($ids !== []) {
+            abort_unless($actor->consoleAllows('device', 'rw')
+                && $owned->visibleTo($actor)->pluck('id')->all() === $ids, 403);
+        }
     }
 
     /**
@@ -492,13 +530,13 @@ class UserList extends Component
         $this->guardTarget(User::findOrFail($userId));
 
         $this->assignUserId = $userId;
-        $this->assignDeviceIds = [];
         $this->assignSearch = '';
         // Preselect the devices this user already owns — but only the ones the
         // actor can see, so the checkbox state matches what saveAssign will act
         // on and a device out of scope is never silently released.
-        $this->assignDeviceIds = $this->assignableDevices(auth()->user())
+        $this->assignInitialDeviceIds = $this->assignableDevices(auth()->user())
             ->where('user_id', $userId)->pluck('id')->all();
+        $this->assignDeviceIds = $this->assignInitialDeviceIds;
         $this->showAssignModal = true;
     }
 
@@ -532,12 +570,16 @@ class UserList extends Component
             $user = User::query()->lockForUpdate()->findOrFail($this->assignUserId);
             $this->guardTarget($user, $actor);
             abort_unless($user->is_active && ! $user->isSsoPending(), 422);
+            $initial = array_fill_keys($this->assignInitialDeviceIds, true);
             $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
-            $count = 0;
-            // Scope both sides of the delta before taking row locks, including deselections.
+            $bind = array_diff_key($wanted, $initial);
+            $release = array_diff_key($initial, $wanted);
+            $assigned = $released = 0;
+            // Unchanged boxes say nothing about a concurrent administrator's edits.
+            // Reapply the current scope to both sides of the explicit change.
             $this->assignableDevices($actor)
-                ->where(fn ($q) => $q->whereIn('id', array_keys($wanted))->orWhere('user_id', $user->id))
-                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $wanted, $user, &$count) {
+                ->whereIntegerInRaw('id', array_keys($bind + $release))
+                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $bind, $user, &$assigned, &$released) {
                     // The visibility query cannot lock owners inside its subquery.
                     // Recheck their current privileges under locks before transfer.
                     $owners = $actor->is_admin ? null : User::query()
@@ -550,22 +592,30 @@ class UserList extends Component
                                 continue;
                             }
                         }
-                        $to = isset($wanted[$device->id]) ? $user->id : null;
-                        $count += (int) ($to !== null);
-                        DeviceOwnership::setLocked($device, $to, $actor, 'scoped bulk assignment');
+                        $stillOwned = (int) $device->user_id === $user->id;
+                        if (isset($bind[$device->id])) {
+                            if (! $stillOwned) {
+                                DeviceOwnership::setLocked($device, $user->id, $actor, 'scoped bulk assignment');
+                                $assigned++;
+                            }
+                        } elseif ($stillOwned) {
+                            DeviceOwnership::setLocked($device, null, $actor, 'scoped bulk assignment');
+                            $released++;
+                        }
                     }
                 });
-            ConsoleAudit::record('user.assign-devices', 'Assigned '.$count.' device(s) to '.$user->username,
+            ConsoleAudit::record('user.assign-devices',
+                "Assigned {$assigned} device(s) to {$user->username}, released {$released} device(s)",
                 'user', $user->username, $actor);
         }, 3);
 
-        $this->showAssignModal = false;
+        $this->closeAssign();
     }
 
     public function closeAssign(): void
     {
         $this->showAssignModal = false;
-        $this->reset('assignUserId', 'assignDeviceIds', 'assignSearch');
+        $this->reset('assignUserId', 'assignDeviceIds', 'assignInitialDeviceIds', 'assignSearch');
     }
 
     public function closeModal(): void
