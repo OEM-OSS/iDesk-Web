@@ -39,7 +39,7 @@ use Illuminate\Support\Str;
  * Permissions: the base assign needs a Device rw token (enforced by the
  * `api-token-can:device,rw` route middleware). Any `address_book_*` field
  * additionally needs address_book rw, and `strategy_name` additionally needs
- * strategy rw — both checked here, because the route middleware can only ask
+ * strategy rw and a super-admin owner. The route middleware can only ask
  * one question and this endpoint reaches into three areas.
  */
 class DeviceCliController extends Controller
@@ -68,6 +68,11 @@ class DeviceCliController extends Controller
 
     public function assign(Request $request): Response
     {
+        $actor = $request->attributes->get('api_token')?->user;
+        if ($request->has('strategy_name') && ! $actor?->is_admin) {
+            return $this->message('Only a super-admin can assign a strategy.', 403);
+        }
+
         $id = trim(DeviceId::fromInput($request->input('id')));
         $uuid = trim(DeviceUuid::fromInput($request->input('uuid')) ?? '');
 

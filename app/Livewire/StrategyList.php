@@ -288,15 +288,15 @@ class StrategyList extends Component
         $this->formName = mb_substr($name, 0, 255);
     }
 
-    private function authorizePolicy(?Strategy $strategy, bool $deleting = false): void
+    private function authorizePolicy(?Strategy $strategy): void
     {
         if (auth()->user()?->is_admin || ! $strategy?->exists) {
             return;
         }
 
         abort_if($strategy->is_default || ! empty($strategy->optionMap()['id-whitelist-groups']), 403);
-        abort_if($deleting && ($strategy->devices()->exists() || $strategy->users()->exists()
-            || $strategy->deviceGroups()->exists()), 403);
+        // Count the assignments themselves, including devices in the recycle bin.
+        abort_if(array_sum($strategy->assignmentCounts()) > 0, 403);
     }
 
     private function fillForm(Strategy $strategy): void
@@ -387,8 +387,10 @@ class StrategyList extends Component
             'restore_revision_id' => $this->restoreRevisionId,
         ];
         $strategy = $this->editingId ? Strategy::findOrFail($this->editingId) : null;
-        $this->authorizePolicy($strategy, $this->pendingDeleteId !== null);
-        $this->impactPreview = StrategyImpact::preview($strategy, $this->previewSnapshot);
+        $this->authorizePolicy($strategy);
+        $this->impactPreview = StrategyImpact::preview(
+            $strategy, $this->previewSnapshot, includeSample: (bool) auth()->user()?->is_admin,
+        );
         $this->previewFingerprint = $this->impactPreview['fingerprint'];
         $this->previewTargetId = $this->editingId ?: 0;
         $this->previewing = true;
@@ -411,7 +413,8 @@ class StrategyList extends Component
         // Recheck immediately before the short write transaction. Do not hold
         // strategy row locks during the fleet scan: on MySQL/MariaDB that would
         // block registrations and approvals behind an operator's confirmation.
-        $currentImpact = StrategyImpact::preview($target, $snapshot);
+        $this->authorizePolicy($target);
+        $currentImpact = StrategyImpact::preview($target, $snapshot, includeSample: false);
         if (! hash_equals($this->previewFingerprint, $currentImpact['fingerprint'])) {
             $this->addError('preview', __('messages.strategy_changed'));
 
@@ -428,7 +431,7 @@ class StrategyList extends Component
             $name = $strategy->name;
             DB::transaction(function () use ($strategy) {
                 $locked = Strategy::query()->lockForUpdate()->findOrFail($strategy->id);
-                $this->authorizePolicy($locked, true);
+                $this->authorizePolicy($locked);
                 $locked->delete();
             });
             ConsoleAudit::record('strategy.delete', 'Deleted strategy '.$name, 'strategy', $name);

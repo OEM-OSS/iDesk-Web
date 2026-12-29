@@ -169,6 +169,23 @@ it('applies strategy_name as a device-level assignment', function () {
     expect($device->fresh()->strategy_id_resolved)->toBe($policy->id);
 });
 
+it('denies a delegated CLI policy assignment even on an owned device with both grants', function () {
+    $rights = ['device' => 'rw', 'strategy' => 'rw', 'token' => 'rw'];
+    $role = Role::create(['name' => 'Deploy policies', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    [, $plain] = ApiToken::issue($actor, 'deploy', $rights);
+    $device = existingDevice(['user_id' => $actor->id, 'note' => 'untouched']);
+    $policy = Strategy::create(['name' => 'Restricted']);
+    foreach ([$policy->name, 'Unknown', ''] as $name) {
+        $this->postJson('/api/devices/cli', [
+            'id' => $device->rustdesk_id, 'uuid' => $device->uuid,
+            'strategy_name' => $name, 'note' => 'changed',
+        ], assignHeaders($plain))->assertForbidden();
+    }
+    expect($device->fresh()->assignedStrategyId())->toBeNull()
+        ->and($device->fresh()->note)->toBe('untouched');
+});
+
 it('rejects an unknown strategy_name before mutating anything', function () {
     $token = assignToken(['device' => 'rw', 'strategy' => 'rw']);
     $device = existingDevice(['note' => 'untouched']);

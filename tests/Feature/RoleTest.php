@@ -16,6 +16,8 @@ use App\Models\DeviceGroup;
 use App\Models\Invitation;
 use App\Models\Role;
 use App\Models\Setting;
+use App\Models\Strategy;
+use App\Models\StrategyRevision;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Support\Permissions;
@@ -935,6 +937,42 @@ it('reserves assignments, global defaults and whitelist groups for super-admins'
     $editor()->call('edit', $strategy->id)->set('formNote', 'allowed')->call('previewSave')
         ->call('confirmSave')->assertHasNoErrors();
     expect($strategy->fresh()->note)->toBe('allowed');
+});
+
+it('restricts all writes to assigned policies including a stale preview', function (string $level) {
+    $actor = userWithRole(['strategy' => 'rw']);
+    $strategy = Strategy::create(['name' => 'Applied', 'enabled' => true]);
+    $revision = StrategyRevision::capture($strategy, $actor->id, 'Initial');
+    $editor = fn () => Livewire::actingAs($actor)->test(\App\Livewire\StrategyList::class);
+    $pending = $editor()->call('edit', $strategy->id)->set('formNote', 'stale')
+        ->call('previewSave')->assertSet('previewing', true);
+    $target = match ($level) {
+        Strategy::LEVEL_DEVICE => roleDevice(),
+        Strategy::LEVEL_USER => rolelessUser(),
+        Strategy::LEVEL_DEVICE_GROUP => DeviceGroup::create(['name' => 'Fleet']),
+    };
+    Strategy::assignTo($level, $target->id, $strategy->id);
+    $pending->call('confirmSave')->assertForbidden();
+    foreach (['edit', 'toggleEnabled', 'deleteStrategy'] as $action) {
+        $editor()->call($action, $strategy->id)->assertForbidden();
+    }
+    $editor()->call('restoreRevision', $revision->id)->assertForbidden();
+    expect($strategy->fresh()->enabled)->toBeTrue()
+        ->and($strategy->fresh()->note)->not->toBe('stale')
+        ->and(Strategy::assignedStrategyId($level, $target->id))->toBe($strategy->id);
+})->with([Strategy::LEVEL_DEVICE, Strategy::LEVEL_USER, Strategy::LEVEL_DEVICE_GROUP]);
+
+it('omits outside devices from delegated impact samples even during a routing repair', function () {
+    $actor = userWithRole(['strategy' => 'rw']);
+    $policy = Strategy::create(['name' => 'Unassigned', 'enabled' => true]);
+    $device = roleDevice(null, rolelessUser());
+    // An obsolete resolved ID makes the device count as affected despite no live assignment.
+    $device->forceFill(['status' => Device::STATUS_ACTIVE, 'strategy_id_resolved' => $policy->id])->saveQuietly();
+    $preview = fn (User $user) => Livewire::actingAs($user)->test(\App\Livewire\StrategyList::class)
+        ->call('edit', $policy->id)->set('formEnabled', false)->call('previewSave')
+        ->assertSet('impactPreview.affected_count', 1);
+    $preview($actor)->assertSet('impactPreview.affected_devices', [])->assertDontSee($device->hostname);
+    $preview(roleAdmin())->assertSet('impactPreview.affected_devices.0.rustdesk_id', $device->rustdesk_id);
 });
 
 it('rechecks read permissions on hydrated requests and names radio groups per row', function () {
