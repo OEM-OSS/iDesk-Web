@@ -523,9 +523,12 @@ export class Session {
   }
 
   /** No re-pairing after data, authentication or an explicit disconnect. */
-  private retryPair(): boolean {
+  private retryPair(abandonedRtc = false): boolean {
     const uid = this.selectedUid;
-    if (!uid || this.receivedRelayFrame || this.cipher || this.transport
+    // Selecting a transport is provisional until the first authenticated
+    // frame. Never retry after a relay identity failure or an established key.
+    if (!uid || this.cipher || (this.receivedRelayFrame && !abandonedRtc)
+      || (this.transport === 'webrtc' && !abandonedRtc) || (this.config.excludedRelays?.length ?? 0) >= 2
       || (this.state !== 'relay' && this.state !== 'handshake')
       || !this.config.relayCandidates?.some(row => row.uid !== uid && !this.config.excludedRelays?.includes(row.uid))) {
       return false;
@@ -677,7 +680,7 @@ export class Session {
   /** WebRTC won but could not be secured: use the relay that raced it. */
   private fallBackToRelay(): void {
     if (this.relayGone) {
-      this.fail(tl('connection_lost_relay'));
+      if (!this.retryPair(true)) this.fail(tl('connection_lost_relay'));
       return;
     }
     this.commitRelay();

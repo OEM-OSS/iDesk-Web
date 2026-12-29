@@ -16,9 +16,14 @@ export async function initZstd(): Promise<void> {
 
 // RustDesk peers compress with zstd's bulk API, which embeds the content size
 // in the frame header — decode(data, 0) recovers it via ZSTD_findDecompressedSize.
-export function zstdDecode(data: Uint8Array, uncompressedSize = 0): Uint8Array {
+export function zstdDecode(data: Uint8Array, maxBytes: number): Uint8Array {
   if (!decoder || !decoderReady) throw new Error('zstd decoder not initialized: await initZstd() first');
-  return decoder.decode(data, uncompressedSize);
+  // Passing zero to zstddec trusts the frame's advertised allocation size.
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 8 * 1024 * 1024
+    || data.length > 8 * 1024 * 1024) throw new Error('invalid zstd size limit');
+  const bytes = decoder.decode(data, maxBytes);
+  if (!bytes.length || bytes.length > maxBytes) throw new Error('invalid or oversized zstd frame');
+  return bytes;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -32,13 +37,16 @@ function toBase64(bytes: Uint8Array): string {
 export async function cursorToDataUrl(
   c: CursorData,
 ): Promise<{ pngDataUrl: string; hotx: number; hoty: number }> {
+  if (![c.width, c.height].every(n => Number.isInteger(n) && n >= 1 && n <= 512)) {
+    throw new Error('cursor dimensions must be 1..512');
+  }
   if (typeof OffscreenCanvas === 'undefined') {
     throw new Error('cursorToDataUrl requires OffscreenCanvas (run in a worker or browser)');
   }
   await initZstd();
   const expected = c.width * c.height * 4;
   const rgba = zstdDecode(c.colors, expected); // straight RGBA rows
-  if (rgba.length < expected) {
+  if (rgba.length !== expected) {
     throw new Error(`cursor decompress: got ${rgba.length} bytes, expected ${expected}`);
   }
   const canvas = new OffscreenCanvas(c.width, c.height);
@@ -54,7 +62,9 @@ export async function cursorToDataUrl(
 
 export function decodeClipboardText(c: Clipboard): string | null {
   if (c.format !== ClipboardFormat.Text) return null;
-  const bytes = c.compress ? zstdDecode(c.content) : c.content;
+  const limit = 8 * 1024 * 1024;
+  if (c.content.byteLength > limit) return null;
+  const bytes = c.compress ? zstdDecode(c.content, limit) : c.content;
   return new TextDecoder().decode(bytes);
 }
 

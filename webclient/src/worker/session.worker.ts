@@ -895,7 +895,7 @@ export class WorkerHost {
   }
 
   private postFileResponse(fr: FileResponse): void {
-    for (const ev of fileResponseToEvents(fr, (d) => zstdDecode(d))) {
+    for (const ev of fileResponseToEvents(fr, (d) => zstdDecode(d, 4 * 1024 * 1024))) {
       // Block payloads can be large — transfer the buffer instead of copying.
       if (ev.t === 'ftBlock' && ev.data.buffer instanceof ArrayBuffer && ev.data.byteLength === ev.data.buffer.byteLength) {
         this.deps.post(ev, [ev.data.buffer]);

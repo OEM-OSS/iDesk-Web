@@ -36,6 +36,7 @@ function app(store: Map<string, string>) {
   a.el = fakeEls();
   a.fixedPeerId = '123456789';
   a.peerId = '';
+  a.addressBookRefused = new Set<string>();
   a.pendingConfig = null;
   const seen: (SessionConfig | null)[] = [];
   a.panel = {
@@ -142,6 +143,20 @@ describe('TerminalApp login', () => {
     a.hydrate(a.fixedPeerId);
     expect(a.el.saveCheckbox.checked).toBe(true);
     expect(a.el.keepCheckbox.checked).toBe(true);
+  });
+
+  it('limits a refused address book password to the peer that rejected it', () => {
+    const { a, seen } = app(store);
+    a.cfg.addressBook = { url: '/proof', csrfToken: 'csrf', available: true };
+    a.onConnectClick();
+    expect(seen[0]?.addressBook).toBeDefined();
+    a.connectedWithAddressBook = true;
+    a.onLoginError('Wrong Password');
+    a.onConnectClick();
+    expect(seen[1]?.addressBook).toBeUndefined();
+    a.el.peerIdInput.value = '987654321';
+    a.onConnectClick();
+    expect(seen[2]?.addressBook).toBeDefined();
   });
 
   it('allows a typed login without storing its hash when server identity is missing', () => {

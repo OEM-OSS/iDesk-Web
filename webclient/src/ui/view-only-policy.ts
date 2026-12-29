@@ -1,3 +1,5 @@
+import type { UiCommand } from '../core/contracts';
+
 export type RemoteInputChannel = 'pointer' | 'keyboard' | 'clipboard' | 'terminal' | 'files';
 
 /**
@@ -6,4 +8,13 @@ export type RemoteInputChannel = 'pointer' | 'keyboard' | 'clipboard' | 'termina
  */
 export function remoteInputAllowed(viewOnly: boolean, _channel: RemoteInputChannel): boolean {
   return !viewOnly;
+}
+
+const mutations = new Set<UiCommand['c']>([
+  'restartRemoteDevice', 'requestElevation', 'privacyMode', 'blockInput',
+  'lockAfterSessionEnd', 'displayResolution', 'virtualDisplay',
+]);
+
+export function remoteCommandAllowed(viewOnly: boolean, command: UiCommand['c']): boolean {
+  return !viewOnly || !mutations.has(command);
 }

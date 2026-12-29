@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { setCatalog } from '../i18n';
+import * as compression from '../input/clipboard-cursor';
 import type {
   SessionConfig,
   SessionState,
@@ -678,6 +679,22 @@ describe('cursor and clipboard plumbing', () => {
     const before = rig.posts.length;
     rig.session().sinks.onClipboard!({ compress: false } as Clipboard);
     expect(rig.posts.length).toBe(before);
+  });
+
+  it('limits decompression of each file block before forwarding it', async () => {
+    const rig = makeRig();
+    await connect(rig);
+    const data = new Uint8Array([1]);
+    const decode = vi.spyOn(compression, 'zstdDecode').mockImplementation(() => { throw new Error('oversized'); });
+    try {
+      rig.session().sinks.onFileResponse!({
+        union: { $case: 'block', block: { id: 2, file_num: 0, data, compressed: true, blk_id: 0 } },
+      });
+      expect(decode).toHaveBeenCalledWith(data, 4 * 1024 * 1024);
+      expect(rig.posts.at(-1)).toMatchObject({ t: 'ftError', id: 2 });
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('survives a decodeClipboard throw', async () => {

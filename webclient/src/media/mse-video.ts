@@ -82,6 +82,7 @@ export class ForwardingVideoPipeline {
 export class MseVideoPlayer {
   private muxer: import('jmuxer').default | undefined;
   private starting: Promise<void> | undefined;
+  private closed = false;
 
   constructor(
     private readonly video: HTMLVideoElement,
@@ -93,7 +94,7 @@ export class MseVideoPlayer {
    * and this keeps it out of the bundle's start-up path for everyone else.
    */
   private async ensure(): Promise<void> {
-    if (this.muxer) return;
+    if (this.closed || this.muxer) return;
     this.starting ??= (async () => {
       // jMuxer ships a UMD bundle whose header picks its export style from
       // what globals it sees. Bundled for the browser it takes the third
@@ -103,6 +104,7 @@ export class MseVideoPlayer {
       // reliable read; assuming `default` fails as the opaque "e is not a
       // constructor" once minified.
       const mod = (await import('jmuxer')) as unknown as Record<string, unknown>;
+      if (this.closed) return;
       const g = globalThis as unknown as Record<string, unknown>;
       const candidates = [
         mod['default'],
@@ -120,23 +122,32 @@ export class MseVideoPlayer {
         clearBuffer: true, // drop played data, or a long session grows forever
         fps: 30,
         debug: false,
-        onError: () => this.onError('Video stream error — requesting a fresh key frame'),
+        onError: () => {
+          if (!this.closed) this.onError('Video stream error — requesting a fresh key frame');
+        },
       });
-    })();
+    })().catch((error: unknown) => {
+      if (!this.closed) this.onError(String(error));
+    }).finally(() => { this.starting = undefined; });
     await this.starting;
   }
 
   push(data: Uint8Array, _key: boolean): void {
+    if (this.closed) return;
     void this.ensure().then(() => {
+      if (this.closed || !this.muxer) return;
       // feed() copies what it needs; the buffer may be reused after return.
-      this.muxer?.feed({ video: data });
+      this.muxer.feed({ video: data });
       // Autoplay on a muted element is permitted without a gesture; the
       // element is muted because audio arrives on its own path, not here.
       if (this.video.paused) void this.video.play().catch(() => undefined);
+    }).catch((error: unknown) => {
+      if (!this.closed) this.onError(String(error));
     });
   }
 
   close(): void {
+    this.closed = true;
     try {
       this.muxer?.destroy();
     } catch {

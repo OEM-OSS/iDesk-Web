@@ -111,7 +111,7 @@ import { LocalSessionRecorder, type RecordingSurface } from '../media/session-re
 import { VoiceCaptureController, browserVoiceCaptureDeps } from '../media/voice-capture';
 import { voiceCallUiModel } from './voice-call-ui';
 import { VoiceCallAttemptOwner } from './voice-call-attempt';
-import { remoteInputAllowed, type RemoteInputChannel } from './view-only-policy';
+import { remoteCommandAllowed, remoteInputAllowed, type RemoteInputChannel } from './view-only-policy';
 import { htl, tl, tn, lowerLabel } from '../i18n';
 import {
   loadPrefs,
@@ -1386,10 +1386,10 @@ export class RdApp {
   private openMonitorPop(anchor: HTMLElement = this.el.btnMonitors): void {
     this.openPop(anchor, (pop) => {
       const currentDisplay = this.displays[this.current];
-      const virtual = parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
+      const virtual = !this.viewOnly && parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
       const isVirtualDisplay = !!virtual && currentDisplay?.originalResolution?.width === 0 && currentDisplay.originalResolution.height === 0;
       const fit = { width: Math.round(this.el.viewport.clientWidth), height: Math.round(this.el.viewport.clientHeight) };
-      const resolutions = currentDisplay ? buildResolutionChoices({
+      const resolutions = !this.viewOnly && currentDisplay ? buildResolutionChoices({
         supported: currentDisplay.resolutions,
         original: currentDisplay.originalResolution,
         fit,
@@ -1733,6 +1733,7 @@ export class RdApp {
   }
 
   private activateSecurityControl(id: string): void {
+    if (this.viewOnly) return;
     if (id === 'restart') {
       this.closePop();
       this.beginRemoteRestart();
@@ -2645,6 +2646,7 @@ export class RdApp {
   }
 
   private beginRemoteRestart(): void {
+    if (this.viewOnly) return;
     if (this.state !== 'streaming' || !this.reconnectConfig) {
       this.toast(tl('restart_is_unavailable_until_session'));
       return;
@@ -2923,6 +2925,7 @@ export class RdApp {
 
   /** Returns true when the command reached the worker. */
   private post(cmd: UiCommand): boolean {
+    if (!remoteCommandAllowed(this.viewOnly, cmd.c)) return false;
     const fileCommand = cmd.c === 'connectFile' || cmd.c.startsWith('ft')
       || (cmd.c === 'connect' && cmd.config.connType === 'fileTransfer');
     if (fileCommand && !this.canUseFiles()) return false;

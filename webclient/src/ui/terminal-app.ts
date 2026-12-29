@@ -70,7 +70,7 @@ export class TerminalApp {
   private pendingHashHex: string | undefined;
   private connectedWithSavedHash = false;
   private connectedWithAddressBook = false;
-  private addressBookRefused = false;
+  private readonly addressBookRefused = new Set<string>();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   mount(): void {
@@ -194,7 +194,7 @@ export class TerminalApp {
     this.el.passwordInput.value = '';
     this.el.passwordInput.placeholder = has
       ? tl('saved_password_click_change')
-      : !this.addressBookRefused && addressBookReady(this.cfg, peerId)
+      : !this.addressBookRefused.has(peerId) && addressBookReady(this.cfg, peerId)
         ? tl('address_book_password_ready')
         : tl('enter_password');
     this.el.keepCheckbox.checked = hasStoredService(this.cfg, peerId);
@@ -243,7 +243,7 @@ export class TerminalApp {
     this.connectedWithSavedHash = !typed && !!saved;
     const config = this.connectedWithSavedHash
       ? buildSessionConfig(this.cfg, peerId, '', saved!, 'terminal')
-      : buildSessionConfig(this.cfg, peerId, typed, undefined, 'terminal', !this.addressBookRefused);
+      : buildSessionConfig(this.cfg, peerId, typed, undefined, 'terminal', !this.addressBookRefused.has(peerId));
 
     this.panel.setTitle(peerId);
     document.title = `${peerId} · ${tl('remote_terminal')} · iDesk`;
@@ -312,7 +312,7 @@ export class TerminalApp {
     let text = loginErrorText(message);
     if (this.connectedWithAddressBook) {
       // Out of date in the address book: the next Connect asks instead.
-      this.addressBookRefused = true;
+      this.addressBookRefused.add(this.peerId);
       this.connectedWithAddressBook = false;
       this.el.passwordInput.placeholder = tl('enter_password');
       text = `${tl('address_book_password_refused')} (${text})`;

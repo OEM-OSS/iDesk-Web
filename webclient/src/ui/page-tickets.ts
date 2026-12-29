@@ -15,8 +15,9 @@ function admission(cfg: RdGlobalConfig, body: Record<string, unknown>): Admissio
     relay_node_uid: relayNodeUid, relay_pool_version: relayPoolVersion } = body;
   if (typeof signalToken !== 'string') return null;
   const version = body.relay_candidate_version;
-  if (typeof version === 'number' && version > 0) {
-    if (relayPoolVersion != null && relayPoolVersion !== version) return 'unavailable';
+  if (relayPoolVersion != null && version != null && relayPoolVersion !== version) return 'unavailable';
+  if (version != null && version !== 0) {
+    if (typeof version !== 'number' || version <= 0) return 'unavailable';
     const rows = trustedMap(body.relay_candidates, version);
     if (!rows.length) return 'unavailable';
     const first = rows.find(row => row.uid === relayNodeUid) ?? rows[0];

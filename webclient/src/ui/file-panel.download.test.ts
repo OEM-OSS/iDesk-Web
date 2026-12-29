@@ -196,3 +196,14 @@ it('detects overlapping destinations when the user opens a child directory as a 
   expect(child.status).toBe('error');
   expect(panel.createLocalWritable).not.toHaveBeenCalled();
 });
+
+it('preserves the current overwrite question while other actions request a dialog', () => {
+  const { panel } = setup();
+  panel.conflictOpen = true;
+  panel.el = { dialog: { innerHTML: 'conflict' } };
+  const answer = vi.fn();
+  panel.promptDialog('new', '', '', answer);
+  panel.confirmDialog('delete', answer);
+  expect(panel.el.dialog.innerHTML).toBe('conflict');
+  expect(answer).not.toHaveBeenCalled();
+});

@@ -2,7 +2,7 @@
 // race against the relay and the handshake over the data channel.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import sodium from 'libsodium-wrappers';
-import type { SessionEvent } from './contracts';
+import type { SessionEvent, RelayRoute } from './contracts';
 import { Hash, IdPk, Message } from '../gen/message';
 import { RelayResponse, RendezvousMessage } from '../gen/rendezvous';
 import { sodiumReady } from './crypto';
@@ -49,7 +49,7 @@ function signedId(ed: sodium.KeyPair, box: sodium.KeyPair, dtlsFingerprint = '')
   return Message.encode({ union: { $case: 'signed_id', signed_id: { id: sodium.crypto_sign(idpk, ed.privateKey) } } }).finish();
 }
 
-function harness(webrtc?: { hairpinCidrs?: string[] }) {
+function harness(webrtc?: { hairpinCidrs?: string[] }, route: Partial<RelayRoute> = {}) {
   const events: SessionEvent[] = [];
   const signaling: Uint8Array[] = [];
   const sent: { via: string; bytes: Uint8Array }[] = [];
@@ -84,6 +84,7 @@ function harness(webrtc?: { hairpinCidrs?: string[] }) {
       password: 'pw',
       myId: 'web-1',
       myName: 'tester',
+      ...route,
       ...(webrtc ? { webrtc: { iceServers: [], ...webrtc } } : {}),
     },
     sinks,
@@ -237,6 +238,26 @@ describe('WebRTC race and handshake', () => {
     expect(Message.decode(h.sent.at(-1)!.bytes).union?.$case).toBe('public_key');
     await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
     expect(h.transports()).toEqual(['relay']);
+  });
+
+  it.each(['before', 'after', 'held'])('renews a lost relay %s failed WebRTC identity binding', async order => {
+    const uid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const h = harness(undefined, {
+      relayCandidateVersion: 2,
+      relayCandidates: [
+        { uid, relay_server: 'relay:21117', ws_url: 'wss://relay.test/one' },
+        { uid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', relay_server: 'second:21117', ws_url: 'wss://relay.test/two' },
+      ],
+    });
+    startRacing(h);
+    h.session.onWebRtcOpen(false);
+    if (order === 'held') await h.session.onRelayBytes(signedId(h.ed, h.box));
+    if (order !== 'after') expect(h.session.onRelayClosed()).toBe(false);
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, 'sha-256 BAD'));
+    if (order === 'after') expect(h.session.onRelayClosed()).toBe(false);
+    expect(h.events.at(-1)).toEqual({ t: 'relayMismatch', failedUid: uid });
+    expect(h.transports()).toEqual([]);
+    expect(h.sent.filter(s => s.via === 'webrtc')).toEqual([]);
   });
 
   it('cannot fall back to a relay that closed during the direct handshake', async () => {

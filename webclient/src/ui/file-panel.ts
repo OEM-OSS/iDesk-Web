@@ -1541,6 +1541,7 @@ export class FilePanel {
   // --- small dialogs ---------------------------------------------------------
 
   private promptDialog(title: string, placeholder: string, initial: string, cb: (v: string | null) => void): void {
+    if (this.conflictOpen) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `
@@ -1571,6 +1572,7 @@ export class FilePanel {
   }
 
   private confirmDialog(text: string, cb: () => void): void {
+    if (this.conflictOpen) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `

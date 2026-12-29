@@ -32,6 +32,15 @@ describe('view-only remote input policy', () => {
     expect(app.toast).toHaveBeenCalledWith('Remote terminal is unavailable in view-only mode');
   });
 
+  it.each(['restartRemoteDevice', 'requestElevation', 'privacyMode', 'blockInput',
+    'lockAfterSessionEnd', 'displayResolution', 'virtualDisplay'])('blocks %s at the worker boundary', c => {
+    const app = Object.create(RdApp.prototype) as any;
+    app.worker = { postMessage: vi.fn() };
+    app.viewOnly = true;
+    expect(app.post({ c })).toBe(false);
+    expect(app.worker.postMessage).not.toHaveBeenCalled();
+  });
+
   it('blocks clipboard text at the worker command boundary', () => {
     const app = Object.create(RdApp.prototype) as any;
     const postMessage = vi.fn();

@@ -32,6 +32,7 @@ it('displays release numbers and candidate tags without changing their channel',
   expect(overlayVersion({ version: '1.24.2' })).toBe('v1.24.2');
   expect(overlayVersion({ version: 'test-123456abcdef' })).toBe('test-123456abcdef');
   expect(overlayVersion({ version: '' })).toBe('dev');
+  expect(overlayVersion({ version: '1<img onerror="x">&' })).toBe('v1&lt;img onerror=&quot;x&quot;&gt;&amp;');
 });
 
 describe('formatDuration', () => {
