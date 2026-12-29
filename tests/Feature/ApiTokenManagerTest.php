@@ -40,6 +40,28 @@ it('creates a token, shows the plaintext once, and audits it', function () {
     expect(ConsoleAudit::where('action', 'api-token.create')->exists())->toBeTrue();
 });
 
+it('rejects token issuance with a stale browser session despite a current authenticated user', function () {
+    $admin = tokenAdmin();
+    $admin->forceFill(['browser_session_version' => str_repeat('b', 32)])->save();
+    $form = Livewire::actingAs($admin)->test(ApiTokenManager::class)->call('create')
+        ->set('name', 'Stale browser')->set('permissions.device', 'rw');
+
+    // Keep this session on the request instead of dispatching a new Livewire test request.
+    request()->setLaravelSession(app('session')->driver());
+    request()->session()->put(User::BROWSER_SESSION, str_repeat('a', 32));
+    expect(request()->hasSession())->toBeTrue()
+        ->and(auth()->user()->browser_session_version)->toBe($admin->fresh()->browser_session_version);
+
+    try {
+        $form->instance()->save();
+        $this->fail('A stale browser session must not issue a token.');
+    } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+        expect($e->getStatusCode())->toBe(403);
+    }
+    expect(ApiToken::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'api-token.create')->exists())->toBeFalse();
+});
+
 it('refuses token issuance overtaken by a logout or password change', function (string $action) {
     $admin = tokenAdmin();
     $form = Livewire::actingAs($admin)->test(ApiTokenManager::class)->call('create')

@@ -26,10 +26,21 @@ trait AuthorizesConsole
     /** Inside the issuance transaction, serialize with logout, password changes and offboarding. */
     protected function lockConsoleIssuer(string $resource): User
     {
-        $actor = User::query()->lockForUpdate()->find(auth()->id());
+        $sessionUser = auth()->user();
+        abort_unless($sessionUser, 403);
+        $actor = User::query()->lockForUpdate()->find($sessionUser->id);
+        if (request()->hasSession()) {
+            $version = request()->session()->get(User::BROWSER_SESSION);
+            abort_unless(is_string($version) && $version !== '', 403);
+        } else {
+            // Livewire's component tests can dispatch without the session middleware.
+            abort_unless(app()->runningUnitTests(), 403);
+            $version = $sessionUser->browser_session_version;
+        }
+
         abort_unless($actor?->is_active && ! $actor->isSsoPending()
-            && $actor->browser_session_version === request()->session()->get(User::BROWSER_SESSION)
-            && $actor->browser_session_version === auth()->user()->browser_session_version
+            && $actor->browser_session_version === $version
+            && $actor->browser_session_version === $sessionUser->browser_session_version
             && $actor->consoleAllows($resource, 'rw'), 403);
 
         return $actor;

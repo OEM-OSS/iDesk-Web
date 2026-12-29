@@ -30,6 +30,7 @@ class ConsoleAuditList extends Component
     public const ACTIONS = [
         'account.update' => 'Profile updated',
         'account.password' => 'Password changed',
+        'account.password_reset' => 'Password reset',
         'address-book.create' => 'Address book created',
         'address-book.update' => 'Address book updated',
         'address-book.delete' => 'Address book deleted',

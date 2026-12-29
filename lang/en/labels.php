@@ -12,6 +12,7 @@ return [
     'alarm_type_8' => 'Terminal login concurrency',
     'alarm_type_9' => 'Session scope violation',
     'audit_action_account_password' => 'Password changed',
+    'audit_action_account_password_reset' => 'Password reset',
     'audit_action_account_update' => 'Profile updated',
     'audit_action_address_book_create' => 'Address book created',
     'audit_action_address_book_delete' => 'Address book deleted',
