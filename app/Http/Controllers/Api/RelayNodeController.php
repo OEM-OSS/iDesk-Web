@@ -35,7 +35,12 @@ class RelayNodeController extends Controller
             || $request->header('X-IDesk-Instance', $instance) !== $instance, 409);
         $key = $manager->fingerprint();
         abort_unless($key, 503);
-        abort_if(isset($data['key_fingerprint']) && ! hash_equals($key, $data['key_fingerprint']), 409);
+        // VerifyRelayNode holds the pool, node and credential locks. Token reset
+        // explicitly clears both the instance binding and the stored pin.
+        abort_if(($node->key_fingerprint !== null && ! hash_equals($node->key_fingerprint, $key))
+            || ($credential->instance_uid && $node->key_fingerprint === null && ! isset($data['key_fingerprint']))
+            || (isset($data['key_fingerprint']) && ! hash_equals($key, $data['key_fingerprint'])),
+            409, __('relays.key_conflict'));
         abort_if((int) $data['listen_port'] !== $node->listen_port
             || (int) $data['ws_listen_port'] !== $node->listen_port + 2
             || ($node->listen_host && inet_pton($data['listen_host']) !== inet_pton($node->listen_host)), 422);
@@ -48,6 +53,7 @@ class RelayNodeController extends Controller
         $credential->instance_uid = $instance;
         $credential->boot_id = $boot;
         $credential->save();
+        $node->key_fingerprint ??= $key;
         $node->registered_at ??= now();
         $node->offered_version = $node->config_version;
         $node->server_version = $data['version'];
@@ -67,13 +73,16 @@ class RelayNodeController extends Controller
         $node = $request->attributes->get('authenticated_relay');
         $fingerprint = $manager->fingerprint();
         abort_unless($fingerprint, 503);
-        abort_unless(hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')), 409);
+        abort_unless(($node->key_fingerprint === null || hash_equals($node->key_fingerprint, $fingerprint))
+            && hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')),
+            409, __('relays.key_conflict'));
         $version = filter_var($request->header('X-IDesk-Applied-Version'), FILTER_VALIDATE_INT);
         abort_if($version === false || $version < 0 || $version > $node->config_version, 422);
         $wasConfirmed = $node->applied_version && $node->key_fingerprint === $fingerprint;
         $node->last_sync_at = now();
-        $node->applied_version = $version;
         $current = $version === $node->config_version;
+        // Re-admission requires confirmation of the new version even with a retained pin.
+        $node->applied_version = $current || $wasConfirmed ? $version : null;
         if ($current) {
             $node->key_fingerprint = $fingerprint;
         }
@@ -92,7 +101,7 @@ class RelayNodeController extends Controller
         }
         $node->offered_version = $node->config_version;
         $node->save();
-        if ($wasConfirmed !== ($version > 0 && $node->key_fingerprint === $fingerprint)) {
+        if ($wasConfirmed !== ($node->applied_version > 0 && $node->key_fingerprint === $fingerprint)) {
             $pool->bump();
         }
 

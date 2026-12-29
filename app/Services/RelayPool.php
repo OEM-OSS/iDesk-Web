@@ -107,17 +107,23 @@ class RelayPool
         $health = app(RelayHealth::class);
         $rows = [];
         $blocked = false;
+        $seen = [];
         foreach ($pool['nodes'] as $entry) {
             $uid = $entry['uid'];
             $node = $nodes->get($uid);
             $state = $node ? $health->status($node, $context) : [];
+            $key = RelayNodeValidation::wssKey((string) $node?->ws_url);
+            $ready = $key !== null && ! isset($seen[$key]) && ($state['wss'] ?? null) !== 'down';
+            if ($ready) {
+                $seen[$key] = true;
+            }
             if ($pool['web_node_uid'] === $uid) {
-                $blocked = ! $node?->ws_url || ($state['wss'] ?? null) === 'down';
+                $blocked = ! $ready;
             }
             $rows[] = [
                 'uid' => $uid, 'load_band' => $state['load_band'] ?? 'unknown',
                 'weight' => $state['weight'] ?? 100,
-                'web_ready' => (bool) $node?->ws_url && ($state['wss'] ?? null) !== 'down',
+                'web_ready' => $ready,
             ];
         }
 
@@ -194,14 +200,19 @@ class RelayPool
             $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
             $probe = app(RelayWssProbe::class);
             $epoch = Setting::get('relay_runtime_epoch', '0');
+            $seen = [];
             foreach ($pool['nodes'] as $row) {
                 $uid = $row['uid'];
                 $node = $nodes->get($uid);
                 if (($probes[$uid] ?? null) !== '1' || ! $node) {
                     continue;
                 }
-                $ws = $node->ws_url && RelayNodeValidation::validUrl($node->ws_url, 'wss')
-                    && $probe->status($node, $epoch) !== 'down' ? $node->ws_url : null;
+                $key = RelayNodeValidation::wssKey((string) $node->ws_url);
+                $ws = null;
+                if ($key !== null && ! isset($seen[$key]) && $probe->status($node, $epoch) !== 'down') {
+                    $seen[$key] = true;
+                    $ws = $node->ws_url;
+                }
                 if ($browser && ! $ws) {
                     continue;
                 }
@@ -259,7 +270,8 @@ class RelayPool
             }
             $state = $health->status($node, $summary);
             if ($state['tcp'] === '1' && strtolower($node->node_uid) === $pool['web_node_uid']) {
-                $summary['web_available'] = (bool) $node->ws_url && $state['wss'] !== 'down';
+                $summary['web_available'] = RelayNodeValidation::wssKey((string) $node->ws_url) !== null
+                    && $state['wss'] !== 'down';
             }
             $summary['draining'] += (int) $node->draining;
             if ($node->enabled && ! $node->draining) {
@@ -301,7 +313,7 @@ class RelayPool
             $node = $uid && ! $this->pendingRestore() && ! ServerLink::status()['legacy_hbbs']
                 && ($probes[$uid] ?? null) === '1'
                 ? RelayNode::whereRaw('LOWER(node_uid) = ?', [$uid])->first() : null;
-            if (! $node?->ws_url || app(RelayWssProbe::class)->status($node) === 'down') {
+            if (RelayNodeValidation::wssKey((string) $node?->ws_url) === null || app(RelayWssProbe::class)->status($node) === 'down') {
                 return $unavailable;
             }
 

@@ -34,8 +34,47 @@ final class RelayNodeValidation
         return $port === $idPort || $port === $idPort - 1;
     }
 
+    // Match the browser's authority and default path. Reject ambiguous numeric hosts
+    // and dot segments instead of letting the URL parser redirect to another endpoint.
+    public static function wssKey(string $url): ?string
+    {
+        if (strlen($url) > 2048 || ! preg_match('#\Awss://#i', $url)
+            || preg_match('/[^\x21-\x7e]|[\\\\#<>"\x60{}]/', $url)) {
+            return null;
+        }
+        $parts = parse_url($url);
+        if (! isset($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+            || ($parts['port'] ?? 443) < 1) {
+            return null;
+        }
+        try {
+            $host = RelayAddress::host($parts['host']);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+        $ip = @inet_pton($host);
+        if ($ip !== false && str_starts_with($ip, str_repeat("\0", 10)."\xff\xff")) {
+            $ip = substr($ip, 12);
+        }
+        if (str_starts_with($host, '127.') || $host === 'localhost' || str_ends_with($host, '.localhost') || $host === '::1'
+            || ($ip !== false && strlen($ip) === 4 && (ord($ip[0]) === 127 || $ip === str_repeat("\0", 4)))
+            || ($ip === false && preg_match('/(?:^|\.)(?:\d+|0x[a-f0-9]*)$/D', $host))) {
+            return null;
+        }
+        $path = $parts['path'] ?? '/';
+        if (preg_match('#(?:^|/)(?:\.|%2e){1,2}(?:/|$)#i', $path)) {
+            return null;
+        }
+
+        return RelayAddress::format($host, $parts['port'] ?? 443).$path
+            .(isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
+
     public static function validUrl(string $url, string $scheme): bool
     {
+        if ($scheme === 'wss') {
+            return self::wssKey($url) !== null;
+        }
         if (strlen($url) > 2048 || preg_match('/[\x00-\x20\x7f\\\\#]/', $url)) {
             return false;
         }

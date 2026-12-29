@@ -48,6 +48,9 @@ final class RelayDeployment
         $directory = '/opt/idesk/relay-'.$uid;
         // The quoted heredocs suppress shell expansion. Compose still interprets '$' in YAML.
         $service = <<<'YAML'
+# Controller Ed25519 key change (409): verify the key and reset the token.
+# Stop the relay and clear its dedicated volume or remove both files from
+# /root/relay (node_snapshot.json and instance_uid) before registering again.
 name: idesk-__UID__
 services:
   relay:

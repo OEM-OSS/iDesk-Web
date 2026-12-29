@@ -91,7 +91,7 @@ it('sanitized export excludes hosts ips urls and keys', function () {
 
 it('checks the bundled server over loopback, and other relays as configured (#114)', function () {
     config([
-        'idesk.embedded_server' => true,
+        'idesk.embedded_server' => true, 'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => true,
         'idesk.id_server' => 'relay.example.com:21116',
         'idesk.relay_server' => 'relay.example.com:21117',
         'app.url' => 'https://desk.example.com',
@@ -134,7 +134,7 @@ it('checks the bundled server over loopback, and other relays as configured (#11
 
 it('checks every relay port and never treats the ID or console hostname as a relay mapping', function () {
     config([
-        'idesk.embedded_server' => true,
+        'idesk.embedded_server' => true, 'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => true,
         'idesk.hbbr_port' => 22317,
         'idesk.id_server' => 'id.example.test:21116',
         'idesk.relay_server' => 'relay.example.test:31317',
@@ -182,7 +182,7 @@ it('checks every relay port and never treats the ID or console hostname as a rel
 
 it('probes custom local listeners independently of advertised ports', function () {
     config([
-        'idesk.embedded_server' => true,
+        'idesk.embedded_server' => true, 'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => true,
         'idesk.hbbs_port' => 22116,
         'idesk.hbbr_port' => 22317,
         'idesk.id_server' => 'desk.example.com:31116',
@@ -215,7 +215,7 @@ it('probes custom local listeners independently of advertised ports', function (
 });
 
 it('probes the configured address when the server is not bundled', function () {
-    config(['idesk.embedded_server' => false, 'idesk.hbbs_port' => 22116, 'idesk.id_server' => 'relay.example.com:21116']);
+    config(['idesk.embedded_server' => false, 'idesk.embedded_hbbs' => false, 'idesk.embedded_hbbr' => false, 'idesk.hbbs_port' => 22116, 'idesk.id_server' => 'relay.example.com:21116']);
     Setting::put('id_server', 'relay.example.com:21116');
 
     $fake = new class implements TcpProbe
@@ -237,7 +237,7 @@ it('probes the configured address when the server is not bundled', function () {
 
 it('falls back to the environment when the saved server is blank (#217)', function () {
     config([
-        'idesk.embedded_server' => true,
+        'idesk.embedded_server' => true, 'idesk.embedded_hbbs' => true, 'idesk.embedded_hbbr' => true,
         'idesk.id_server' => 'relay.example.com:21116',
         'idesk.relay_server' => 'relay.example.com:21117',
     ]);
@@ -268,3 +268,26 @@ it('falls back to the environment when the saved server is blank (#217)', functi
     expect(app(FleetDiagnostics::class)->readiness()['relay_server'])->toBeFalse()
         ->and($fake->calls)->toContain(['127.0.0.1', 21117]);
 });
+
+it('probes each embedded role independently and brackets only the socket address', function (bool $id) {
+    config([
+        'idesk.embedded_server' => $id, 'idesk.embedded_hbbs' => $id, 'idesk.embedded_hbbr' => ! $id,
+        'idesk.id_server' => '2001:db8::1', 'idesk.relay_server' => '[2001:db8::2]:31117',
+        'idesk.hbbs_port' => 21116, 'idesk.hbbr_port' => 31117,
+    ]);
+    $tcp = new class implements TcpProbe
+    {
+        public array $calls = [];
+
+        public function check(string $host, int $port, float $timeout): array
+        {
+            $this->calls[] = \App\Services\RelayAddress::format($host, $port);
+
+            return ['ok' => true, 'latency_ms' => 1, 'error' => null];
+        }
+    };
+    (new FleetDiagnostics($tcp))->readiness();
+    expect($tcp->calls)->toBe($id
+        ? ['127.0.0.1:21116', '[2001:db8::2]:31117']
+        : ['[2001:db8::1]:21116', '127.0.0.1:31117']);
+})->with([true, false]);

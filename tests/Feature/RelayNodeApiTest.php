@@ -107,3 +107,27 @@ it('attributes reports from authentication, keeps old reports nullable and rejec
     expect($row->relay_node_id)->toBe($this->node->id)->and($row->relay_node_name)->toBe('B')
         ->and($row->bytes)->toBe(90)->and(RelaySession::where('uuid', 'legacy')->sole()->relay_node_id)->toBeNull();
 });
+
+it('pins the first response through drain and rejects a changed controller until explicit reset', function () {
+    $url = '/api/relay-node/register';
+    $this->postJson($url, $this->registration, $this->authHeaders)->assertOk();
+    $old = $this->node->refresh()->key_fingerprint;
+    expect($old)->toBe($this->ackHeaders['X-IDesk-Key-Fingerprint']);
+    $this->manager->drain($this->node, true);
+    $this->manager->drain($this->node, false);
+    config(['idesk.public_key' => base64_encode(str_repeat('B', 32))]);
+    $new = hash('sha256', str_repeat('B', 32));
+    foreach ([null, $old, $new] as $sent) {
+        $this->postJson($url, ['key_fingerprint' => $sent] + $this->registration, $this->authHeaders)
+            ->assertConflict()->assertJsonPath('message', __('relays.key_conflict'));
+    }
+    $this->getJson('/api/relay-node/config', ['X-IDesk-Key-Fingerprint' => $new] + $this->ackHeaders)->assertConflict();
+    expect($this->node->refresh()->key_fingerprint)->toBe($old);
+    $token = $this->manager->issue($this->node);
+    $instance = (string) Str::uuid();
+    $auth = ['Authorization' => 'Bearer '.$token, 'X-IDesk-Instance' => $instance];
+    $body = ['instance_uid' => $instance] + $this->registration;
+    $this->postJson($url, ['key_fingerprint' => $old] + $body, $auth)->assertConflict();
+    $this->postJson($url, $body, $auth)->assertOk();
+    expect($this->node->refresh()->key_fingerprint)->toBe($new);
+});

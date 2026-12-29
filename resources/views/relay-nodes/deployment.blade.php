@@ -130,6 +130,7 @@
                                             <p class="mt-2 mb-0">{{ __('relays.volume_help') }}</p>
                                         @endif
                                     @endif
+                                    <p class="mt-2 mb-0 text-warning-emphasis">{{ __('relays.key_conflict') }}</p>
                                 </div>
                             </div>
                             <textarea id="relay-command-{{ $key }}" aria-describedby="relay-help-{{ $key }}" rows="12"

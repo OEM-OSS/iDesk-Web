@@ -202,3 +202,31 @@ it('uses an ordered full bitmap on 304, invalidates it on change and keeps healt
     $manager->delete($b);
     $this->getJson($url, $this->policyHeaders)->assertJsonPath('relay_pool.nodes', []);
 });
+
+it('rejects private loopback and ambiguous browser relay addresses', function (string $host) {
+    $this->migration->migrate();
+    expect(fn () => app(RelayNodeManager::class)->createLegacy([
+        'name' => 'A', 'advertise_host' => 'a.example', 'ws_url' => 'wss://'.$host.'/relay',
+    ]))->toThrow(\Illuminate\Validation\ValidationException::class);
+})->with(['LOCALHOST.', 'node.localhost', '127.0.0.2', '0.0.0.0', '[::1]', '[::]',
+    '[::ffff:127.0.0.1]', '[::ffff:0.0.0.0]', '0x7f000001', '127.1']);
+
+it('rejects WSS aliases on save and isolates legacy duplicates and invalid endpoints at discovery', function () {
+    $this->migration->migrate();
+    $manager = app(RelayNodeManager::class);
+    $a = $manager->createLegacy(['name' => 'A', 'advertise_host' => 'a.example', 'ws_url' => 'wss://a.example']);
+    $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example']);
+    $c = $manager->createLegacy(['name' => 'C', 'advertise_host' => 'c.example']);
+    $d = $manager->createLegacy(['name' => 'D', 'advertise_host' => 'd.example', 'ws_url' => 'wss://d.example']);
+    $alias = 'wss://A.example.:443/';
+    expect(fn () => $manager->update($b, ['ws_url' => $alias]))->toThrow(\Illuminate\Validation\ValidationException::class);
+    $b->update(['ws_url' => $alias]);
+    $c->update(['ws_url' => 'wss://127.0.0.1/']);
+    $version = (string) $this->pool->published()['version'];
+    $this->getJson('/api/server/policy', $this->policyHeaders + [
+        'X-IDesk-Relay-Applied-Version' => $version, 'X-IDesk-Relay-Probe-Version' => $version,
+        'X-IDesk-Relay-Probe-Result' => '1111',
+    ])->assertOk();
+    expect(array_column($this->pool->candidates(true)['nodes'], 'uid'))->toBe([$a->node_uid, $d->node_uid])
+        ->and($this->pool->candidates()['nodes'])->toHaveCount(4);
+});

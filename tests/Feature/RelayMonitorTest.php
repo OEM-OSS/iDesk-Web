@@ -77,7 +77,9 @@ it('keeps all six copy targets and keyboard navigation local to the issuing resp
     preg_match_all('/<button\b[^>]*\bid="relay-tab-([a-z]+)"[^>]*>/', $ui->html(), $matches);
     expect(array_keys($templates))->toBe(array_keys($tabs))->and($matches[1])->toBe(array_keys($tabs))
         ->and(implode('', $matches[0]))->not->toContain('wire:')
-        ->and(substr_count($ui->html(), e(__('relays.token_prefilled'))))->toBe(2);
+        ->and(substr_count($ui->html(), e(__('relays.token_prefilled'))))->toBe(2)
+        ->and(substr_count($ui->html(), e(__('relays.key_conflict'))))->toBeGreaterThanOrEqual(6)
+        ->and($templates['compose'])->toContain('409', 'node_snapshot.json', 'instance_uid');
     $credential = $node->fresh()->credential;
     foreach ($tabs as $key => $label) {
         $ui->assertSee($label)->assertSeeHtml('aria-controls="relay-panel-'.$key.'"')

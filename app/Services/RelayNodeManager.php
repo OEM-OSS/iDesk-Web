@@ -52,6 +52,16 @@ class RelayNodeManager
         $node->ws_url = trim((string) $node->ws_url) ?: null;
         if (! $node->ws_url) {
             $node->wss_probe_enabled = false;
+        } else {
+            $key = RelayNodeValidation::wssKey($node->ws_url);
+            if ($key === null) {
+                throw ValidationException::withMessages(['form.ws_url' => __('relays.invalid_wss')]);
+            }
+            // The pool row is locked before both insert and update.
+            $others = RelayNode::whereNotNull('ws_url')->when($node->exists, fn ($q) => $q->whereKeyNot($node->id));
+            if ($others->pluck('ws_url')->contains(fn ($url) => RelayNodeValidation::wssKey($url) === $key)) {
+                throw ValidationException::withMessages(['form.ws_url' => __('relays.duplicate_wss')]);
+            }
         }
         validator([
             'capacity_mbps' => $node->capacity_mbps, 'capacity_pairs' => $node->capacity_pairs,
@@ -155,7 +165,6 @@ class RelayNodeManager
                 $row->config_version++;
                 // A resumed node must acknowledge the enable before first use.
                 $row->applied_version = null;
-                $row->key_fingerprint = null;
                 $row->save();
                 $this->pool->bump();
             }
@@ -218,7 +227,7 @@ class RelayNodeManager
             $this->pool->lock();
             if ($node) {
                 $node = $this->locked($node);
-                if (! $node->enabled || $node->draining || ! $node->ws_url) {
+                if (! $node->enabled || $node->draining || RelayNodeValidation::wssKey((string) $node->ws_url) === null) {
                     throw ValidationException::withMessages(['ws_url' => __('relays.select_web_error')]);
                 }
             }
