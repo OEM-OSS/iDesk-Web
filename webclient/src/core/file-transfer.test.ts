@@ -11,7 +11,7 @@ import {
   parentRemote,
   sepForPlatform,
 } from './file-transfer';
-import { FileEntry, FileType, type FileResponse } from '../gen/message';
+import { FileEntry, FileTransferDigest, FileType, type FileResponse } from '../gen/message';
 
 const noZstd = (_: Uint8Array): Uint8Array => {
   throw new Error('no decompressor');
@@ -38,6 +38,24 @@ describe('entry conversion', () => {
     expect(isDirKind('dir')).toBe(true);
     expect(isDirKind('drive')).toBe(true);
     expect(isDirKind('file')).toBe(false);
+  });
+});
+
+describe('FileTransferDigest wire format', () => {
+  it('preserves legacy bytes when the sender has no content hash', () => {
+    const wire = new Uint8Array([0x08, 7, 0x40, 1]);
+    const digest = FileTransferDigest.fromPartial({ id: 7, is_resume: true });
+    expect(digest.content_sha256).toEqual(new Uint8Array(0));
+    expect(FileTransferDigest.encode(digest).finish()).toEqual(wire);
+    expect(FileTransferDigest.decode(wire)).toEqual(digest);
+  });
+
+  it('encodes and decodes a binary SHA-256 as length-delimited field 9', () => {
+    const hash = Uint8Array.from({ length: 32 }, (_, i) => i === 31 ? 255 : i);
+    const wire = new Uint8Array([0x4a, 32, ...hash]);
+    const digest = FileTransferDigest.fromPartial({ content_sha256: hash });
+    expect(FileTransferDigest.encode(digest).finish()).toEqual(wire);
+    expect(FileTransferDigest.decode(wire).content_sha256).toEqual(hash);
   });
 });
 
@@ -96,6 +114,7 @@ describe('fileResponseToEvents', () => {
           is_identical: false,
           transferred_size: 10n,
           is_resume: true,
+          content_sha256: new Uint8Array(32).fill(0xaa),
         },
       },
     };

@@ -483,6 +483,8 @@ export interface FileTransferDigest {
   transferred_size: bigint;
   /** For resume. Indicates if the transfer is a resume. */
   is_resume: boolean;
+  /** SHA-256 of the entire file, empty when unavailable. */
+  content_sha256: Uint8Array;
 }
 
 export interface FileTransferBlock {
@@ -4874,6 +4876,7 @@ function createBaseFileTransferDigest(): FileTransferDigest {
     is_identical: false,
     transferred_size: 0n,
     is_resume: false,
+    content_sha256: new Uint8Array(0),
   };
 }
 
@@ -4911,6 +4914,9 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
     }
     if (message.is_resume !== false) {
       writer.uint32(64).bool(message.is_resume);
+    }
+    if (message.content_sha256.length !== 0) {
+      writer.uint32(74).bytes(message.content_sha256);
     }
     return writer;
   },
@@ -4986,6 +4992,14 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
           message.is_resume = reader.bool();
           continue;
         }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.content_sha256 = reader.bytes();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5012,6 +5026,7 @@ export const FileTransferDigest: MessageFns<FileTransferDigest> = {
       ? BigInt(object.transferred_size)
       : 0n;
     message.is_resume = object.is_resume ?? false;
+    message.content_sha256 = object.content_sha256 ?? new Uint8Array(0);
     return message;
   },
 };
