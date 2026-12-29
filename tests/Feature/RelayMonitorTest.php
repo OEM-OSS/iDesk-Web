@@ -30,6 +30,14 @@ beforeEach(function () {
     app(RelayPool::class)->takeOver();
 });
 
+function relayDeploymentNode(array $overrides = []): RelayNode
+{
+    return new RelayNode($overrides + [
+        'kind' => 'managed', 'node_uid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        'advertise_host' => 'east.example.test', 'advertise_port' => 32117, 'listen_port' => 21117,
+    ]);
+}
+
 it('validates capacity independently of rate limits and requires a WSS endpoint for probes', function () {
     $ui = Livewire::actingAs($this->manager)->test(RelayNodeManager::class)
         ->call('newNode')->assertSeeHtml('id="relay-form-title"')
@@ -45,31 +53,70 @@ it('validates capacity independently of rate limits and requires a WSS endpoint 
     expect($node->capacity_mbps)->toBe(200)->and($node->capacity_pairs)->toBe(75)
         ->and($node->limits['total'])->toBe(150)->and($node->wss_probe_enabled)->toBeTrue()
         ->and($node->warn_pct)->toBe(90)->and($node->recover_pct)->toBe(80);
-    $token = $ui->viewData('issuedToken');
-    $templates = $ui->viewData('templates');
-    expect(array_keys($templates))->toBe(['bash', 'compose', 'panel', 'token']);
-    foreach ($templates as $key => $text) {
-        $ui->assertSee(__('relays.tab_'.$key))->assertSeeHtml('data-copy-target="relay-command-'.$key.'"')
-            ->assertSeeHtml('id="relay-command-'.$key.'"');
-        expect($text)->not->toContain($token)->not->toContain($node->credential->token_hash)
-            ->not->toContain('IDESK_NODE_TOKEN:')->not->toContain('IDESK_SERVER_SECRET');
-    }
-    $ui->assertSee($token)->assertSeeHtml('data-copy-target="relay-issued-token"')
-        ->call('deployment', $node->id)->assertDontSee($token)->assertDontSeeHtml('id="relay-issued-token"')
-        ->assertSee($node->credential->token_prefix)->assertDontSee($node->credential->token_hash)
-        ->call('edit', $node->id)->assertSet('form.capacity_pairs', 75)
+    $ui->call('edit', $node->id)->assertSet('form.capacity_pairs', 75)
         ->set('form.capacity_pairs', '')->set('form.wss_probe_enabled', false)
         ->call('save')->assertHasNoErrors();
     expect($node->fresh()->capacity_pairs)->toBeNull()->and($node->fresh()->wss_probe_enabled)->toBeFalse();
 });
 
+it('keeps all six copy targets and keyboard navigation local to the issuing response', function () {
+    [$node] = app(Nodes::class)->create(['name' => 'East', 'advertise_host' => 'east.example.test']);
+    $ui = Livewire::actingAs($this->manager)->test(RelayNodeManager::class)
+        ->call('issue', $node->id)->assertHasNoErrors()
+        ->assertSeeHtml('x-on:keydown.left.prevent')->assertSeeHtml('x-on:keydown.right.prevent')
+        ->assertSee(__('relays.wss_setup'))->assertSee(__('relays.wss_bridge', ['port' => $node->listen_port + 2]))
+        ->assertSee(__('relays.uninstall_warning', ['project' => 'idesk-'.$node->node_uid]))
+        ->assertSeeHtml('data-copy-target="relay-issued-token"');
+    $token = $ui->viewData('issuedToken');
+    $templates = $ui->viewData('templates');
+    $tabs = [
+        'bash' => __('relays.tab_bash'), 'compose' => __('relays.tab_compose'),
+        'panel' => __('relays.tab_panel'), 'token' => __('relays.tab_token'),
+        'wss' => __('relays.tab_wss'), 'uninstall' => __('relays.tab_uninstall'),
+    ];
+    preg_match_all('/<button\b[^>]*\bid="relay-tab-([a-z]+)"[^>]*>/', $ui->html(), $matches);
+    expect(array_keys($templates))->toBe(array_keys($tabs))->and($matches[1])->toBe(array_keys($tabs))
+        ->and(implode('', $matches[0]))->not->toContain('wire:')
+        ->and(substr_count($ui->html(), e(__('relays.token_prefilled'))))->toBe(2);
+    $credential = $node->fresh()->credential;
+    foreach ($tabs as $key => $label) {
+        $ui->assertSee($label)->assertSeeHtml('aria-controls="relay-panel-'.$key.'"')
+            ->assertSeeHtml("x-on:click=\"tab = '".$key."'\"")
+            ->assertSeeHtml('data-copy-target="relay-command-'.$key.'"')->assertSeeHtml('id="relay-command-'.$key.'"');
+        expect($templates[$key])->not->toContain($credential->token_hash)
+            ->not->toContain('IDESK_NODE_TOKEN:')->not->toContain('IDESK_SERVER_SECRET');
+    }
+    $ui->assertSee($token)->assertDontSee(__('relays.token_manual'))
+        ->call('deployment', $node->id)->assertDontSee($token)->assertDontSeeHtml('id="relay-issued-token"')
+        ->assertDontSee(__('relays.token_prefilled'))->assertSee(__('relays.token_manual'))
+        ->assertSee($credential->token_prefix)->assertDontSee($credential->token_hash);
+});
+
+it('embeds only bounded URL-safe tokens and treats any malformed input as absent', function () {
+    $node = relayDeploymentNode();
+    $deployment = app(RelayDeployment::class);
+    $interactive = $deployment->templates($node);
+    $minimum = str_repeat('Az0_', 7).'9_b-';
+    foreach ([$minimum, str_repeat($minimum, 8)] as $token) {
+        $issued = $deployment->templates($node, $token);
+        foreach (['bash', 'token'] as $key) {
+            expect($issued[$key])->toContain("\n".$token."\nIDESK_NODE_TOKEN_EOF\n")
+                ->not->toContain('stty -echo')->not->toContain('Type YES')->toContain('chmod 600 "$tmp"', 'reuse=no');
+        }
+        foreach (['compose', 'panel', 'wss', 'uninstall'] as $key) {
+            expect($issued[$key])->toBe($interactive[$key]);
+        }
+    }
+    foreach (['', substr($minimum, 1), str_repeat('x', 257), $minimum."\n",
+        $minimum."\nIDESK_NODE_TOKEN_EOF\n", $minimum.'$(id)', $minimum."'", $minimum.'/'] as $invalid) {
+        expect($deployment->templates($node, $invalid))->toBe($interactive);
+    }
+});
+
 it('isolates 1Panel paths by full UID and preserves existing Bash volumes and TCP to WS mappings', function () {
     $deployment = app(RelayDeployment::class);
     foreach (['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-bbbb-4bbb-8bbb-bbbbbbbbbbbb'] as $uid) {
-        $node = new RelayNode([
-            'kind' => 'managed', 'node_uid' => $uid, 'listen_port' => 21117,
-            'advertise_host' => '192.0.2.15', 'advertise_port' => 32117, 'native_ws_enabled' => true,
-        ]);
+        $node = relayDeploymentNode(['node_uid' => $uid, 'advertise_host' => '192.0.2.15', 'native_ws_enabled' => true]);
         $templates = $deployment->templates($node);
         $dir = '/opt/idesk/relay-'.$uid;
         expect($templates['panel'])->toContain('name: idesk-'.$uid)
@@ -79,13 +126,87 @@ it('isolates 1Panel paths by full UID and preserves existing Bash volumes and TC
             ->and($templates['compose'])->toContain('source: ./node_token')->toContain('relay-data:/root')
             ->and($templates['bash'])->toContain('$HOME/.config/idesk/relay-'.$uid)
             ->toContain('relay-data:/root')->toContain('--force-recreate')
-            ->and($templates['token'])->toContain('dir='.$dir)->toContain('! -L "$dir/data"');
-        foreach (['token', 'bash'] as $script) {
-            expect($templates[$script])->toContain('set +x')->toContain('umask 077')->toContain('chmod 700')
-                ->toContain('read -r -s')->toContain('== YES')->toContain('! -L node_token')
-                ->toContain('mktemp ./node_token.')->toContain('chmod 600 "$tmp"')->toContain('mv -fT "$tmp" node_token');
-        }
+            ->and($templates['token'])->toContain($dir)->toContain('! -L "$dir/data"')
+            ->and($templates['wss'])->toContain('proxy_pass http://127.0.0.1:32119/;');
     }
+});
+
+it('produces POSIX shell entry points with private atomic writes and distinct rerun policies', function () {
+    $templates = app(RelayDeployment::class)->templates(relayDeploymentNode());
+    foreach (['bash' => 'IDESK_DEPLOY', 'token' => 'IDESK_TOKEN', 'uninstall' => 'IDESK_UNINSTALL'] as $key => $end) {
+        expect($templates[$key])->toStartWith("sh <<'".$end."'\n")->toEndWith("\n".$end)
+            ->toContain('command -v sudo', 'command -v doas', '/dev/tty')
+            ->not->toMatch('/\[\[\s|=~|\bread\s+(-\w+\s+)*-\w*s|\bmv -fT|\becho -e\b/');
+    }
+    foreach (['bash', 'token'] as $key) {
+        expect($templates[$key])->toContain('set +x', 'umask 077', 'chmod 700', 'stty -echo', 'trap')
+            ->toContain('! -L ./node_token', 'mktemp ./node_token.XXXXXX', 'chmod 600 "$tmp"')
+            ->toContain('[ ! -d ./node_token ] && mv -f "$tmp" ./node_token');
+    }
+    expect($templates['bash'])->toContain('reuse=yes', '-s ./node_token', '! -L ./compose.yaml')->not->toContain('Type YES')
+        ->and($templates['token'])->toContain('reuse=no', 'Type YES', '[ "$confirm" = YES ]');
+});
+
+it('requires installation consent and offers official and Aliyun Docker sources without replacing daemon settings', function () {
+    $script = app(RelayDeployment::class)->command(relayDeploymentNode());
+    expect($script)->toContain('command -v docker', '$SUDO docker compose version', 'docker info', '[y/N]', 'y|Y|yes|YES')
+        ->toContain('1) Official', '2) Aliyun', "''|1) source_id=1", 'read -r source_id </dev/tty')
+        ->toContain('https://get.docker.com', 'curl -fsSL', 'wget -qO-', '--mirror Aliyun')
+        ->toContain('apk add --no-cache docker docker-cli-compose', '/etc/alpine-release', 'https://mirrors.aliyun.com/alpine/')
+        ->toContain('pacman -Sy --noconfirm docker docker-compose', 'https://mirrors.aliyun.com/docker-ce')
+        ->toContain('apt-get', 'signed-by=', 'gpg', 'dnf', 'yum', 'fedora/docker-ce.repo', 'centos/docker-ce.repo', 'zypper')
+        ->toContain('docker-ce docker-ce-cli containerd.io docker-compose-plugin')
+        ->toContain('rc-service docker start', 'systemctl enable --now docker', 'service docker start')
+        ->not->toContain('/etc/docker/daemon.json');
+});
+
+it('maps a safe WSS location to the actual published WebSocket port even when the public TCP port collides', function () {
+    $deployment = app(RelayDeployment::class);
+    $node = relayDeploymentNode(['ws_url' => 'wss://east.example.test:9443/edge-v2/hbbr_1///?ignored=1']);
+    foreach ([[21117, 32117, 21119], [22117, 22119, 22117]] as [$listen, $public, $proxy]) {
+        $node->listen_port = $listen;
+        $node->advertise_port = $public;
+        $templates = $deployment->templates($node);
+        foreach (['compose', 'panel'] as $key) {
+            expect($templates[$key])->toContain('"'.$public.':'.$listen.'"', '"127.0.0.1:'.$proxy.':'.($listen + 2).'"');
+        }
+        expect($templates['wss'])->toContain('location ^~ /edge-v2/hbbr_1 {', 'proxy_pass http://127.0.0.1:'.$proxy.'/;')
+            ->toContain('proxy_http_version 1.1;', 'proxy_set_header Upgrade $http_upgrade;', 'proxy_set_header Connection "upgrade";')
+            ->toContain('proxy_set_header Host $host;', 'proxy_set_header X-Real-IP $remote_addr;')
+            ->toContain('proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;', 'proxy_set_header X-Forwarded-Proto $scheme;')
+            ->toContain('proxy_read_timeout 3600s;', 'proxy_send_timeout 3600s;', 'proxy_buffering off;');
+    }
+});
+
+it('falls back to the default location for absent and unsafe WSS paths', function () {
+    $deployment = app(RelayDeployment::class);
+    $node = relayDeploymentNode();
+    $defaults = $deployment->templates($node);
+    expect($defaults['compose'])->toContain('"127.0.0.1:21119:21119"');
+    $fallback = $defaults['wss'];
+    expect($fallback)->toContain('location ^~ /ws/relay {', 'proxy_pass http://127.0.0.1:21119/;');
+    foreach (['', '/', '/evil;return', '/evil{', '/evil}', "/evil\nline", '/evil$host', '/evil\\test', '/../admin', '/evil%0a'] as $path) {
+        $node->ws_url = 'wss://east.example.test'.$path;
+        expect($deployment->templates($node)['wss'])->toBe($fallback);
+    }
+});
+
+it('requires confirmation and confines uninstall to the selected Compose project and its two directories', function () {
+    $node = relayDeploymentNode();
+    $script = app(RelayDeployment::class)->templates($node)['uninstall'];
+    expect($script)->toContain('[y/N]', 'y|Y) ;; *) exit 0', 'project=idesk-'.$node->node_uid)
+        ->toContain('$HOME/.config/idesk/relay-'.$node->node_uid, '/opt/idesk/relay-'.$node->node_uid)
+        ->toContain('! -L "$home_dir"', '! -L "$panel_dir"', 'rmdir "$HOME/.config/idesk"', 'rmdir /opt/idesk')
+        ->toContain('label="com.docker.compose.project=$project"', 'docker stop "$container"', 'docker rm "$container"')
+        ->toContain('network rm "$network"', 'volume rm "$volume"', '1Panel', 'iDesk')
+        ->not->toMatch('/\bprune\b|\b(systemctl|rc-service|service)\b.*\b(stop|disable)\b|relay-\*/');
+    foreach (['$home_dir', '$panel_dir'] as $dir) {
+        expect($script)->toContain('docker compose -f "'.$dir.'/compose.yaml" -p "$project" down -v --remove-orphans');
+    }
+    foreach (['ps', 'network ls', 'volume ls'] as $command) {
+        expect($script)->toMatch('/docker '.$command.' [^\n]*--filter "label=\$label"/');
+    }
+    expect(strpos($script, 'y|Y)'))->toBeLessThan(strpos($script, 'down -v --remove-orphans'));
 });
 
 it('gates scheduling and maintenance, records the operator and keeps audit entries out of read-only details', function () {

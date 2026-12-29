@@ -304,7 +304,8 @@ class RelayNodeManager extends Component
         $migrated = $pool->migrated();
         $managed = $pool->managed();
         $summary = $migrated ? $pool->summary() : null;
-        $templates = $deployment ? app(RelayDeployment::class)->templates($deployment) : null;
+        $generator = app(RelayDeployment::class);
+        $templates = $deployment ? $generator->templates($deployment, $this->issuedToken) : null;
 
         $nodes = RelayNode::with('credential:id,relay_node_id,generation,revoked_at')
             ->orderBy('sort_order')->orderBy('id')->paginate(20);
@@ -336,7 +337,7 @@ class RelayNodeManager extends Component
             'publishCount' => $migrated && ! $managed ? count($pool->published()['nodes']) : null,
             'nodes' => $nodes,
             'deployment' => $deployment,
-            'command' => $templates['bash'] ?? null,
+            'command' => $deployment && $this->issuedToken ? $generator->command($deployment) : ($templates['bash'] ?? null),
             'templates' => $templates,
             'issuedToken' => $deployment ? $this->issuedToken : null,
         ]);

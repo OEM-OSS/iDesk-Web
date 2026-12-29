@@ -13,8 +13,8 @@ final class RelayDeployment
         return $this->templates($node)['bash'] ?? null;
     }
 
-    /** @return array{bash:string,compose:string,panel:string,token:string}|null */
-    public function templates(RelayNode $node): ?array
+    /** @return array{bash:string,compose:string,panel:string,token:string,wss:string,uninstall:string}|null */
+    public function templates(RelayNode $node, #[\SensitiveParameter] ?string $issuedToken = null): ?array
     {
         $url = rtrim((string) config('app.url'), '/');
         $ref = (string) config('idesk.server_ref');
@@ -35,9 +35,11 @@ final class RelayDeployment
             if ($public > 65533) {
                 return null;
             }
-            $ports[] = '"'.($public + 2).':'.($port + 2).'"';
-        } elseif ($node->ws_url || $node->native_ws_enabled) {
-            // Terminate TLS at a reverse proxy on this host, outside the relay container.
+            // IP-based native WS already exposes this host port to the local proxy.
+            $proxyPort = $public + 2;
+            $ports[] = '"'.$proxyPort.':'.($port + 2).'"';
+        } else {
+            // A proxy can be set up before the administrator saves a WSS URL.
             $proxyPort = $public === $port + 2 ? $port : $port + 2;
             $ports[] = '"127.0.0.1:'.$proxyPort.':'.($port + 2).'"';
         }
@@ -81,61 +83,68 @@ YAML;
             ."\nvolumes:\n  relay-data: {}";
         $panel = strtr($service, $values + ['__DATA__' => $directory.'/data', '__TOKEN__' => $directory.'/node_token']);
 
-        $initialize = <<<'BASH'
-[[ ! -L "$dir" ]] || exit 1
-mkdir -p "$dir"
-cd "$dir"
-chmod 700 .
-[[ ! -L node_token && ( ! -e node_token || -f node_token ) ]] || {
-    echo 'Expected a regular node_token file.' >&2
-    exit 1
-}
-if [[ -f node_token ]]; then
-    IFS= read -r -p 'Replace the existing Node Token? Type YES to continue: ' confirm </dev/tty
-    [[ "$confirm" == YES ]] || exit 1
+        // Select the token writer before substituting untrusted values. Never interpolate twice.
+        $prefill = preg_match('/\A[a-zA-Z0-9_-]{32,256}\z/', $issuedToken ?? '');
+        $write = $prefill ? str_replace('__ISSUED__', $issuedToken, <<<'SH'
+cat <<'IDESK_NODE_TOKEN_EOF' > "$tmp"
+__ISSUED__
+IDESK_NODE_TOKEN_EOF
+SH) : $this->fragment('read-token');
+        $common = [
+            '__UID__' => $uid,
+            '__PRELUDE__' => $this->fragment('prelude'),
+            '__DOCKER__' => $this->fragment('docker'),
+        ];
+        $writer = str_replace('__WRITE__', $write, $this->fragment('write-token'));
+        $bash = strtr($this->fragment('install'), $common + [
+            '__INSTALL_DOCKER__' => $this->fragment('install-docker'),
+            '__COMPOSE__' => $compose,
+            '__INITIALIZE__' => $writer,
+            '__REUSE__' => $prefill ? 'no' : 'yes',
+        ]);
+        $token = strtr($this->fragment('initialize'), $common + [
+            '__INITIALIZE__' => $writer,
+            '__CONFIRM__' => $prefill ? '' : <<<'SH'
+if [ -f ./node_token ]; then
+    printf 'Replace the existing Node Token? Type YES to continue: ' >/dev/tty
+    IFS= read -r confirm </dev/tty
+    [ "$confirm" = YES ] || exit 1
 fi
-unset token
-IFS= read -r -s -p 'Node Token: ' token </dev/tty
-printf '\n'
-[[ "$token" =~ ^[a-zA-Z0-9_-]{32,256}$ ]] || { echo 'Invalid Node Token' >&2; exit 1; }
-tmp="$(mktemp ./node_token.XXXXXX)"
-trap 'rm -f "$tmp"' EXIT
-printf '%s\n' "$token" > "$tmp"
-unset token
-chmod 600 "$tmp"
-mv -fT "$tmp" node_token
-BASH;
+SH,
+        ]);
+        $uninstall = strtr($this->fragment('uninstall'), $common);
+        $wss = $this->proxy((string) $node->ws_url, $proxyPort);
 
-        // Keep the original Compose project and named volume across upgrades.
-        $bash = strtr(<<<'BASH'
-bash <<'IDESK_DEPLOY'
-set -eu
-set +x
-umask 077
-docker compose version >/dev/null
-dir="$HOME/.config/idesk/relay-__UID__"
-[[ ! -L "$dir/compose.yaml" ]] || exit 1
-__INITIALIZE__
-cat > compose.yaml <<'IDESK_COMPOSE'
-__COMPOSE__
-IDESK_COMPOSE
-docker compose -f compose.yaml -p idesk-__UID__ up -d --force-recreate
-IDESK_DEPLOY
-BASH, ['__UID__' => $uid, '__INITIALIZE__' => $initialize, '__COMPOSE__' => $compose]);
+        return compact('bash', 'compose', 'panel', 'token', 'wss', 'uninstall');
+    }
 
-        $token = strtr(<<<'BASH'
-bash <<'IDESK_TOKEN'
-set -eu
-set +x
-umask 077
-dir=__DIRECTORY__
-[[ ! -L /opt/idesk && ! -L "$dir" && ! -L "$dir/data" ]] || exit 1
-mkdir -p "$dir/data"
-chmod 700 "$dir/data"
-__INITIALIZE__
-IDESK_TOKEN
-BASH, ['__DIRECTORY__' => $directory, '__INITIALIZE__' => $initialize]);
+    private function fragment(string $name): string
+    {
+        return rtrim(file_get_contents(resource_path("relay-deployment/{$name}.sh")));
+    }
 
-        return compact('bash', 'compose', 'panel', 'token');
+    private function proxy(string $url, int $port): string
+    {
+        $path = RelayNodeValidation::validUrl($url, 'wss') ? rtrim((string) parse_url($url, PHP_URL_PATH), '/') : '';
+        // Only plain path segments may become part of an unquoted nginx directive.
+        if (! preg_match('#\A(?:/(?!\.{1,2}(?:/|$))[a-zA-Z0-9._~-]+)+\z#', $path)) {
+            $path = '/ws/relay';
+        }
+
+        return strtr(<<<'NGINX'
+location ^~ __PATH__ {
+    proxy_pass http://127.0.0.1:__PORT__/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+}
+NGINX, ['__PATH__' => $path, '__PORT__' => (string) $port]);
     }
 }

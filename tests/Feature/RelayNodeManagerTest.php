@@ -12,6 +12,7 @@ use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\RelayDeployment;
+use App\Services\RelayNodeManager as Nodes;
 use App\Services\RelayNodeMigration;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
@@ -32,6 +33,30 @@ beforeEach(function () {
     ]);
     $this->manager = User::factory()->admin()->create();
 });
+
+function expectIssuedRelayScripts(object $ui, RelayNode $node): string
+{
+    $token = $ui->viewData('issuedToken');
+    $templates = $ui->viewData('templates');
+    $node = $node->fresh();
+    $credential = $node->credential;
+    expect($token)->toBeString()->toStartWith('idn_')
+        ->and($credential->token_hash)->toBe(hash('sha256', $token))
+        ->and(json_encode($credential->getAttributes(), JSON_THROW_ON_ERROR))->not->toContain($token)
+        ->and(ConsoleAudit::all()->toJson())->not->toContain($token)
+        ->and($ui->viewData('command'))->toBe(app(RelayDeployment::class)->command($node))->not->toContain($token);
+    foreach (['bash', 'token'] as $key) {
+        expect(substr_count($templates[$key], $token))->toBe(1)
+            ->and($templates[$key])->toContain("cat <<'IDESK_NODE_TOKEN_EOF' > \"\$tmp\"\n".$token."\nIDESK_NODE_TOKEN_EOF\n")
+            ->not->toContain('stty -echo')->not->toContain('Type YES');
+    }
+    foreach (['compose', 'panel', 'wss', 'uninstall'] as $key) {
+        expect($templates[$key])->not->toContain($token);
+    }
+    $ui->assertSee($token)->assertDontSee($credential->token_hash);
+
+    return $token;
+}
 
 it('gates the route, deployment and every write behind settings permissions', function () {
     app(RelayNodeMigration::class)->migrate();
@@ -69,7 +94,7 @@ it('requires an explicit review of the current version even before publishing an
     $ui->call('$refresh')->assertSee(__('relays.legacy_hbbs'))->assertDontSee(__('relays.confirmed'));
 });
 
-it('shows a new or rotated token once and generates a reusable Docker command without credentials', function () {
+it('prefills only the issuing scripts and keeps reopened deployments and reusable commands free of credentials', function () {
     app(RelayNodeMigration::class)->migrate();
     $ui = Livewire::actingAs($this->manager)->test(RelayNodeManager::class)
         ->call('newNode')->set('form.name', 'East')
@@ -77,26 +102,28 @@ it('shows a new or rotated token once and generates a reusable Docker command wi
         ->set('form.ws_url', 'wss://east.example.test/ws/relay')
         ->set('form.limits.total', 789)->call('save')->assertHasNoErrors();
     $node = RelayNode::sole();
-    $token = $ui->viewData('issuedToken');
+    $token = expectIssuedRelayScripts($ui, $node);
     $command = $ui->viewData('command');
-    expect($token)->toBeString()->toStartWith('idn_')
-        ->and($node->credential->token_hash)->toBe(hash('sha256', $token))
-        ->and($node->advertise_host)->toBe('east.example.test')
+    expect($node->advertise_host)->toBe('east.example.test')
         ->and($node->limits['total'])->toBe(789)
         ->and($command)->toContain('oemoss/idesk-server:'.config('idesk.server_ref'))
         ->toContain('https://desk.example.test')->toContain($node->node_uid)
         ->toContain('32117:21117')->toContain('127.0.0.1:21119:21119')
-        ->toContain('read -r -s')->toContain('chmod 600')->toContain('IDESK_NODE_TOKEN_FILE')
+        ->toContain('stty -echo')->toContain('chmod 600')->toContain('IDESK_NODE_TOKEN_FILE')
         ->not->toContain($token)->not->toContain('IDESK_SERVER_SECRET');
-    $ui->assertSee($token)->call('deployment', $node->id)->assertDontSee($token)
-        ->assertSee($node->credential->token_prefix)->assertDontSee($node->credential->token_hash)
-        ->call('issue', $node->id)->assertHasNoErrors();
-    $replacement = $ui->viewData('issuedToken');
+    $ui->call('deployment', $node->id)->assertDontSee($token)
+        ->assertSee($node->credential->token_prefix)->assertDontSee($node->credential->token_hash);
+    expect($ui->viewData('issuedToken'))->toBeNull()
+        ->and($ui->viewData('templates')['bash'])->toBe($command)
+        ->and($ui->viewData('templates')['token'])->toContain('stty -echo', 'YES');
+
+    $ui->call('issue', $node->id)->assertHasNoErrors()->assertDontSee($token);
+    $replacement = expectIssuedRelayScripts($ui, $node);
     expect($replacement)->not->toBe($token)
-        ->and($node->fresh()->credential->token_hash)->toBe(hash('sha256', $replacement))
-        ->and(ConsoleAudit::all()->toJson())->not->toContain($token)->not->toContain($replacement)
+        ->and(ConsoleAudit::all()->toJson())->not->toContain($token)
         ->and(ConsoleAudit::where('action', 'relay.rotate')->sole()->user_id)->toBe($this->manager->id);
     $ui->call('closePanel')->assertDontSee($replacement)
+        ->call('deployment', $node->id)->assertDontSee($replacement)->assertDontSee($token)
         ->call('revoke', $node->id)->assertSee(__('relays.reauthorize'));
     expect($node->fresh()->credential->revoked_at)->not->toBeNull();
 
@@ -106,6 +133,25 @@ it('shows a new or rotated token once and generates a reusable Docker command wi
         config(['app.url' => $url]);
         expect(app(RelayDeployment::class)->command($node))->toBeNull();
     }
+});
+
+it('sends an issued token in the HTML only and excludes it from the signed Livewire snapshot', function () {
+    app(RelayNodeMigration::class)->migrate();
+    [$node] = app(Nodes::class)->create(['name' => 'West', 'advertise_host' => 'west.example.test']);
+    $html = $this->actingAs($this->manager)->get(route('relay-nodes'))->assertOk()->getContent();
+    $snapshot = (string) str($html)->betweenFirst('wire:snapshot="', '"');
+    $component = $this->postJson(Livewire::getUpdateUri(), ['components' => [[
+        'snapshot' => htmlspecialchars_decode($snapshot, ENT_QUOTES | ENT_SUBSTITUTE),
+        'calls' => [['method' => 'issue', 'params' => [$node->id]]],
+        'updates' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk()->json('components.0');
+
+    preg_match('/\bidn_[a-zA-Z0-9_-]{32,}/', $component['effects']['html'], $match);
+    expect($match)->not->toBeEmpty()
+        ->and(hash('sha256', $match[0]))->toBe($node->fresh()->credential->token_hash)
+        ->and(json_encode($component['snapshot'], JSON_THROW_ON_ERROR))
+        ->toContain('deploymentId')->not->toContain('issuedToken')->not->toContain($match[0])
+        ->and((new ReflectionProperty(RelayNodeManager::class, 'issuedToken'))->isPrivate())->toBeTrue();
 });
 
 it('distinguishes ID and ID-1 from native WebSocket relay ports on create and edit', function () {
@@ -172,9 +218,10 @@ it('manages a legacy endpoint, web routing, disablement, upgrade and removal', f
     $ui->call('enable', $node->id, true);
     expect($pool->published()['nodes'])->toHaveCount(1);
     $ui->call('issue', $node->id)->assertSee(__('relays.token_once'));
+    $upgraded = expectIssuedRelayScripts($ui, $node);
     expect($pool->published()['nodes'])->toBe([])
         ->and($node->fresh()->kind)->toBe('managed');
-    $ui->call('delete', $node->id);
+    $ui->call('$refresh')->assertDontSee($upgraded)->call('delete', $node->id);
     expect(RelayNode::count())->toBe(0)->and(RelayNode::onlyTrashed()->count())->toBe(1)
         ->and(Setting::get(RelayPool::WEB))->toBeNull();
 });
