@@ -107,7 +107,7 @@ class ClientOidcController extends Controller
             return $this->pending();
         }
 
-        return DB::transaction(fn () => $this->claimResult($pending, $disabled));
+        return DB::transaction(fn () => $this->claimResult($pending, $disabled), 3);
     }
 
     private function claimResult(OidcAuthRequest $pending, bool $disabled): JsonResponse

@@ -18,6 +18,7 @@ use App\Models\Tag;
 use App\Models\TrustedDevice;
 use App\Models\User;
 use App\Models\UserGroup;
+use Illuminate\Support\Facades\DB;
 
 /** Create a token with the given permission matrix; return the plaintext. */
 function apiTokenPlain(array $perms = [], ?User $creator = null): string
@@ -293,6 +294,28 @@ it('locks explicit bind transfer and unbind to the owner shown to the operator',
     expect($device->fresh()->user_id)->toBeNull()
         ->and($actions->pluck('action')->all())->toBe(['device.bind', 'device.transfer', 'device.unbind'])
         ->and($actions[1]->summary)->toContain($a->id.' -> '.$b->id);
+});
+
+it('checks the new owner before loading the device in the assignment transaction', function () {
+    $headers = apiHeaders(apiTokenPlain(['device' => 'rw']));
+    $owner = User::factory()->create();
+    $device = apiMakeDevice();
+    $level = DB::transactionLevel();
+    $reads = [];
+    User::retrieved(function (User $row) use ($owner, $level, &$reads) {
+        if ($row->is($owner) && DB::transactionLevel() > $level) {
+            $reads[] = 'owner';
+        }
+    });
+    Device::retrieved(function (Device $row) use ($device, $level, &$reads) {
+        if ($row->is($device) && DB::transactionLevel() > $level) {
+            $reads[] = 'device';
+        }
+    });
+
+    $this->postJson("/api/v1/devices/{$device->id}/bind", ['user_id' => $owner->id], $headers)->assertOk();
+    expect(array_slice($reads, 0, 2))->toBe(['owner', 'device'])
+        ->and($device->fresh()->user_id)->toBe($owner->id);
 });
 
 it('assigns a device to a user and a device group', function () {

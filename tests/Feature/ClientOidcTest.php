@@ -7,6 +7,7 @@ use App\Models\OidcAuthRequest;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
+use Illuminate\Support\Facades\DB;
 
 /*
 |--------------------------------------------------------------------------
@@ -155,6 +156,25 @@ it('treats an expired code as pending', function () {
 
     $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
         ->assertJsonPath('error', 'No authed oidc is found');
+});
+
+it('requests three transaction attempts when consuming a client result and delivers it once', function () {
+    configureOidc();
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    $pending->forceFill(['failure' => 'Cancelled'])->save();
+    $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
+
+    $db = DB::getFacadeRoot();
+    $probe = Mockery::mock($db);
+    $probe->shouldReceive('transaction')->once()->with(Mockery::type(Closure::class), 3)
+        ->andReturnUsing($db->connection()->transaction(...));
+    DB::swap($probe);
+    try {
+        $this->getJson($url)->assertOk()->assertExactJson(['error' => 'Cancelled']);
+    } finally {
+        DB::swap($db);
+    }
+    $this->getJson($url)->assertExactJson(['error' => 'No authed oidc is found']);
 });
 
 it('refuses to hand a token to a different device', function () {

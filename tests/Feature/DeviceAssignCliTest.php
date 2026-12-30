@@ -21,6 +21,7 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 function assignToken(array $perms = ['device' => 'rw']): string
 {
@@ -89,6 +90,24 @@ it('assigns a device to a user by user_name', function () {
     $res->assertOk();
     expect($res->getContent())->toBe('');            // empty body = success
     expect($device->fresh()->user_id)->toBe($user->id);
+});
+
+it('requests three transaction attempts for a CLI assignment', function () {
+    $headers = assignHeaders(assignToken());
+    $device = existingDevice();
+    $db = DB::getFacadeRoot();
+    $probe = Mockery::mock($db);
+    $probe->shouldReceive('transaction')->once()->with(Mockery::type(Closure::class), 3)
+        ->andReturnUsing($db->connection()->transaction(...));
+    DB::swap($probe);
+    try {
+        $this->postJson('/api/devices/cli', [
+            'id' => $device->rustdesk_id, 'uuid' => $device->uuid, 'note' => 'assigned',
+        ], $headers)->assertOk();
+    } finally {
+        DB::swap($db);
+    }
+    expect($device->fresh()->note)->toBe('assigned');
 });
 
 it('returns 404 for an unknown user_name and mutates nothing', function () {

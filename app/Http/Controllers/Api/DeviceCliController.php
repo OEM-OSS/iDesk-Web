@@ -128,7 +128,7 @@ class DeviceCliController extends Controller
         }
 
         try {
-            return DB::transaction(fn () => $this->applyAssignment($request, $id, $uuid));
+            return DB::transaction(fn () => $this->applyAssignment($request, $id, $uuid), 3);
         } catch (UniqueConstraintViolationException) {
             // Another registration may have won the same device ID.
             return $this->message('Assignment conflict. Refresh and retry.', 409);
