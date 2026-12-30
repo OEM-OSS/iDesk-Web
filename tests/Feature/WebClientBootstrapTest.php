@@ -251,3 +251,14 @@ it('saves the web client WebRTC settings and refuses an ICE server the client ca
     expect(Setting::get('webclient_webrtc'))->toBe('0')
         ->and(Setting::get('webclient_ice_servers'))->toBe('stun:stun.example.com,turn://rd:pw@turn.example.com');
 });
+
+it('requires read access to devices or books on initial and renewed admission', function (string $scope) {
+    $role = \App\Models\Role::create(['name' => 'Minimal viewer', 'permissions' => [$scope => 'r']]);
+    $viewer = User::factory()->create(['role_id' => $role->id]);
+    $data = ['my_id' => 'web-'.$viewer->id];
+    $this->actingAs($viewer)->get('/webclient')->assertOk();
+    $this->postJson('/webclient/ticket', $data)->assertOk();
+    $role->update(['permissions' => ['audit' => 'r']]);
+    $this->postJson('/webclient/ticket', $data)->assertForbidden();
+    $this->get('/webclient')->assertForbidden();
+})->with(['device', 'address_book']);

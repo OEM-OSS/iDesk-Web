@@ -131,16 +131,27 @@ class ServerLinkController extends Controller
         ]);
 
         $node = $request->attributes->get('authenticated_relay');
-        DB::transaction(function () use ($data, $node) {
+        $boot = $request->header('X-IDesk-Boot-Id');
+        $credential = $node?->credential;
+        // Older hbbr versions bind their heartbeat boot without tagging sessions.
+        $late = $credential?->boot_id !== null
+            && ($boot === null ? $credential->reports_boot_id : $boot !== $credential->boot_id);
+        DB::transaction(function () use ($data, $node, $late, $boot, $credential) {
             foreach ($data['sessions'] as $report) {
-                $this->storeSession($report, $node);
+                $this->storeSession($report, $node, $late);
+            }
+            // Nodes already running at upgrade can prove support with an
+            // accepted batch. VerifyRelayNode holds the credential lock.
+            if ($boot !== null && $boot === $credential?->boot_id && ! $credential->reports_boot_id) {
+                $credential->reports_boot_id = true;
+                $credential->save();
             }
         }, 3);
 
         return response()->json(['stored' => count($data['sessions'])]);
     }
 
-    private function storeSession(array $report, ?RelayNode $node): void
+    private function storeSession(array $report, ?RelayNode $node, bool $late): void
     {
         // A concurrent insert may win. Re-read its owner under lock before updating.
         RelaySession::firstOrCreate(['uuid' => $report['uuid']], [
@@ -160,6 +171,10 @@ class ServerLinkController extends Controller
             if (! $relay->ended_at || $ended->gt($relay->ended_at)) {
                 $relay->ended_at = $ended;
             }
+        }
+        if ($late) {
+            // A delayed first report from a prior boot cannot reopen a session.
+            $relay->ended_at ??= now();
         }
         $relay->bytes = max((int) $relay->bytes, (int) ($report['bytes'] ?? 0));
         $relay->save();

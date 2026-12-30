@@ -66,7 +66,8 @@ describe('web client admission', () => {
     const tickets = new PageTickets(cfg, vi.fn());
     const worker = { postMessage: vi.fn() } as unknown as Worker;
     const fail = vi.fn();
-    const retry = new RelayAttempt().onMismatch(tickets, () => true, fail);
+    const attempt = new RelayAttempt();
+    const retry = attempt.onMismatch(tickets, () => true, fail);
     const rows = [1, 2, 3].map(i => ({
       uid: 'cee7621d-a32a-48c5-9614-ca21af0679b' + i, relay_server: 'edge' + i,
       ws_url: 'wss://bridge.example/' + i,
@@ -82,6 +83,36 @@ describe('web client admission', () => {
     expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
       ticket: expect.objectContaining({ excludedRelays: [rows[0].uid, rows[1].uid] }),
     }));
+    attempt.connected();
+    await retry(worker, rows[0].uid);
+    expect(worker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      ticket: expect.objectContaining({ excludedRelays: [rows[0].uid] }),
+    }));
+    expect(request).toHaveBeenCalledTimes(3);
+    tickets.dispose();
+  });
+
+  it('rejects mixed snapshots and probes the latest admission when a normal tab becomes visible', async () => {
+    const opened: string[] = [];
+    vi.stubGlobal('WebSocket', class {
+      constructor(url: string) { opened.push(url); }
+      close() {}
+    });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    const tickets = new PageTickets(page(), vi.fn());
+    const body = {
+      signal_token: 'fresh', relay_candidate_version: 8,
+      relay_candidates: [{ uid: 'cee7621d-a32a-48c5-9614-ca21af0679b1', relay_server: 'edge1', ws_url: 'wss://edge.test/one' }],
+    };
+    request.mockResolvedValueOnce(Response.json({ ...body, relay_pool_version: 7 }))
+      .mockResolvedValueOnce(Response.json({ ...body, relay_pool_version: 8 }));
+    expect(await tickets.admit()).toBe('unavailable');
+    expect(await tickets.admit()).toMatchObject({ relayCandidateVersion: 8, relaySamples: [] });
+    expect(opened).toEqual([]);
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(opened).toEqual(['wss://edge.test/one']);
+    expect(request).toHaveBeenCalledTimes(2);
     tickets.dispose();
   });
 

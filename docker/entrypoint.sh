@@ -100,9 +100,19 @@ if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
     APP_KEY="$(cat /data/.app_key)"
     export APP_KEY
 fi
+# SQLite may create or replace sidecars even during a schema inspection.
+# Use the PHP worker identity from the first open, including on copied volumes.
+idesk_db_artisan() {
+    if [ "$_external_db" = 0 ]; then
+        su-exec www-data php artisan "$@"
+    else
+        php artisan "$@"
+    fi
+}
+
 # A wrong external schema must not become a fresh console during an upgrade.
 if [ "${IDESK_INSTALL_MODE:-auto}" = upgrade ]; then
-    php artisan migrate:status --no-interaction >/dev/null ||
+    idesk_db_artisan migrate:status --no-interaction >/dev/null ||
         idesk_error 'Cannot find an existing migration history. Check the database and its availability before upgrading.'
 fi
 
@@ -202,9 +212,11 @@ if [ "$EMBEDDED" = 1 ]; then
         idesk_error 'Invalid server identity. Restore the original key before starting.'
     fi
 
-    # Adopting a data directory from a separate hbbs/hbbr install: the files
-    # arrive owned by root, and these processes do not run as root.
-    chown -R www-data:www-data "$RD_DIR"
+    # Storage selection already prepared existing files and restore batches.
+    # The directory and key pair may just have been created by root.
+    chown -h www-data:www-data "$RD_DIR"
+    idesk_own_private_file "$RD_DIR/id_ed25519"
+    idesk_own_private_file "$RD_DIR/id_ed25519.pub"
 
     # The link between hbbs and the console: hbbs pulls
     # the device policy with this secret and the console signs web client
@@ -381,18 +393,12 @@ fi
 
 # --- database ----------------------------------------------------------------
 if [ "$_external_db" = 0 ]; then
-    [ -f "$DB_DATABASE" ] || touch "$DB_DATABASE"
-    # Every boot, not just the first: a database copied into a host folder
-    # arrives owned by whoever copied it. The journal files may not exist.
-    chown www-data:www-data "$DB_DATABASE"
-    for _f in "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
-        if [ -e "$_f" ]; then chown www-data:www-data "$_f"; fi
-    done
+    [ -f "$DB_DATABASE" ] || su-exec www-data touch "$DB_DATABASE"
 fi
 
 # Wait for an external database to accept connections (MySQL etc.).
 tries=0
-until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
+until idesk_db_artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     tries=$((tries + 1))
     if [ "$tries" -ge 30 ]; then
         echo "[idesk] database not reachable after 150s:" >&2
@@ -402,6 +408,24 @@ until php artisan migrate --force --no-interaction 2>/tmp/migrate.err; do
     echo "[idesk] waiting for database... ($tries)"
     sleep 5
 done
+
+# The restore runs as www-data and may need to replace local relay files.
+if [ "$RELAY_EMBEDDED" = 1 ]; then
+    [ ! -L /data/relay-local ] || idesk_error 'Mount /data/relay-local directly instead of using a symlink.'
+    mkdir -p /data/relay-local
+    chmod 700 /data/relay-local
+    chown www-data:www-data /data/relay-local
+    # A copied volume can arrive owned by root. Never follow links or
+    # change permissions on a file also reachable from another directory.
+    for _name in .bootstrap.lock node_token instance_uid node_snapshot.json blacklist.txt blocklist.txt; do
+        _file="/data/relay-local/$_name"
+        [ ! -L "$_file" ] || idesk_error 'Unexpected symlink in /data/relay-local.'
+        [ -e "$_file" ] || continue
+        [ -f "$_file" ] && [ "$(stat -c %h "$_file")" = 1 ] || idesk_error 'Expected a private local relay file.'
+        chmod 600 "$_file"
+        chown www-data:www-data "$_file"
+    done
+fi
 
 # Only the committed database row selects a restore batch. Complete the
 # swaps before starting either daemon or caching the advertised public key.
@@ -419,7 +443,7 @@ if [ "$EMBEDDED" = 1 ]; then
 fi
 
 # First boot: create the admin account (no-op once any user exists).
-php artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
+idesk_db_artisan db:seed --class=Database\\Seeders\\DockerSeeder --force --no-interaction
 
 if [ "$_external_db" = 1 ]; then
     _bound_id="$(php artisan idesk:inspect-console-database --initialize-id --no-interaction)" ||
@@ -432,22 +456,6 @@ fi
 
 # Run the migration for every deployment. The local relay needs a valid
 # snapshot before either nginx or PHP is accepting HTTP requests.
-if [ "$RELAY_EMBEDDED" = 1 ]; then
-    [ ! -L /data/relay-local ] || idesk_error 'Mount /data/relay-local directly instead of using a symlink.'
-    mkdir -p /data/relay-local
-    chmod 700 /data/relay-local
-    chown www-data:www-data /data/relay-local
-    # A copied volume can arrive owned by root. Never follow links or
-    # change permissions on a file also reachable from another directory.
-    for _name in .bootstrap.lock node_token instance_uid node_snapshot.json blacklist.txt blocklist.txt; do
-        _file="/data/relay-local/$_name"
-        [ ! -L "$_file" ] || idesk_error 'Unexpected symlink in /data/relay-local.'
-        [ -e "$_file" ] || continue
-        [ -f "$_file" ] && [ "$(stat -c %h "$_file")" = 1 ] || idesk_error 'Expected a private local relay file.'
-        chmod 600 "$_file"
-        chown www-data:www-data "$_file"
-    done
-fi
 _deployment="$(su-exec www-data php artisan idesk:bootstrap-relay-nodes --print-deployment --no-interaction)" ||
     idesk_error 'Relay bootstrap failed. Check the database, deployment settings and volume permissions.'
 if [ "$EMBEDDED" = 1 ]; then

@@ -81,7 +81,7 @@ export type SessionEvent =                       // worker -> main
   | { t:'ftDir'; dir:FtDirectory }
   | { t:'ftBlock'; id:number; fileNum:number; data:Uint8Array; blkId:number }
   | { t:'ftDone'; id:number; fileNum:number }
-  | { t:'ftError'; id:number; fileNum:number; error:string }
+  | { t:'ftError'; id:number; fileNum:number; error:string; source?:'local-decompression' }
   | { t:'ftDigest'; id:number; fileNum:number; lastModifiedSec:number; fileSize:number; isUpload:boolean; isIdentical:boolean; transferredSize:number; isResume:boolean }
   | { t:'ftSendConfirm'; id:number; fileNum:number; skip:boolean; offsetBytes:number } // peer confirmed our upload file (offset_blk is BYTES)
   | { t:'ftSent'; id:number; fileNum:number; buffered:number };                       // ack for an uploaded ftBlock (buffered = ws bytes queued)

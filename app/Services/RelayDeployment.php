@@ -48,10 +48,15 @@ final class RelayDeployment
         $directory = '/opt/idesk/relay-'.$uid;
         // The quoted heredocs suppress shell expansion. Compose still interprets '$' in YAML.
         $service = <<<'YAML'
+# Controller Ed25519 key change (409): verify the key and reset the token.
+# Stop the relay and clear its dedicated volume or remove both files from
+# /root/relay (node_snapshot.json and instance_uid) before registering again.
 name: idesk-__UID__
 services:
   relay:
     image: oemoss/idesk-server:__REF__
+    # For X-Forwarded-For, append "--trusted-proxies" and the exact proxy CIDRs
+    # to this command. Keep the listener inaccessible to untrusted proxies.
     command: ["idesk-hbbr", "-b", "__LISTEN__", "-p", "__PORT__"]
     environment:
       IDESK_NODE_URL: __URL__
@@ -125,26 +130,28 @@ SH,
 
     private function proxy(string $url, int $port): string
     {
-        $path = RelayNodeValidation::validUrl($url, 'wss') ? rtrim((string) parse_url($url, PHP_URL_PATH), '/') : '';
+        $raw = RelayNodeValidation::validUrl($url, 'wss') ? (parse_url($url, PHP_URL_PATH) ?? '/') : '';
+        $path = rtrim($raw, '/');
         // Only plain path segments may become part of an unquoted nginx directive.
         if (! preg_match('#\A(?:/(?!\.{1,2}(?:/|$))[a-zA-Z0-9._~-]+)+\z#', $path)) {
             $path = '/ws/relay';
         }
 
         return strtr(<<<'NGINX'
-location ^~ __PATH__ {
+location __LOCATION__ {
     proxy_pass http://127.0.0.1:__PORT__/;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
+    # hbbr honors this chain only for explicitly trusted proxy addresses.
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
     proxy_buffering off;
 }
-NGINX, ['__PATH__' => $path, '__PORT__' => (string) $port]);
+NGINX, ['__LOCATION__' => $raw === '/' ? '= /' : '^~ '.$path, '__PORT__' => (string) $port]);
     }
 }

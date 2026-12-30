@@ -3,13 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Mail\PasswordResetLink;
-use App\Models\LoginLog;
+use App\Models\ConsoleAudit;
 use App\Models\PasswordReset;
 use App\Models\User;
 use App\Services\MailSettings;
 use App\Services\OidcService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
@@ -45,8 +46,14 @@ class PasswordResetController extends Controller
         $request->validate(['login' => ['required', 'string', 'max:255']]);
         $login = trim((string) $request->input('login'));
 
-        $user = User::forLogin($login)
-            ?? User::query()->whereRaw('LOWER(email) = ?', [mb_strtolower($login)])->first();
+        $user = User::forLogin($login);
+        if (! $user) {
+            $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$login])->limit(2)->get();
+            $user = $matches->count() === 1 ? $matches->first() : null;
+        } elseif ($user->email && User::emailTaken($user->email, $user->id)) {
+            // A username must not bypass an ambiguous delivery address either.
+            $user = null;
+        }
 
         // Everything below returns the SAME message. Whether an account exists,
         // is disabled, has no address or signs in through SSO must not be
@@ -88,29 +95,20 @@ class PasswordResetController extends Controller
                 ->withErrors(['username' => __('messages.reset_invalid')]);
         }
 
-        // Burn the link BEFORE changing anything: if two submissions race, only
-        // the one that claims the row proceeds.
-        if (! $reset->claim()) {
+        $user = DB::transaction(function () use ($reset, $request) {
+            $user = User::query()->lockForUpdate()->find($reset->user_id);
+            if (! $user || ! $this->mayReset($user) || $reset->expires_at->isPast() || ! $reset->claim()) {
+                return null;
+            }
+            $user->forceFill(['password' => $request->input('password')])->revokeAllAccess();
+            ConsoleAudit::record('account.password_reset', 'Reset own password via email link', 'user', (string) $user->id, $user);
+
+            return $user;
+        }, 3);
+        if (! $user) {
             return redirect()->route('login')
                 ->withErrors(['username' => __('messages.reset_used')]);
         }
-
-        $user = $reset->user;
-        $user->forceFill(['password' => $request->input('password')]);
-
-        // A reset is the recovery path for a compromised account, so it must
-        // also end every session and client token the attacker may hold. This
-        // is the same revocation an admin's "force logout" performs.
-        $user->revokeAllAccess();
-
-        LoginLog::create([
-            'user_id' => $user->id,
-            'username' => $user->username,
-            'client' => 'web',
-            'ip' => $request->ip(),
-            'successful' => true,
-            'note' => 'password reset',
-        ]);
 
         return redirect()->route('login')
             ->with('status', __('messages.password_reset_done'));
@@ -119,7 +117,22 @@ class PasswordResetController extends Controller
     /** Send the link. Failures are logged, never surfaced (see NEUTRAL). */
     private function dispatchLink(User $user, Request $request): void
     {
-        [$reset, $plain] = PasswordReset::issue($user, $request->ip());
+        // Serialize issuance with email changes and revocation. A lookup that
+        // saw the old mailbox must never mint a link after that mailbox changed.
+        $issued = DB::transaction(function () use ($user, $request) {
+            $current = User::query()->lockForUpdate()->find($user->id);
+            if (! $current || ! $this->mayReset($current) || $current->email !== $user->email
+                || $current->browser_session_version !== $user->browser_session_version
+                || User::emailTaken($current->email, $current->id)) {
+                return null;
+            }
+
+            return PasswordReset::issue($current, $request->ip());
+        }, 3);
+        if (! $issued) {
+            return;
+        }
+        [$reset, $plain] = $issued;
 
         try {
             $this->mail->apply();

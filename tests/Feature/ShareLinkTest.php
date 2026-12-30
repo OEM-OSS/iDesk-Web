@@ -12,7 +12,9 @@ use App\Models\User;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
 use App\Support\IceServers;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 
 /*
@@ -25,14 +27,16 @@ const SHARE_SECRET = 'share-test-secret';
 /** A share for $this->device, made through the console, and its link token. */
 function makeShare(User $user, Device $device, string $duration = '1h', int $viewers = 1): array
 {
-    $link = Livewire::actingAs($user)->test(DeviceShares::class, ['deviceId' => $device->id])
+    $component = Livewire::actingAs($user)->test(DeviceShares::class, ['deviceId' => $device->id])
         ->call('startCreate')
         ->set('label', 'Support call')
         ->set('duration', $duration)
         ->set('maxViewers', $viewers)
         ->call('create')
         ->assertHasNoErrors()
-        ->get('newLink');
+        ->assertDontSeeHtml('wire:poll.10s');
+    $link = $component->viewData('newLink');
+    expect(get_object_vars($component->instance()))->not->toHaveKey('newLink');
     app('auth')->forgetGuards();
 
     return [DeviceShare::latest('id')->firstOrFail(), substr($link, strpos($link, '#') + 1)];
@@ -85,6 +89,36 @@ it('needs write access to the device to create a link', function () {
         ->assertForbidden();
     expect(DeviceShare::count())->toBe(0);
 });
+
+it('refuses share issuance overtaken by a logout or password change', function (string $action) {
+    $form = Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->call('startCreate')->set('label', 'Interrupted');
+    $current = $this->admin->fresh();
+    if ($action === 'logout') {
+        $current->revokeAllAccess();
+    } else {
+        $current->forceFill(['password' => 'new-test-password'])->revokeBrowserSessions();
+    }
+    $form->call('create')->assertForbidden();
+    expect(DeviceShare::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'device.share.create')->exists())->toBeFalse();
+})->with(['logout', 'password']);
+
+it('rechecks identity, visibility and deletion before creating a share', function (string $change) {
+    $role = Role::create(['name' => 'Support', 'permissions' => Role::normalizePermissions(['device' => 'rw'])]);
+    $owner = User::factory()->create(['role_id' => $role->id]);
+    $this->device->forceFill(['user_id' => $owner->id])->save();
+    $form = Livewire::actingAs($owner)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->call('startCreate')->set('label', 'Help');
+    match ($change) {
+        'replace' => $this->device->update(['uuid' => 'replacement']),
+        'transfer' => $this->device->forceFill(['user_id' => $this->admin->id])->save(),
+        'delete' => $this->device->delete(),
+        'disable' => User::whereKey($owner->id)->update(['is_active' => false]),
+    };
+    $form->call('create')->assertForbidden();
+    expect(DeviceShare::count())->toBe(0);
+})->with(['replace', 'transfer', 'delete', 'disable']);
 
 it('opens a link with a ticket bound to the shared device', function () {
     [$share, $token] = makeShare($this->admin, $this->device);
@@ -159,6 +193,7 @@ it('can revoke the oldest of 21 live links and ends its open viewer on the next 
         ->call('gotoPage', 2, 'deviceSharesPage')
         ->assertSee('Support call')
         ->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     expect($share->fresh()->revoked_at)->not->toBeNull();
     pingShare($token, $session)->assertStatus(410);
 });
@@ -173,6 +208,7 @@ it('refuses unknown, expired and ended links', function () {
 
     [$share, $token] = makeShare($this->admin, $this->device);
     Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     startShare($token)->assertNotFound();
     expect(ConsoleAudit::where('action', 'device.share.revoke')->count())->toBe(1);
 });
@@ -183,6 +219,73 @@ it('stops working when its creator loses access', function () {
 
     startShare($token)->assertNotFound();
 });
+
+it('rechecks the creator and device when a grant changes between token lookup and slot claim', function (string $change) {
+    $owner = User::factory()->create();
+    $this->device->forceFill(['user_id' => $owner->id])->save();
+    [, $token] = makeShare($owner, $this->device);
+    $role = Role::create(['name' => 'Viewer', 'permissions' => Role::normalizePermissions(['device' => 'r'])]);
+    $changed = false;
+    // The preflight check already passed. Simulate a handover or revocation
+    // visible to the first locking read in the claim transaction.
+    Event::listen(TransactionBeginning::class, function () use ($owner, $role, $change, &$changed) {
+        if ($changed) {
+            return;
+        }
+        $changed = true;
+        match ($change) {
+            'handover' => Device::whereKey($this->device->id)->update(['user_id' => $this->admin->id]),
+            'disable' => User::whereKey($owner->id)->update(['is_active' => false]),
+            'downgrade' => User::whereKey($owner->id)->update(['role_id' => $role->id]),
+        };
+    });
+
+    startShare($token)->assertNotFound()->assertJsonPath('reason', 'link_invalid')->assertJsonMissingPath('client.signalToken');
+    expect($changed)->toBeTrue()
+        ->and(DeviceShareSession::count())->toBe(0)
+        ->and(ConsoleAudit::where('action', 'device.share.open')->exists())->toBeFalse();
+})->with(['handover', 'disable', 'downgrade']);
+
+it('does not let an SSO-pending creator issue a new share ticket or renew a live one', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    User::whereKey($this->admin->id)->update(['oidc_status' => 'pending']);
+
+    expect($share->fresh()->isUsable())->toBeFalse();
+    startShare($token)->assertNotFound()->assertJsonPath('reason', 'link_invalid');
+    pingShare($token, $key)->assertStatus(410)->assertJsonPath('reason', 'link_ended')
+        ->assertJsonMissingPath('signal_token');
+    expect(DeviceShareSession::sole()->ended_at)->not->toBeNull();
+});
+
+it('locks an unexpired viewer again before renewing a ticket', function (string $change) {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    $viewer = DeviceShareSession::sole();
+    $changed = false;
+    Event::listen(TransactionBeginning::class, function () use ($viewer, $share, $change, &$changed) {
+        if ($changed) {
+            return;
+        }
+        $changed = true;
+        match ($change) {
+            'creator' => User::whereKey($this->admin->id)->update(['oidc_status' => 'pending']),
+            'device' => Device::whereKey($this->device->id)->update(['deleted_at' => now()]),
+            'share' => DeviceShare::whereKey($share->id)->update(['revoked_at' => now()]),
+            'session' => DeviceShareSession::whereKey($viewer->id)->update(['ended_at' => now()]),
+            'key' => DeviceShareSession::whereKey($viewer->id)->update(['key_hash' => hash('sha256', 'other')]),
+        };
+    });
+
+    pingShare($token, $key)->assertStatus(410)->assertJsonPath('reason', 'link_ended')
+        ->assertJsonMissingPath('signal_token')->assertJsonMissingPath('ws_relay_url');
+    expect($changed)->toBeTrue();
+    if ($change === 'key') {
+        expect($viewer->refresh()->ended_at)->toBeNull();
+    } else {
+        expect($viewer->refresh()->ended_at)->not->toBeNull();
+    }
+})->with(['creator', 'device', 'share', 'session', 'key']);
 
 it('holds the viewer limit, and a lapsed viewer does not come back over it', function () {
     [, $token] = makeShare($this->admin, $this->device);
@@ -220,6 +323,7 @@ it('hands out a fresh ticket on every ping and 410 once the link ends', function
     Carbon::setTestNow();
 
     Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])->call('revoke', $share->id);
+    app('auth')->forgetGuards();
     pingShare($token, $session)->assertStatus(410);
     // A session key does not work with another link's token.
     pingShare(str_repeat('b', 64), $session)->assertStatus(410);
@@ -245,7 +349,9 @@ it('serves the share page without caching or framing', function () {
     $this->get('/s')->assertOk()
         ->assertHeader('X-Frame-Options', 'DENY')
         ->assertHeader('Referrer-Policy', 'no-referrer')
-        ->assertSee('/rdclient/app.js', false);
+        ->assertSee('/rdclient/app.js', false)
+        ->assertSee('<title>'.e(__('shares.page_title')).' — iDesk</title>', false)
+        ->assertDontSee('document.title', false);
 });
 
 it('keeps the expiry when the share row is saved again', function () {
@@ -271,4 +377,49 @@ it('warns when the device strategy allows password logins only', function () {
     // What the device last confirmed wins over what it was told.
     $this->device->forceFill(['strategy_acked_options' => ['approve-mode' => 'password-click']])->saveQuietly();
     $card()->assertDontSee($warning);
+});
+
+it('ends open viewers on an identity change but accepts an equivalent UUID encoding', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+    [$other] = makeShare($this->admin, $this->other);
+    $this->device->update(['uuid' => base64_encode('u-1')]);
+    expect($share->refresh()->revoked_at)->toBeNull();
+    $this->device->update(['uuid' => 'a-new-device']);
+    expect($share->refresh()->revoked_at)->not->toBeNull()
+        ->and($share->sessions()->sole()->ended_at)->not->toBeNull()
+        ->and($other->refresh()->revoked_at)->toBeNull();
+    pingShare($token, $key)->assertStatus(410);
+});
+
+it('rechecks an already loaded link inside the slot lock', function (string $field) {
+    [$stale] = makeShare($this->admin, $this->device);
+    DeviceShare::whereKey($stale->id)->update([$field => now()->subMinute()]);
+    $controller = app(\App\Http\Controllers\ShareController::class);
+    $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBe('ended')
+        ->and($stale->sessions()->count())->toBe(0);
+})->with(['revoked_at', 'expires_at']);
+
+it('denies a stale slot while its device is trashed without revoking a restorable link', function () {
+    [$stale, $token] = makeShare($this->admin, $this->device);
+    $stale->load('device');
+    $this->device->delete();
+    $controller = app(\App\Http\Controllers\ShareController::class);
+    $session = new DeviceShareSession(['key_hash' => hash('sha256', 'viewer'), 'last_seen_at' => now()]);
+    expect((new ReflectionMethod($controller, 'claimSlot'))->invoke($controller, $stale, $session))->toBe('ended')
+        ->and($stale->sessions()->count())->toBe(0)
+        ->and($stale->fresh()->revoked_at)->toBeNull();
+    $this->device->restore();
+    startShare($token)->assertOk();
+});
+
+it('pauses share polling for creation and the one-time link, resuming after dismissal', function () {
+    $component = Livewire::actingAs($this->admin)->test(DeviceShares::class, ['deviceId' => $this->device->id])
+        ->assertSeeHtml('wire:poll.10s')
+        ->call('startCreate')->assertDontSeeHtml('wire:poll.10s')
+        ->set('label', 'Help')->call('create')->assertHasNoErrors()
+        ->assertDontSeeHtml('wire:poll.10s');
+    $link = $component->viewData('newLink');
+    $component->assertSee($link)->call('dismissLink')->assertDontSee($link)->assertSeeHtml('wire:poll.10s');
 });

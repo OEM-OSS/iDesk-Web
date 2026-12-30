@@ -406,3 +406,15 @@ it('saves the setting and presets the Add device form from it', function () {
         ->call('create')
         ->assertSet('formCanInitiate', false);
 });
+
+it('rejects a stale login before enrolling a device or issuing a token', function () {
+    $user = enrollUser();
+    $version = $user->browser_session_version;
+    $user->fresh()->revokeAllAccess();
+    $client = ['id' => '987692001', 'uuid' => 'dXVpZA=='];
+    expect(DeviceEnrollment::issueToken($user, $client, $version))->toBeNull()
+        ->and(Device::where('rustdesk_id', $client['id'])->exists())->toBeFalse()
+        ->and($user->clientTokens()->exists())->toBeFalse();
+    expect(DeviceEnrollment::issueToken($user, $client, $user->fresh()->browser_session_version))
+        ->toBeInstanceOf(ClientToken::class);
+});

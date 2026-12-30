@@ -30,6 +30,7 @@ import {
   isDirKind,
   joinRemote,
   parentRemote,
+  sepForPlatform,
 } from '../core/file-transfer';
 import { escapeHtml, iconHtml } from './common';
 import { htl, pageLang, tl, tn } from '../i18n';
@@ -47,9 +48,12 @@ type PermissionedHandle = FileSystemDirectoryHandle & {
 };
 
 const MEM_DOWNLOAD_WARN = 512 * 1024 * 1024; // fallback downloads buffer in RAM
+const MAX_CONFLICT_BACKLOG = 128 * FT_BLOCK_SIZE;
 
 type ConflictDecision = { action: 'overwrite' | 'skip' | 'cancel'; applyAll: boolean };
 type ConflictPolicy = 'ask' | 'overwrite' | 'skip';
+type ConflictInfo = { fileSize: number; lastModifiedSec: number };
+type LocalTarget = { handle: FileSystemFileHandle; size: number; lastModified: number };
 
 type LocalEntry = {
   kind: 'dir' | 'file';
@@ -62,17 +66,32 @@ type LocalEntry = {
 
 type UploadFile = { rel: string; file: File };
 
+type RemoteContext = {
+  worker: Worker;
+  path: string;
+  sep: '\\' | '/';
+  generation: number;
+};
+
+function validLeaf(name: string): boolean {
+  return !!name && name !== '.' && name !== '..' && !/[\\/\0]/.test(name);
+}
+
 type Job = {
   id: number;
   kind: 'download' | 'upload';
   label: string;
-  status: 'starting' | 'running' | 'done' | 'error' | 'cancelled';
+  status: 'starting' | 'running' | 'done' | 'partial' | 'error' | 'cancelled';
   error?: string;
   totalSize: number;
   doneBytes: number;
+  skippedBytes: number;
+  skippedCount: number;
+  resumedBytes?: number;
   fileCount: number;
   currentFile: string;
   policy: ConflictPolicy | null; // sticky per-job override from "apply to all"
+  resolvingConflict?: boolean;
   startMs: number;
   lastBytes: number; // for speed sampling
   lastSampleMs: number;
@@ -80,20 +99,24 @@ type Job = {
   // download state
   remoteFiles?: FtEntry[];
   directory?: boolean;
+  sourceSep?: RemoteContext['sep'];
+  targets?: Set<string>;
   nextFile?: number;
   fileBytes?: number;
-  skippedBytes?: number;
-  skippedCount?: number;
   destDir?: FileSystemDirectoryHandle | null; // null = memory/anchor fallback
   curFileNum?: number;
+  localTarget?: LocalTarget; // the entry approved for overwrite or created for this file
+  queuedBytes?: number;
   writable?: FileSystemWritableFileStream;
   memBuf?: Uint8Array[];
   writeChain?: Promise<void>;
   // upload state
   files?: UploadFile[];
+  unreadable?: string[];
+  activeFileNum?: number;
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
-  peerDone?: boolean;
+  uploadDoneSent?: boolean;
 };
 
 type PendingConflict = {
@@ -130,6 +153,10 @@ type Els = {
   remoteEmpty: HTMLElement;
   btnSend: HTMLButtonElement;
   btnRecv: HTMLButtonElement;
+  btnNew: HTMLButtonElement;
+  btnRename: HTMLButtonElement;
+  btnDelete: HTMLButtonElement;
+  btnPickSend: HTMLButtonElement;
   tabJobs: HTMLButtonElement;
   tabLog: HTMLButtonElement;
   jobsWrap: HTMLElement;
@@ -154,12 +181,14 @@ export class FilePanel {
   private rtc: WorkerRtc | undefined;
   private state: SessionState = 'closed';
   private peerLabel = '';
+  private peerPlatform = '';
   private sep: '\\' | '/' = '/';
   private showHidden = false;
   private nextId = 1;
   private jobs: Job[] = [];
   private conflicts: PendingConflict[] = [];
   private conflictOpen = false;
+  private finishDialog?: (ok: boolean) => void;
   private openConflict?: { jobId: number; cancel: () => void };
   private ops = new Map<number, { desc: string; refresh: boolean }>();
   private ticker: ReturnType<typeof setInterval> | undefined;
@@ -167,6 +196,11 @@ export class FilePanel {
 
   // remote pane
   private remotePathValue = '';
+  private remoteAtDriveList = false;
+  private initialDirectoryTimer?: ReturnType<typeof setTimeout>;
+  private remoteGeneration = 0;
+  private remoteLoading = false;
+  private queuedDirectory?: string;
   private remoteEntries: FtEntry[] = [];
   private remoteSel = new Set<number>();
   private remoteAnchor = -1;
@@ -255,8 +289,21 @@ export class FilePanel {
   }
 
   private teardown(): void {
+    this.cancelInitialDirectory();
+    this.peerPlatform = '';
+    this.sep = '/';
+    this.remoteAtDriveList = false;
     const w = this.worker;
     this.worker = undefined;
+    this.remoteGeneration++;
+    this.remoteLoading = false;
+    this.queuedDirectory = undefined;
+    this.remotePathValue = '';
+    this.remoteEntries = [];
+    this.remoteSel.clear();
+    this.ops.clear();
+    this.el.remotePath.value = '';
+    this.updateButtons();
     if (w) {
       w.onmessage = null;
       w.onerror = null;
@@ -264,12 +311,18 @@ export class FilePanel {
     }
     this.rtc?.close();
     this.rtc = undefined;
+    // Drain queued decisions before closing the visible dialog. Its callback
+    // pumps the queue, which may still contain a job already removed from UI.
+    for (const item of this.conflicts.splice(0)) item.resolve({ action: 'cancel', applyAll: false });
+    this.openConflict?.cancel();
+    this.finishDialog?.(false);
+    this.openConflict = undefined;
+    this.finishDialog = undefined;
+    this.conflictOpen = false;
     for (const job of this.jobs) {
       if (job.status === 'running' || job.status === 'starting') {
         job.status = 'error';
         job.error = tl('connection_closed');
-        job.confirmWaiter?.('cancelled');
-        job.sentWaiter?.(0);
         this.abortTransfer(job);
       }
     }
@@ -384,6 +437,10 @@ export class FilePanel {
       remoteEmpty: q(m, '#rd-ft-remote-empty'),
       btnSend: q(m, '#rd-ft-send'),
       btnRecv: q(m, '#rd-ft-recv'),
+      btnNew: q(m, '#rd-ft-remote-new'),
+      btnRename: q(m, '#rd-ft-remote-rename'),
+      btnDelete: q(m, '#rd-ft-remote-del'),
+      btnPickSend: q(m, '#rd-ft-local-send'),
       tabJobs: q(m, '#rd-ft-tab-jobs'),
       tabLog: q(m, '#rd-ft-tab-log'),
       jobsWrap: q(m, '#rd-ft-jobs'),
@@ -402,7 +459,7 @@ export class FilePanel {
       void this.refreshLocal();
     });
 
-    q<HTMLButtonElement>(m, '#rd-ft-local-send').addEventListener('click', () => this.pickAndSendFiles());
+    this.el.btnPickSend.addEventListener('click', () => this.pickAndSendFiles());
     if (this.fsMode) {
       q<HTMLButtonElement>(m, '#rd-ft-local-open').addEventListener('click', () => void this.openLocalFolder());
     } else {
@@ -413,9 +470,9 @@ export class FilePanel {
     q<HTMLButtonElement>(m, '#rd-ft-remote-up').addEventListener('click', () => this.remoteUp());
     q<HTMLButtonElement>(m, '#rd-ft-remote-home').addEventListener('click', () => this.readRemote(''));
     q<HTMLButtonElement>(m, '#rd-ft-remote-refresh').addEventListener('click', () => this.readRemote(this.remotePathValue));
-    q<HTMLButtonElement>(m, '#rd-ft-remote-new').addEventListener('click', () => this.newRemoteFolder());
-    q<HTMLButtonElement>(m, '#rd-ft-remote-rename').addEventListener('click', () => this.renameRemote());
-    q<HTMLButtonElement>(m, '#rd-ft-remote-del').addEventListener('click', () => this.deleteRemote());
+    this.el.btnNew.addEventListener('click', () => this.newRemoteFolder());
+    this.el.btnRename.addEventListener('click', () => this.renameRemote());
+    this.el.btnDelete.addEventListener('click', () => this.deleteRemote());
     this.el.remotePath.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.readRemote(this.el.remotePath.value.trim());
     });
@@ -508,9 +565,12 @@ export class FilePanel {
       if (!tr) return;
       const idx = Number(tr.getAttribute('data-idx'));
       if (side === 'remote') {
+        if (this.remoteLoading) return;
         const entry = this.remoteEntries[idx];
         if (!entry) return;
-        if (isDirKind(entry.kind)) this.readRemote(joinRemote(this.remotePathValue, entry.name, this.sep));
+        if (entry.kind === 'drive') {
+          if (/^[a-zA-Z]:[\\/]?$/.test(entry.name)) this.readRemote(entry.name.slice(0, 2) + '\\');
+        } else if (isDirKind(entry.kind)) this.readRemote(joinRemote(this.remotePathValue, entry.name, this.sep));
         else void this.startDownloadOf([entry]);
       } else {
         const entry = this.localEntries[idx];
@@ -530,7 +590,14 @@ export class FilePanel {
           case 'streaming':
             this.setStatus('ok', `${tl('connected')} · ${this.peerLabel}`);
             this.log(tl('file_channel_established', { peer: this.peerLabel }));
-            if (!this.remotePathValue) this.readRemote('');
+            // Native peers normally send the home listing after login. Only
+            // request it ourselves if a peer omits that unsolicited response.
+            if (!this.remotePathValue && !this.remoteLoading && this.initialDirectoryTimer === undefined) {
+              this.initialDirectoryTimer = setTimeout(() => {
+                this.initialDirectoryTimer = undefined;
+                if (!this.remotePathValue && !this.remoteLoading) this.readRemote('');
+              }, 400);
+            }
             break;
           case 'error':
             this.teardown();
@@ -552,6 +619,15 @@ export class FilePanel {
         this.renderRemote();
         break;
       case 'peerInfo':
+        if (ev.platform) {
+          this.peerPlatform = ev.platform;
+          this.sep = sepForPlatform(this.peerPlatform);
+        }
+        if (this.remotePathValue === '/') {
+          this.remoteAtDriveList = this.sep === '\\' || this.remoteEntries.some((e) => e.kind === 'drive');
+          if (this.remoteAtDriveList) this.sep = '\\';
+          this.updateButtons();
+        }
         this.el.remoteSub.textContent = ev.username ? `${ev.username}@${ev.hostname}` : ev.hostname;
         break;
       case 'loginError':
@@ -576,12 +652,14 @@ export class FilePanel {
         break;
       case 'ftSendConfirm': {
         const job = this.jobById(ev.id);
-        job?.confirmWaiter?.({ skip: ev.skip, offsetBytes: ev.offsetBytes });
+        if (job?.kind === 'upload' && ev.fileNum === job.activeFileNum && !job.resolvingConflict) {
+          job.confirmWaiter?.({ skip: ev.skip, offsetBytes: ev.offsetBytes });
+        }
         break;
       }
       case 'ftSent': {
         const job = this.jobById(ev.id);
-        job?.sentWaiter?.(ev.buffered);
+        if (job?.kind === 'upload' && ev.fileNum === job.activeFileNum) job.sentWaiter?.(ev.buffered);
         break;
       }
       case 'ftBlock':
@@ -590,9 +668,18 @@ export class FilePanel {
       case 'ftDone':
         this.onFtDone(ev.id, ev.fileNum);
         break;
-      case 'ftError':
-        this.onFtError(ev.id, ev.fileNum, ev.error);
+      case 'ftError': {
+        if (ev.source !== 'local-decompression') {
+          this.onFtError(ev.id, ev.fileNum, ev.error);
+          break;
+        }
+        const job = this.jobById(ev.id);
+        if (job?.kind === 'download' && !this.jobStopped(job)) {
+          this.failTransfer(job, ev.fileNum, ev.error);
+          this.post({ c: 'ftCancel', id: job.id });
+        }
         break;
+      }
       default:
         break;
     }
@@ -600,9 +687,46 @@ export class FilePanel {
 
   // --- remote pane -----------------------------------------------------------
 
+  private remoteContext(): RemoteContext | undefined {
+    if (!this.worker || this.state !== 'streaming' || this.remoteLoading || !this.remotePathValue || this.remoteAtDriveList) return;
+    return { worker: this.worker, path: this.remotePathValue, sep: this.sep, generation: this.remoteGeneration };
+  }
+
+  private stillCurrent(ctx: RemoteContext): boolean {
+    const current = this.remoteContext();
+    if (current?.worker === ctx.worker && current.generation === ctx.generation && current.path === ctx.path) return true;
+    this.opts.toast(tl('remote_folder_changed'));
+    return false;
+  }
+
+  private cancelInitialDirectory(): void {
+    clearTimeout(this.initialDirectoryTimer);
+    this.initialDirectoryTimer = undefined;
+  }
+
   private readRemote(path: string): void {
     if (this.state !== 'streaming') return;
+    this.cancelInitialDirectory();
+    this.remoteGeneration++;
+    // Directory listings all have id 0. Keep only the latest queued navigation.
+    if (this.remoteLoading) {
+      this.queuedDirectory = path;
+      return;
+    }
+    this.remoteLoading = true;
+    this.updateButtons();
     this.post({ c: 'ftReadDir', path, includeHidden: this.showHidden });
+  }
+
+  private finishDirectoryRead(): boolean {
+    this.cancelInitialDirectory();
+    this.remoteGeneration++;
+    this.remoteLoading = false;
+    const next = this.queuedDirectory;
+    this.queuedDirectory = undefined;
+    if (next === undefined) return true;
+    this.readRemote(next);
+    return false;
   }
 
   private remoteUp(): void {
@@ -620,15 +744,18 @@ export class FilePanel {
         // Native single-file manifests omit the name. Directory entries
         // are relative to the selected directory, even for one child.
         const files = dir.entries.map((entry) => {
-          const name = this.sep === '\\' ? entry.name.replaceAll('\\', '/') : entry.name;
-          return { ...entry, name: job.directory ? name : name || job.label };
+          const name = (job.sourceSep ?? this.sep) === '\\' ? entry.name.replaceAll('\\', '/') : entry.name;
+          return { ...entry, name: job.directory ? job.label + '/' + name : name || job.label };
         });
-        if ((!job.directory && files.length !== 1) || /[\\/]/.test(job.label)
+        if ((!job.directory && files.length !== 1) || !validLeaf(job.label)
           || files.some((e) => (!job.directory && e.name !== job.label)
-            || e.name.split('/').some((p) => !p || p === '.' || p === '..' || /[\\\0]/.test(p))
-            || !Number.isSafeInteger(e.size) || e.size < 0)
-          || new Set(files.map((e) => e.name)).size !== files.length) {
+            || !e.name.split('/').every(validLeaf)
+            || !Number.isSafeInteger(e.size) || e.size < 0)) {
           this.failDownload(job, new Error(tl('invalid_file_list')));
+          return;
+        }
+        if (!this.reserveTargets(job, files)) {
+          this.failDownload(job, new Error(tl('download_target_busy')));
           return;
         }
         job.remoteFiles = files;
@@ -639,9 +766,11 @@ export class FilePanel {
       }
       return;
     }
-    if (dir.path) {
-      this.sep = dir.path.includes('\\') || /^[a-zA-Z]:/.test(dir.path) ? '\\' : '/';
-    }
+    if (!this.finishDirectoryRead()) return;
+    const windows = sepForPlatform(this.peerPlatform) === '\\';
+    this.remoteAtDriveList = dir.entries.some((e) => e.kind === 'drive')
+      || (dir.path === '/' && (windows || (!this.peerPlatform && this.sep === '\\')));
+    this.sep = this.remoteAtDriveList || windows || dir.path.includes('\\') || /^[a-zA-Z]:/.test(dir.path) ? '\\' : '/';
     this.remotePathValue = dir.path;
     this.el.remotePath.value = dir.path;
     const entries = dir.entries.filter((e) => this.showHidden || !e.isHidden);
@@ -688,40 +817,48 @@ export class FilePanel {
   }
 
   private newRemoteFolder(): void {
-    if (this.state !== 'streaming') return;
+    const ctx = this.remoteContext();
+    if (!ctx) return;
     this.promptDialog(tl('new_folder'), tl('folder_name'), '', (name) => {
-      if (!name) return;
+      if (!name || !this.stillCurrent(ctx)) return;
+      if (!validLeaf(name)) return this.opts.toast(tl('invalid_file_list'));
       const id = this.op(tl('create_folder', { name }), true);
-      this.post({ c: 'ftCreateDir', id, path: joinRemote(this.remotePathValue, name, this.sep) });
+      this.post({ c: 'ftCreateDir', id, path: joinRemote(ctx.path, name, ctx.sep) });
     });
   }
 
   private renameRemote(): void {
-    const idx = [...this.remoteSel][0];
-    const entry = idx !== undefined ? this.remoteEntries[idx] : undefined;
-    if (!entry || this.state !== 'streaming') return;
-    this.promptDialog(tl('rename_title', { name: entry.name }), tl('new_name'), entry.name, (name) => {
-      if (!name || name === entry.name) return;
+    const ctx = this.remoteContext();
+    const [index] = this.remoteSel;
+    const entry = this.remoteEntries[index];
+    if (!ctx || this.remoteSel.size !== 1 || !entry || !validLeaf(entry.name) || entry.kind === 'drive') return;
+    const path = joinRemote(ctx.path, entry.name, ctx.sep);
+    this.promptDialog(tl('rename_title', { name: path }), tl('new_name'), entry.name, (name) => {
+      if (!name || name === entry.name || !this.stillCurrent(ctx)) return;
+      if (!validLeaf(name)) return this.opts.toast(tl('invalid_file_list'));
       const id = this.op(tl('rename_op', { old: entry.name, name }), true);
-      this.post({ c: 'ftRename', id, path: joinRemote(this.remotePathValue, entry.name, this.sep), newName: name });
+      this.post({ c: 'ftRename', id, path, newName: name });
     });
   }
 
   private deleteRemote(): void {
-    const entries = [...this.remoteSel].map((i) => this.remoteEntries[i]).filter((e): e is FtEntry => !!e);
-    if (!entries.length || this.state !== 'streaming') return;
-    const what = entries.length === 1 ? `"${entries[0]!.name}"` : tn('n_items', entries.length);
+    const ctx = this.remoteContext();
+    if (!ctx || !this.remoteSel.size) return;
+    const entries = [...this.remoteSel].map((i) => this.remoteEntries[i]);
+    if (entries.some((e) => !e || !validLeaf(e.name) || e.kind === 'drive')) return;
+    const targets = entries.map((e) => ({ path: joinRemote(ctx.path, e.name, ctx.sep), directory: isDirKind(e.kind) }));
+    const what = targets.map(({ path }) => '"' + path + '"').join('\n');
     this.confirmDialog(tl('delete_remote_confirm', { what }), () => {
-      for (const e of entries) {
-        const path = joinRemote(this.remotePathValue, e.name, this.sep);
-        const id = this.op(tl('delete_op', { name: e.name }), true);
-        if (isDirKind(e.kind)) this.post({ c: 'ftRemoveDir', id, path });
+      if (!this.stillCurrent(ctx)) return;
+      for (const { path, directory } of targets) {
+        const id = this.op(tl('delete_op', { name: path }), true);
+        if (directory) this.post({ c: 'ftRemoveDir', id, path });
         else this.post({ c: 'ftRemoveFile', id, path, fileNum: 0 });
       }
     });
   }
 
-  // --- local pane (File System Access mode) ----------------------------------
+  // ---- Local pane -----------------------------------------------------------
 
   private async openLocalFolder(): Promise<void> {
     const picker = (window as PickerWindow).showDirectoryPicker;
@@ -837,7 +974,8 @@ export class FilePanel {
   // picker has none of the directory blocklist restrictions) and upload them
   // straight to the current remote folder.
   private pickAndSendFiles(): void {
-    if (this.state !== 'streaming') {
+    const ctx = this.remoteContext();
+    if (!ctx) {
       this.opts.toast(tl('not_connected'));
       return;
     }
@@ -846,7 +984,7 @@ export class FilePanel {
     input.multiple = true;
     input.addEventListener('change', () => {
       const files = Array.from(input.files ?? []);
-      if (files.length) void this.uploadFiles(files.map((f) => ({ rel: f.name, file: f })));
+      if (files.length) void this.uploadFiles(files.map((f) => ({ rel: f.name, file: f })), ctx);
     });
     input.click();
   }
@@ -918,12 +1056,11 @@ export class FilePanel {
   }
 
   private async startDownloadOf(entries: FtEntry[]): Promise<void> {
-    if (this.state !== 'streaming' || !entries.length) return;
-    const worker = this.worker;
-    const source = this.remotePathValue;
+    const ctx = this.remoteContext();
+    if (!ctx || !entries.length || entries.some((e) => !validLeaf(e.name) || e.kind === 'drive')) return;
     let destDir = this.fsMode ? this.localCwd() ?? null : null;
     const writable = destDir && await this.ensureWritable(destDir);
-    if (this.worker !== worker || this.state !== 'streaming' || this.remotePathValue !== source) return;
+    if (!this.stillCurrent(ctx)) return;
     if (destDir && !writable) {
       destDir = null;
       this.log(tl('chrome_refused_write_access_this'));
@@ -938,6 +1075,7 @@ export class FilePanel {
         kind: 'download',
         label: entry.name,
         directory: isDirKind(entry.kind),
+        sourceSep: ctx.sep,
         nextFile: 0,
         skippedBytes: 0,
         skippedCount: 0,
@@ -960,7 +1098,7 @@ export class FilePanel {
       this.post({
         c: 'ftSend',
         id,
-        path: joinRemote(this.remotePathValue, entry.name, this.sep),
+        path: joinRemote(ctx.path, entry.name, ctx.sep),
         includeHidden: this.showHidden,
         fileNum: 0,
       });
@@ -978,52 +1116,124 @@ export class FilePanel {
     if (!job || this.jobStopped(job)) return;
     if (job.kind === 'upload') {
       // Upload: the target exists on the remote side — our call.
+      if (ev.fileNum !== job.activeFileNum || !job.confirmWaiter || job.resolvingConflict) return;
+      job.resolvingConflict = true;
       const decision = await this.resolveConflict(job, this.uploadFileName(job, ev.fileNum), ev);
-      if (this.jobStopped(job)) return;
+      job.resolvingConflict = false;
+      if (this.jobStopped(job) || ev.fileNum !== job.activeFileNum) return;
       if (decision === 'cancel') {
         this.cancelJob(job);
-        job.confirmWaiter?.('cancelled');
         return;
       }
-      this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip: decision === 'skip', offsetBlk: 0 });
-      job.confirmWaiter?.(decision === 'skip' ? { skip: true, offsetBytes: 0 } : { skip: false, offsetBytes: 0 });
+      const skip = decision === 'skip';
+      job.confirmWaiter?.({ skip, offsetBytes: 0 });
+      this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip, offsetBlk: 0 });
       return;
     }
     this.queueDownload(job, async () => {
       const file = this.expectedFile(job, ev.fileNum);
+      if (job.curFileNum === ev.fileNum || job.localTarget) throw new Error(tl('invalid_file_list'));
       job.currentFile = file.name;
-      let decision: 'overwrite' | 'skip' | 'cancel' = 'overwrite';
-      if (job.destDir && (await this.localTargetExists(job.destDir, file.name))) {
-        if (this.jobStopped(job)) return;
-        decision = await this.resolveConflict(job, file.name, ev);
-      }
+      const decision = await this.resolveDownloadConflict(job, ev);
       if (this.jobStopped(job)) return;
-      if (decision === 'cancel') {
-        this.cancelJob(job);
-        return;
-      }
-      if (decision === 'skip') {
-        job.skippedBytes = (job.skippedBytes ?? 0) + file.size;
-        job.skippedCount = (job.skippedCount ?? 0) + 1;
-        job.nextFile = ev.fileNum + 1;
-        this.log(tl('skipped_exists', { name: file.name }));
-      }
+      if (decision === 'skip') this.skipDownload(job, file, ev.fileNum);
       this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip: decision === 'skip', offsetBlk: 0 });
       this.renderJobs();
     });
   }
 
-  private async localTargetExists(dir: FileSystemDirectoryHandle, rel: string): Promise<boolean> {
+  private reserveTargets(job: Job, files: FtEntry[]): boolean {
+    const targets = new Set<string>();
+    for (const file of files) {
+      const path = job.destDir ? file.name : file.name.replaceAll('/', '_');
+      const key = path.normalize('NFC').toLowerCase();
+      if (targets.has(key)) return false;
+      targets.add(key);
+    }
+
+    for (const other of this.jobs) {
+      const reserved = other.targets;
+      if (!reserved || !!job.destDir !== !!other.destDir) continue;
+      const dir = job.destDir;
+      const previous = other.destDir;
+      if (!dir || !previous || dir === previous) {
+        for (const path of targets) if (reserved.has(path)) return false;
+        continue;
+      }
+      // Reopening a folder can give us a different handle for the same tree.
+      // Queue the comparison ahead of digest replies and the first write.
+      this.queueDownload(job, async () => {
+        const below = await previous.resolve(dir);
+        const above = below ? null : await dir.resolve(previous);
+        if (!below && !above) return;
+        const prefix = (below ?? above)!.join('/').normalize('NFC').toLowerCase();
+        const parent = below ? reserved : targets;
+        const child = below ? targets : reserved;
+        for (const path of child) {
+          if (parent.has(prefix ? prefix + '/' + path : path)) throw new Error(tl('download_target_busy'));
+        }
+      });
+    }
+    job.targets = targets;
+    return true;
+  }
+
+  private async localTarget(job: Job, create = false): Promise<LocalTarget | undefined> {
+    let dir = job.destDir;
+    if (!dir) return;
+    const parts = job.currentFile.split('/');
+    let handle: FileSystemFileHandle;
     try {
-      const parts = rel.split('/').filter(Boolean);
-      let d = dir;
-      for (const part of parts.slice(0, -1)) d = await d.getDirectoryHandle(part);
-      await d.getFileHandle(parts[parts.length - 1]!);
-      return true;
+      for (const part of parts.slice(0, -1)) {
+        dir = await dir.getDirectoryHandle(part, { create });
+        if (this.jobStopped(job)) throw new Error(tl('cancelled'));
+      }
+      handle = await dir.getFileHandle(parts[parts.length - 1]!, { create });
     } catch (e) {
-      if ((e as Error).name === 'NotFoundError') return false;
+      if (!create && (e as Error).name === 'NotFoundError') return;
       throw e;
     }
+    const { size, lastModified } = await handle.getFile();
+    return { handle, size, lastModified };
+  }
+
+  private async resolveDownloadConflict(job: Job, info: ConflictInfo): Promise<ConflictDecision['action']> {
+    const target = await this.localTarget(job);
+    if (this.jobStopped(job)) return 'cancel';
+    if (!target) return 'overwrite';
+    // A peer may already be streaming while we wait for the user's decision.
+    if (!job.policy || job.policy === 'ask') {
+      if (this.conflictBacklogExceeded(job)) return 'cancel';
+      job.resolvingConflict = true;
+    }
+    const decision = await this.resolveConflict(job, job.currentFile, info);
+    job.resolvingConflict = false;
+    if (decision === 'cancel') this.cancelJob(job);
+    if (decision === 'overwrite') job.localTarget = target;
+    return decision;
+  }
+
+  private conflictBacklogExceeded(job: Job): boolean {
+    if ((job.queuedBytes ?? 0) <= MAX_CONFLICT_BACKLOG) return false;
+    this.failDownload(job, new Error(tl('download_conflict_limit')));
+    return true;
+  }
+
+  private async checkLocalTarget(job: Job): Promise<void> {
+    const expected = job.localTarget;
+    const current = await this.localTarget(job);
+    if (!expected || !current || current.size !== expected.size || current.lastModified !== expected.lastModified
+      || (typeof expected.handle.isSameEntry === 'function' && !await expected.handle.isSameEntry(current.handle))) {
+      throw new Error(tl('download_target_changed'));
+    }
+  }
+
+  private skipDownload(job: Job, file: FtEntry, fileNum: number): void {
+    job.skippedBytes = (job.skippedBytes ?? 0) + file.size;
+    job.skippedCount = (job.skippedCount ?? 0) + 1;
+    job.nextFile = fileNum + 1;
+    job.curFileNum = -1;
+    this.log(tl('skipped_exists', { name: file.name }));
   }
 
   private expectedFile(job: Job, num: number): FtEntry {
@@ -1050,6 +1260,11 @@ export class FilePanel {
   }
 
   private abortTransfer(job: Job): void {
+    job.confirmWaiter?.('cancelled');
+    job.sentWaiter?.(0);
+    job.confirmWaiter = undefined;
+    job.sentWaiter = undefined;
+    job.activeFileNum = undefined;
     this.conflicts = this.conflicts.filter((item) => {
       if (item.jobId !== job.id) return true;
       item.resolve({ action: 'cancel', applyAll: false });
@@ -1059,13 +1274,24 @@ export class FilePanel {
     // Opening a stream can finish after cancellation. Abort it in the same
     // queue, after that operation and before any new job can consume it.
     if (job.kind === 'download') {
-      job.writeChain = (job.writeChain ?? Promise.resolve()).then(() => this.closeJobFile(job, false));
+      job.writeChain = (job.writeChain ?? Promise.resolve())
+        .then(() => this.closeJobFile(job, false))
+        .finally(() => {
+          job.queuedBytes = 0;
+          job.targets = undefined;
+        });
     }
   }
 
   private onFtBlock(ev: Extract<SessionEvent, { t: 'ftBlock' }>): void {
     const job = this.jobById(ev.id);
-    if (!job || job.kind !== 'download') return;
+    if (!job || job.kind !== 'download' || this.jobStopped(job)) return;
+    // Charge at least one standard block to bound tiny queued messages too.
+    const charge = job.destDir ? Math.max(FT_BLOCK_SIZE, ev.data.buffer.byteLength) : 0;
+    if (charge) {
+      job.queuedBytes = (job.queuedBytes ?? 0) + charge;
+      if (job.resolvingConflict && this.conflictBacklogExceeded(job)) return;
+    }
     this.queueDownload(job, async () => {
       const file = this.expectedFile(job, ev.fileNum);
       if (job.curFileNum !== ev.fileNum) {
@@ -1073,11 +1299,18 @@ export class FilePanel {
         job.currentFile = file.name;
         job.fileBytes = 0;
         if (job.destDir) {
-          job.writable = await this.createLocalWritable(job, job.destDir, file.name);
+          job.writable = await this.createLocalWritable(job, file);
           if (this.jobStopped(job)) return;
         } else {
           job.memBuf = [];
         }
+      }
+      if (charge) job.queuedBytes! -= charge;
+      // A conflict discovered after confirmation (or without a digest) must
+      // drain through EOF locally. A second wire confirmation would be stale.
+      if (job.destDir && !job.writable) {
+        if (!ev.data.length) this.skipDownload(job, file, ev.fileNum);
+        return;
       }
       const size = (job.fileBytes ?? 0) + ev.data.length;
       if (ev.data.length === 0) {
@@ -1101,28 +1334,32 @@ export class FilePanel {
     });
   }
 
-  private async createLocalWritable(
-    job: Job,
-    dir: FileSystemDirectoryHandle,
-    rel: string,
-  ): Promise<FileSystemWritableFileStream> {
-    const parts = rel.split('/').filter(Boolean);
-    let d = dir;
-    for (const part of parts.slice(0, -1)) {
-      d = await d.getDirectoryHandle(part, { create: true });
-      if (this.jobStopped(job)) throw new Error(tl('cancelled'));
+  private async createLocalWritable(job: Job, file: FtEntry): Promise<FileSystemWritableFileStream | undefined> {
+    if (!job.localTarget) {
+      const decision = await this.resolveDownloadConflict(job, { fileSize: file.size, lastModifiedSec: file.modifiedSec });
+      if (decision !== 'overwrite' || this.jobStopped(job)) return;
     }
-    const fh = await d.getFileHandle(parts[parts.length - 1]!, { create: true });
-    if (this.jobStopped(job)) throw new Error(tl('cancelled'));
-    return fh.createWritable(); // data commits atomically on close()
+    if (!job.localTarget) {
+      // create:true may also return a file that appeared since the lookup.
+      const created = await this.localTarget(job, true);
+      if (!created || created.size !== 0) throw new Error(tl('download_target_changed'));
+      job.localTarget = created;
+    }
+    await this.checkLocalTarget(job);
+    if (this.jobStopped(job)) return;
+    const options = { keepExistingData: false, mode: 'exclusive' as const };
+    return job.localTarget.handle.createWritable(options);
   }
 
   // Finalize the file currently streaming into `job` (if any).
   private async closeJobFile(job: Job, commit: boolean): Promise<void> {
     const w = job.writable;
     if (w) {
-      if (commit) await w.close();
-      else {
+      if (commit) {
+        await this.checkLocalTarget(job);
+        if (this.jobStopped(job)) return;
+        await w.close();
+      } else {
         try {
           await w.abort();
         } catch (e) {
@@ -1131,6 +1368,7 @@ export class FilePanel {
       }
       job.writable = undefined;
     }
+    job.localTarget = undefined;
     if (!job.destDir && commit && job.memBuf && job.curFileNum !== undefined && job.curFileNum >= 0) {
       const file = this.expectedFile(job, job.curFileNum);
       this.saveBlobToDownloads(file.name.split('/').join('_'), job.memBuf);
@@ -1148,12 +1386,12 @@ export class FilePanel {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  private onFtDone(id: number, fileNum: number): void {
+  private onFtDone(id: number, _fileNum: number): void {
     const opInfo = this.ops.get(id);
     if (opInfo) {
       this.ops.delete(id);
       this.log(tl('op_done', { desc: opInfo.desc }));
-      if (opInfo.refresh) this.readRemote(this.remotePathValue);
+      if (opInfo.refresh && !this.remoteLoading) this.readRemote(this.remotePathValue);
       return;
     }
     const job = this.jobById(id);
@@ -1165,6 +1403,7 @@ export class FilePanel {
           throw new Error(tl('incomplete_download'));
         }
         job.status = 'done';
+        job.targets = undefined;
         if (job.skippedCount) {
           this.log(this.completionText(job));
           this.opts.toast(this.completionText(job));
@@ -1175,27 +1414,45 @@ export class FilePanel {
         if (this.fsMode) void this.refreshLocal();
         this.renderJobs();
       });
-    } else {
-      // Peer's write side echoed done — upload fully flushed on the far end.
-      job.peerDone = true;
-      if (job.status === 'running' || job.status === 'starting') {
-        job.status = 'done';
-        this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
-        this.opts.toast(tl('sent_label', { label: job.label }));
-        this.readRemote(this.remotePathValue);
+    } else if (!this.jobStopped(job)) {
+      if (!job.uploadDoneSent || job.activeFileNum !== undefined) {
+        this.onFtError(id, this.activeUploadIndex(job), tl('incomplete_upload'));
+        this.post({ c: 'ftCancel', id });
+        return;
       }
-      this.renderJobs();
+      this.finishUpload(job);
     }
-    void fileNum;
+  }
+
+  private finishUpload(job: Job): void {
+    if (job.unreadable?.length || job.skippedCount) {
+      job.status = job.unreadable?.length || job.skippedCount < job.fileCount ? 'partial' : 'done';
+      const summary = this.completionText(job);
+      this.log(summary);
+      this.opts.toast(summary);
+    } else {
+      job.status = 'done';
+      this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
+      this.opts.toast(tl('sent_label', { label: job.label }));
+    }
+    if (job.skippedCount < job.fileCount && !this.remoteLoading) this.readRemote(this.remotePathValue);
+    this.renderJobs();
   }
 
   private onFtError(id: number, fileNum: number, error: string): void {
+    if (id === 0) {
+      if (!this.finishDirectoryRead()) return;
+      this.el.remotePath.value = this.remotePathValue;
+      this.updateButtons();
+      this.opts.toast(tl('folder_read_failed', { message: error }));
+      return;
+    }
     const opInfo = this.ops.get(id);
     if (opInfo) {
       this.ops.delete(id);
       this.log(tl('op_failed_dash', { desc: opInfo.desc, error }));
       this.opts.toast(tl('op_failed', { desc: opInfo.desc, error }));
-      if (opInfo.refresh) this.readRemote(this.remotePathValue);
+      if (opInfo.refresh && !this.remoteLoading) this.readRemote(this.remotePathValue);
       return;
     }
     const job = this.jobById(id);
@@ -1205,15 +1462,21 @@ export class FilePanel {
       this.onFtDone(id, fileNum);
       return;
     }
-    if (/^skipped$/i.test(error) && job.kind === 'upload') {
-      job.status = 'done';
-      this.renderJobs();
+    if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1
+      && (job.skippedCount === 1 || (!!job.confirmWaiter && !job.resolvingConflict && job.doneBytes === 0 && !job.resumedBytes))) {
+      this.abortTransfer(job);
+      // Some peers acknowledge the skip with an error instead of Done.
+      job.skippedCount = 1;
+      job.skippedBytes = job.totalSize;
+      this.finishUpload(job);
       return;
     }
+    this.failTransfer(job, fileNum, error);
+  }
+
+  private failTransfer(job: Job, fileNum: number, error: string): void {
     job.status = 'error';
     job.error = error;
-    job.confirmWaiter?.('cancelled');
-    job.sentWaiter?.(0);
     this.abortTransfer(job);
     this.log(fileNum >= 0
       ? tl('transfer_failed_file', { label: job.label, number: fileNum + 1, error })
@@ -1224,64 +1487,94 @@ export class FilePanel {
   // --- transfers: upload -----------------------------------------------------
 
   private async startUpload(): Promise<void> {
-    if (this.state !== 'streaming') return;
+    const ctx = this.remoteContext();
+    if (!ctx) return;
     const files: UploadFile[] = [];
+    const unreadable: string[] = [];
     const selected = [...this.localSel].map((i) => this.localEntries[i]).filter((e): e is LocalEntry => !!e);
     for (const entry of selected) {
-      if (entry.kind === 'file') {
-        const f = entry.file ?? (entry.handle ? await (entry.handle as FileSystemFileHandle).getFile() : undefined);
-        if (f) files.push({ rel: entry.name, file: f });
+      if (entry.file) {
+        files.push({ rel: entry.name, file: entry.file });
+      } else if (entry.kind === 'dir' && entry.handle) {
+        await this.collectDir(entry.handle as FileSystemDirectoryHandle, entry.name, files, unreadable);
       } else if (entry.handle) {
-        await this.collectDir(entry.handle as FileSystemDirectoryHandle, entry.name, files);
+        await this.collectFile(entry.handle as FileSystemFileHandle, entry.name, files, unreadable);
+      } else {
+        unreadable.push(entry.name);
       }
     }
-    await this.uploadFiles(files);
+    await this.uploadFiles(files, ctx, unreadable);
   }
 
-  private async collectDir(dir: FileSystemDirectoryHandle, prefix: string, out: UploadFile[]): Promise<void> {
-    for await (const handle of dir.values()) {
-      if (!this.showHidden && handle.name.startsWith('.')) continue;
-      if (handle.kind === 'directory') {
-        await this.collectDir(handle as FileSystemDirectoryHandle, `${prefix}/${handle.name}`, out);
-      } else {
-        try {
-          out.push({ rel: `${prefix}/${handle.name}`, file: await (handle as FileSystemFileHandle).getFile() });
-        } catch {
-          this.log(tl('skipping_unreadable', { name: `${prefix}/${handle.name}` }));
+  private async collectFile(handle: FileSystemFileHandle, rel: string, out: UploadFile[], unreadable: string[]): Promise<void> {
+    try {
+      out.push({ rel, file: await handle.getFile() });
+    } catch {
+      unreadable.push(rel);
+    }
+  }
+
+  private async collectDir(dir: FileSystemDirectoryHandle, prefix: string, out: UploadFile[], unreadable: string[]): Promise<void> {
+    try {
+      for await (const handle of dir.values()) {
+        if (!this.showHidden && handle.name.startsWith('.')) continue;
+        const rel = `${prefix}/${handle.name}`;
+        if (handle.kind === 'directory') {
+          await this.collectDir(handle as FileSystemDirectoryHandle, rel, out, unreadable);
+        } else {
+          await this.collectFile(handle as FileSystemFileHandle, rel, out, unreadable);
         }
       }
+    } catch {
+      // Enumeration can fail after yielding some children. Keep those files.
+      unreadable.push(`${prefix}/`);
     }
   }
 
-  private async uploadFiles(files: UploadFile[]): Promise<void> {
-    if (this.state !== 'streaming' || !files.length) return;
+  private async uploadFiles(files: UploadFile[], ctx = this.remoteContext(), unreadable: string[] = []): Promise<void> {
+    const count = files.length + unreadable.length;
+    if (!ctx || !count || !this.stillCurrent(ctx)) return;
     const id = this.nextId++;
     const totalSize = files.reduce((s, f) => s + f.file.size, 0);
-    const label = files.length === 1 ? files[0]!.rel : tn('n_files', files.length);
+    const label = count === 1 ? files[0]?.rel ?? unreadable[0]! : tn('n_files', count);
     const job: Job = {
       id,
       kind: 'upload',
+      uploadDoneSent: false,
       label,
       status: 'running',
       totalSize,
       doneBytes: 0,
+      skippedBytes: 0,
+      skippedCount: 0,
       fileCount: files.length,
-      currentFile: files[0]!.rel,
+      currentFile: files[0]?.rel ?? '',
       policy: null,
       startMs: nowMs(),
       lastBytes: 0,
       lastSampleMs: nowMs(),
       speedBps: 0,
       files,
+      unreadable,
     };
     this.jobs.unshift(job);
+    for (const name of unreadable) this.log(tl('skipping_unreadable', { name }));
+    if (!files.length) {
+      job.status = 'error';
+      job.error = tl('upload_none_readable', { count });
+      const summary = tl('send_failed', { label, error: job.error });
+      this.log(summary);
+      this.opts.toast(summary);
+      this.renderJobs();
+      return;
+    }
     this.renderJobs();
-    this.log(tl('sending_to', { label, path: this.remotePathValue || tl('home') }));
+    this.log(tl('sending_to', { label, path: ctx.path }));
 
     this.post({
       c: 'ftReceive',
       id,
-      path: this.remotePathValue,
+      path: ctx.path,
       files: files.map((f) => ({
         name: f.rel,
         size: f.file.size,
@@ -1295,35 +1588,45 @@ export class FilePanel {
       for (let i = 0; i < files.length; i++) {
         if (this.jobStopped(job)) return;
         const { rel, file } = files[i]!;
+        job.activeFileNum = i;
         job.currentFile = rel;
         this.renderJobs();
-        this.post({
-          c: 'ftDigest',
-          id,
-          fileNum: i,
-          fileSize: file.size,
-          lastModifiedSec: Math.floor(file.lastModified / 1000),
-        });
         // Wait for the go-ahead: either the peer's direct send_confirm (target
         // absent) or our own decision after its digest (handled in onFtDigest,
         // which resolves this same waiter).
         const confirm = await new Promise<{ skip: boolean; offsetBytes: number } | 'cancelled'>((resolve) => {
-          job.confirmWaiter = resolve;
+          job.confirmWaiter = (answer) => {
+            // A peer error can arrive before the await resumes. Close the
+            // decision window and record a confirmed skip in the same turn.
+            job.confirmWaiter = undefined;
+            if (answer !== 'cancelled' && answer.skip) {
+              job.skippedBytes += file.size;
+              job.skippedCount += 1;
+            }
+            resolve(answer);
+          };
+          this.post({
+            c: 'ftDigest',
+            id,
+            fileNum: i,
+            fileSize: file.size,
+            lastModifiedSec: Math.floor(file.lastModified / 1000),
+          });
         });
-        job.confirmWaiter = undefined;
         if (confirm === 'cancelled' || this.jobStopped(job)) return;
         if (confirm.skip) {
-          job.doneBytes += file.size;
           this.log(tl('skipped_exists_remote', { name: rel }));
           continue;
         }
         let offset = confirm.offsetBytes;
-        job.doneBytes += Math.min(offset, file.size);
+        // The prefix already on the peer counts toward progress, never send speed or sent bytes.
+        if (offset) job.resumedBytes = (job.resumedBytes ?? 0) + Math.min(offset, file.size);
         while (offset < file.size) {
           if (this.jobStopped(job)) return;
           const end = Math.min(offset + FT_BLOCK_SIZE, file.size);
           const buf = new Uint8Array(await file.slice(offset, end).arrayBuffer());
           if (this.jobStopped(job)) return;
+          if (buf.byteLength === 0 || buf.byteLength !== end - offset) throw new Error(tl('incomplete_upload'));
           // The worker acks once its send queue is short: that clocks the upload.
           await new Promise<number>((resolve) => {
             job.sentWaiter = resolve;
@@ -1338,17 +1641,23 @@ export class FilePanel {
         this.post({ c: 'ftBlock', id, fileNum: i, data: new Uint8Array(0), blkId: 0 });
       }
       if (this.jobStopped(job)) return;
+      job.activeFileNum = undefined;
       this.post({ c: 'ftDone', id, fileNum: files.length });
+      job.uploadDoneSent = true;
       // Completion is reported when the peer echoes done (onFtDone).
     } catch (e) {
       if (!this.jobStopped(job)) {
-        job.status = 'error';
-        job.error = (e as Error).message;
-        this.post({ c: 'ftError', id, fileNum: -1, error: job.error ?? 'read failed' });
-        this.log(tl('send_failed', { label: job.label, error: job.error }));
-        this.renderJobs();
+        const fileNum = this.activeUploadIndex(job);
+        const error = (e as Error | null)?.message ?? 'read failed';
+        this.failTransfer(job, fileNum, error);
+        this.post({ c: 'ftError', id, fileNum, error });
       }
     }
+  }
+
+  private activeUploadIndex(job: Job): number {
+    const index = job.activeFileNum ?? -1;
+    return Number.isInteger(index) && index >= 0 && index < job.fileCount ? index : -1;
   }
 
   private uploadFileName(job: Job, fileNum: number): string {
@@ -1356,7 +1665,7 @@ export class FilePanel {
   }
 
   private jobStopped(job: Job): boolean {
-    return job.status === 'done' || job.status === 'cancelled' || job.status === 'error' || this.state !== 'streaming';
+    return job.status === 'done' || job.status === 'partial' || job.status === 'cancelled' || job.status === 'error' || this.state !== 'streaming';
   }
 
   // --- conflicts -------------------------------------------------------------
@@ -1364,7 +1673,7 @@ export class FilePanel {
   private async resolveConflict(
     job: Job,
     name: string,
-    ev: Extract<SessionEvent, { t: 'ftDigest' }>,
+    ev: ConflictInfo,
   ): Promise<'overwrite' | 'skip' | 'cancel'> {
     if (job.policy === 'overwrite') return 'overwrite';
     if (job.policy === 'skip') return 'skip';
@@ -1399,7 +1708,10 @@ export class FilePanel {
           <button type="button" class="rd-ft-dlg-btn rd-ft-dlg-danger" data-act="cancel">${htl('cancel_transfer')}</button>
         </div>
       </div>`;
+    let answered = false;
     const finish = (action: ConflictDecision['action']): void => {
+      if (answered) return;
+      answered = true;
       const applyAll = (d.querySelector('#rd-ft-dlg-applyall') as HTMLInputElement | null)?.checked ?? false;
       d.hidden = true;
       d.innerHTML = '';
@@ -1416,7 +1728,28 @@ export class FilePanel {
 
   // --- small dialogs ---------------------------------------------------------
 
+  private claimDialog(cb: (ok: boolean) => void): ((ok: boolean) => void) | undefined {
+    if (this.conflictOpen) return;
+    this.conflictOpen = true;
+    const finish = (ok: boolean): void => {
+      if (this.finishDialog !== finish) return;
+      this.finishDialog = undefined;
+      this.el.dialog.hidden = true;
+      this.el.dialog.innerHTML = '';
+      this.conflictOpen = false;
+      try {
+        cb(ok);
+      } finally {
+        this.pumpConflicts();
+      }
+    };
+    this.finishDialog = finish;
+    return finish;
+  }
+
   private promptDialog(title: string, placeholder: string, initial: string, cb: (v: string | null) => void): void {
+    const finish = this.claimDialog((ok) => cb(ok ? input.value.trim() : null));
+    if (!finish) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `
@@ -1432,12 +1765,6 @@ export class FilePanel {
     const input = q<HTMLInputElement>(d, '#rd-ft-dlg-input');
     input.focus();
     input.select();
-    const finish = (ok: boolean): void => {
-      const v = ok ? input.value.trim() : null;
-      d.hidden = true;
-      d.innerHTML = '';
-      cb(v);
-    };
     d.querySelector('[data-act="ok"]')!.addEventListener('click', () => finish(true));
     d.querySelector('[data-act="no"]')!.addEventListener('click', () => finish(false));
     input.addEventListener('keydown', (e) => {
@@ -1447,6 +1774,8 @@ export class FilePanel {
   }
 
   private confirmDialog(text: string, cb: () => void): void {
+    const finish = this.claimDialog((ok) => { if (ok) cb(); });
+    if (!finish) return;
     const d = this.el.dialog;
     d.hidden = false;
     d.innerHTML = `
@@ -1458,11 +1787,6 @@ export class FilePanel {
           <button type="button" class="rd-ft-dlg-btn" data-act="no">${htl('cancel')}</button>
         </div>
       </div>`;
-    const finish = (ok: boolean): void => {
-      d.hidden = true;
-      d.innerHTML = '';
-      if (ok) cb();
-    };
     d.querySelector('[data-act="ok"]')!.addEventListener('click', () => finish(true));
     d.querySelector('[data-act="no"]')!.addEventListener('click', () => finish(false));
   }
@@ -1475,17 +1799,23 @@ export class FilePanel {
 
   private completionText(job: Job): string {
     const size = formatBytes(job.doneBytes);
-    return job.skippedCount
-      ? tl('completed_skipped', { size, count: job.skippedCount, skipped: formatBytes(job.skippedBytes ?? 0) })
-      : tl('completed_size', { size });
+    const count = job.skippedCount;
+    const skipped = formatBytes(job.skippedBytes);
+    if (count && job.kind === 'upload') {
+      const summary = count === job.fileCount
+        ? tn('upload_skipped_all', count, { skipped })
+        : tl('upload_skipped_some', { size, count, skipped });
+      const unreadable = job.unreadable?.length;
+      return unreadable ? tl('upload_with_unreadable', { summary, count: unreadable }) : summary;
+    }
+    if (job.unreadable?.length) return tl('upload_partial', { count: job.unreadable.length });
+    return count ? tl('completed_skipped', { size, count, skipped }) : tl('completed_size', { size });
   }
 
   private cancelJob(job: Job): void {
     if (this.jobStopped(job)) return;
     job.status = 'cancelled';
     this.post({ c: 'ftCancel', id: job.id });
-    job.confirmWaiter?.('cancelled');
-    job.sentWaiter?.(0);
     this.abortTransfer(job);
     this.log(tl('transfer_cancelled', { label: job.label }));
     this.renderJobs();
@@ -1516,24 +1846,31 @@ export class FilePanel {
     }
     wrap.innerHTML = this.jobs
       .map((j) => {
-        const pct = j.totalSize > 0 ? Math.min(100, Math.round(((j.doneBytes + (j.skippedBytes ?? 0)) / j.totalSize) * 100)) : j.status === 'done' ? 100 : 0;
+        const finished = j.status === 'done' || j.status === 'partial';
+        const processed = j.doneBytes + j.skippedBytes + (j.resumedBytes ?? 0);
+        const pct = j.totalSize > 0 ? Math.min(100, Math.round((processed / j.totalSize) * 100)) : finished ? 100 : 0;
         const dirIcon = j.kind === 'download' ? iconHtml('sendLeft') : iconHtml('sendRight');
         const status =
           j.status === 'running' || j.status === 'starting'
             ? tl('bytes_of', { done: formatBytes(j.doneBytes), total: j.totalSize ? formatBytes(j.totalSize) : '?' }) +
               (j.speedBps > 0 ? ` · ${formatBytes(j.speedBps)}/s` : '')
-            : j.status === 'done'
+            : finished
               ? this.completionText(j)
               : j.status === 'cancelled'
                 ? tl('cancelled')
                 : tl('failed_error', { error: j.error ?? tl('unknown_error') });
         const cancellable = j.status === 'running' || j.status === 'starting';
+        const details = !cancellable && j.unreadable?.length
+          ? `<details class="rd-ft-skips"><summary>${htl('upload_skipped_paths', { count: j.unreadable.length })}</summary>
+               <ul>${j.unreadable.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul></details>`
+          : '';
         return `<div class="rd-ft-job rd-ft-job-${j.status}">
           <span class="rd-ft-job-dir">${dirIcon}</span>
           <div class="rd-ft-job-main">
             <div class="rd-ft-job-top"><span class="rd-ft-job-name">${escapeHtml(j.label)}</span>
               <span class="rd-ft-job-status">${escapeHtml(status)}</span></div>
             <div class="rd-ft-bar"><div class="rd-ft-bar-fill" style="width:${pct}%"></div></div>
+            ${details}
           </div>
           ${cancellable ? `<button type="button" class="rd-btn rd-ft-job-cancel" data-job="${j.id}" title="${htl('cancel')}">${iconHtml('close')}</button>` : ''}
         </div>`;
@@ -1557,7 +1894,10 @@ export class FilePanel {
   }
 
   private updateButtons(): void {
-    const connected = this.state === 'streaming';
+    const connected = !!this.remoteContext();
+    this.el.btnNew.disabled = this.el.btnPickSend.disabled = !connected;
+    this.el.btnRename.disabled = !connected || this.remoteSel.size !== 1;
+    this.el.btnDelete.disabled = !connected || this.remoteSel.size === 0;
     this.el.btnSend.disabled = !connected || this.localSel.size === 0;
     this.el.btnRecv.disabled = !connected || this.remoteSel.size === 0;
   }

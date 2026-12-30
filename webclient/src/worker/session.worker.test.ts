@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { setCatalog } from '../i18n';
+import * as compression from '../input/clipboard-cursor';
 import type {
   SessionConfig,
   SessionState,
@@ -228,6 +229,7 @@ interface Rig {
 }
 
 function makeRig(opts?: {
+  forward?: (emit: (data: Uint8Array, key: boolean) => void) => void;
   openWs?: (url: string) => Promise<Transport>;
   cursorToPng?: (c: CursorData) => Promise<{ pngDataUrl: string; hotx: number; hoty: number }>;
   decodeClipboard?: (c: Clipboard) => string | null;
@@ -266,6 +268,10 @@ function makeRig(opts?: {
       const s = new FakeSession(sinks);
       sessions.push(s);
       return s;
+    },
+    createForwardingVideoPipeline: (emit, refresh) => {
+      opts?.forward?.(emit);
+      return new FakeVideo(refresh, () => {});
     },
     createVideoPipeline: (_canvas, onAck, onNeedRefresh, onStats) => {
       const v = new FakeVideo(onNeedRefresh, onStats);
@@ -313,6 +319,57 @@ async function connectWithRelay(rig: Rig): Promise<void> {
 }
 
 describe('connect flow', () => {
+  it.each([
+    { count: 1, failed: 0, fast: false }, { count: 2, failed: 1, fast: false },
+    { count: 3, failed: 1, fast: true }, { count: 4, failed: 2, fast: false },
+  ])('reserves fast pairing for a usable alternative %o', async ({ count, failed, fast }) => {
+    vi.useFakeTimers();
+    try {
+      const rig = makeRig();
+      const relayCandidates = Array.from({ length: count }, (_, i) => ({
+        uid: String(i), relay_server: 'edge' + i + '.test', ws_url: 'wss://edge' + i + '.test',
+      }));
+      const excludedRelays = relayCandidates.slice(0, failed).map(row => row.uid);
+      rig.host.handle({ c: 'connectFile', config: { ...CONFIG, relayCandidates, excludedRelays } });
+      await vi.advanceTimersByTimeAsync(0);
+      const node = relayCandidates[failed]!;
+      rig.session().sinks.openRelay(node.relay_server, node.ws_url);
+      await vi.advanceTimersByTimeAsync(5501);
+      expect(rig.transports[1]!.closed).toBe(fast);
+      rig.host.handle({ c: 'disconnect' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('transfers each MSE frame and terminal slice without detaching sibling views', async () => {
+    vi.stubGlobal('MediaSource', { isTypeSupported: () => true });
+    vi.stubGlobal('VideoDecoder', undefined);
+    try {
+      let emit!: (data: Uint8Array, key: boolean) => void;
+      const rig = makeRig({ forward: sink => { emit = sink; } });
+      await connect(rig);
+      const packet = Uint8Array.of(1, 2, 3, 4, 5, 6);
+      const transferLast = (expected: number[]) => {
+        const transfer = rig.transfers.at(-1)!;
+        expect(transfer).toHaveLength(1);
+        const event = structuredClone(rig.posts.at(-1)!, { transfer }) as { data: Uint8Array };
+        expect(Array.from(event.data)).toEqual(expected);
+        expect(event.data.buffer.byteLength).toBe(expected.length);
+        expect(packet.byteLength).toBe(6);
+      };
+      emit(packet.subarray(0, 2), true);
+      transferLast([1, 2]);
+      emit(packet.subarray(2, 4), false);
+      transferLast([3, 4]);
+      rig.session().sinks.emit({ t: 'terminalData', terminalId: 1, data: packet.subarray(4), compressed: false });
+      transferLast([5, 6]);
+      rig.host.handle({ c: 'disconnect' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uses the file channel catalog for both the timeout and its connection stage', async () => {
     vi.useFakeTimers();
     try {
@@ -622,6 +679,26 @@ describe('cursor and clipboard plumbing', () => {
     const before = rig.posts.length;
     rig.session().sinks.onClipboard!({ compress: false } as Clipboard);
     expect(rig.posts.length).toBe(before);
+  });
+
+  it('limits decompression of each file block before forwarding it', async () => {
+    const rig = makeRig();
+    await connect(rig);
+    const data = new Uint8Array([1]);
+    const decode = vi.spyOn(compression, 'zstdDecode').mockImplementation(() => { throw new Error('oversized'); });
+    try {
+      rig.session().sinks.onFileResponse!({
+        union: { $case: 'block', block: { id: 2, file_num: 0, data, compressed: true, blk_id: 0 } },
+      });
+      expect(decode).toHaveBeenCalledWith(data, 4 * 1024 * 1024);
+      expect(rig.posts.at(-1)).toMatchObject({ t: 'ftError', id: 2, fileNum: 0, source: 'local-decompression' });
+      rig.host.handle({ c: 'ftCancel', id: 2 });
+      expect(rig.session().calls.filter(([name]) => name === 'sendFileAction')).toEqual([
+        ['sendFileAction', { $case: 'cancel', cancel: { id: 2 } }],
+      ]);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('survives a decodeClipboard throw', async () => {

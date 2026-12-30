@@ -8,6 +8,7 @@ use App\Models\ClientToken;
 use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\LoginLog;
+use App\Models\PasswordReset;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\UserGroup;
@@ -394,4 +395,25 @@ it('carries over unexpired client session tokens and drops expired ones', functi
     // ...while expired and orphaned (unknown user) tokens are dropped.
     expect(ClientToken::where('token', 'dead-token-xyz')->exists())->toBeFalse()
         ->and(ClientToken::where('token', 'orphan-token')->exists())->toBeFalse();
+});
+
+it('retires recovery links with an imported mailbox change only when the transaction commits', function () {
+    $db = makeLejianwenDb();
+    $alice = User::factory()->create(['username' => 'alice', 'email' => 'before@example.com']);
+    [, $plain] = PasswordReset::issue($alice);
+    $this->artisan('idesk:import-lejianwen', ['path' => $db, '--dry-run' => true])->assertSuccessful();
+    expect($alice->fresh()->email)->toBe('before@example.com')
+        ->and(PasswordReset::findValid($plain))->not->toBeNull();
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    expect($alice->fresh()->email)->toBe('alice@example.com')
+        ->and(PasswordReset::where('user_id', $alice->id)->count())->toBe(0);
+});
+
+it('imports a legacy account without taking another account email by case', function () {
+    $db = makeLejianwenDb(function (PDO $pdo) {
+        $pdo->exec("UPDATE users SET email = 'ALICE@example.com' WHERE username = 'bob'");
+    });
+    $this->artisan('idesk:import-lejianwen', ['path' => $db])->assertSuccessful();
+    expect(User::where('username', 'alice')->sole()->email)->toBe('alice@example.com')
+        ->and(User::where('username', 'bob')->sole()->email)->toBeNull();
 });

@@ -71,6 +71,7 @@ it('enrolls a user through the wizard (happy path)', function () {
         ->and($user->recoveryCodes()->count())->toBe(10);
 
     // Recovery codes surfaced once, correct format, and session scrubbed.
+    $component->assertSeeHtml('URL.revokeObjectURL(a.href)');
     expect($component->get('recoveryCodes'))->toHaveCount(10);
     expect($component->get('recoveryCodes')[0])->toMatch('/^[A-Z0-9]{5}-[A-Z0-9]{5}$/');
     expect(session('2fa_setup_secret'))->toBeNull();
@@ -425,5 +426,19 @@ it('caps wrong 2FA codes per account whatever the address', function () {
 
     Carbon::setTestNow(now()->addMinutes(16));
     $this->post('/login', ['username' => $user->username, 'password' => 'secret-password']);
+    $this->post('/login/2fa', ['code' => totpFor($secret)])->assertRedirect(route('overview'));
+});
+
+it('does not spend or accept a TOTP during concurrent code validation', function () {
+    [$user, $secret] = enableTwoFactor(User::factory()->create(['password' => Hash::make('secret-password')]));
+    $this->post('/login', ['username' => $user->username, 'password' => 'secret-password']);
+    $lock = \Illuminate\Support\Facades\Cache::lock('check:code-user:'.$user->id, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->post('/login/2fa', ['code' => totpFor($secret)])->assertSessionHasErrors('code');
+        $this->assertGuest();
+    } finally {
+        $lock->release();
+    }
     $this->post('/login/2fa', ['code' => totpFor($secret)])->assertRedirect(route('overview'));
 });

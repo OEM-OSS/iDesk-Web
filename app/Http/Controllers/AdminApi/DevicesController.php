@@ -207,10 +207,11 @@ class DevicesController extends AdminApiController
         }
 
         return DB::transaction(function () use ($actor, $device, $changes, $operation, $request) {
+            $to = $changes['user_id'] ?? null;
+            $eligible = $to === null || DeviceOwnership::eligible($to);
             $current = Device::query()->visibleTo($actor)->lockForUpdate()->findOrFail($device->id);
             $from = $current->user_id === null ? null : (int) $current->user_id;
             if (array_key_exists('user_id', $changes)) {
-                $to = $changes['user_id'];
                 $expected = $request->has('expected_user_id')
                     ? ($request->filled('expected_user_id') ? (int) $request->input('expected_user_id') : null)
                     : ($device->user_id === null ? null : (int) $device->user_id);
@@ -220,7 +221,7 @@ class DevicesController extends AdminApiController
                 if ($from !== $to && ! $actor->is_admin) {
                     return $this->fail('Only an administrator can change the owner.', 403);
                 }
-                if ($from !== $to && $to !== null && ! DeviceOwnership::eligible($to)) {
+                if ($from !== $to && ! $eligible) {
                     return $this->fail('The new owner must be active.', 422);
                 }
             }

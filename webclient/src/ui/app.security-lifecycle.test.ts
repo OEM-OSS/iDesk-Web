@@ -110,6 +110,22 @@ describe('RdApp security lifecycle', () => {
     expect(app.worker.postMessage).toHaveBeenCalledWith({ c: 'chat', text: 'still allowed' });
   });
 
+  it('disarms the remote lock before entering view-only mode', () => {
+    const app = Object.create(RdApp.prototype) as any;
+    app.viewOnly = false;
+    app.lockAfterSessionEnd = true;
+    app.el = { btnViewOnly: { setAttribute: vi.fn(), classList: { toggle: vi.fn() } } };
+    app.xkeys = { clearLatches: vi.fn() };
+    app.setLatches = app.syncFileAccess = app.toast = vi.fn();
+    app.worker = { postMessage: vi.fn(() => expect(app.viewOnly).toBe(false)) };
+    app.toggleViewOnly();
+    expect(app.viewOnly).toBe(true);
+    expect(app.lockAfterSessionEnd).toBe(false);
+    expect(app.worker.postMessage).toHaveBeenCalledWith({ c: 'lockAfterSessionEnd', on: false });
+    app.toggleViewOnly();
+    expect(app.worker.postMessage).toHaveBeenCalledOnce();
+  });
+
   it('labels lock-after-disconnect as an unacknowledged best-effort request', () => {
     const app = Object.create(RdApp.prototype) as any;
     app.lockAfterSessionEnd = false;
@@ -187,6 +203,7 @@ describe('RdApp security lifecycle', () => {
 
   it('compensates intrusive remote state during normal teardown', () => {
     const app = Object.create(RdApp.prototype) as any;
+    app.lockAfterSessionEnd = true;
     const worker = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: vi.fn(), onerror: vi.fn() };
     app.worker = worker;
     app.blockInputOn = true;

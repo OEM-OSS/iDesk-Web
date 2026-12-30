@@ -56,8 +56,12 @@ final class DeviceOwnership
     public static function deleteUser(User $user, User $actor, string $source): void
     {
         DB::transaction(function () use ($user, $actor, $source) {
-            $target = User::query()->lockForUpdate()->findOrFail($user->id);
+            $locked = User::lockForAdministration($actor, [$user->id]);
+            $actor = $locked->get($actor->id);
+            $target = $locked->get($user->id);
+            abort_unless($target, 404);
             abort_if($target->is($actor) || (! $actor->is_admin && ($target->is_admin || $target->role_id !== null)), 403);
+            $target->ensureAdminRemains($locked);
             $owned = Device::withTrashed()->where('user_id', $target->id);
             if (! $actor->is_admin) {
                 $permitted = Device::withTrashed()->visibleWithTrashed($actor)->select('id');

@@ -12,6 +12,7 @@ return [
     'alarm_type_8' => '终端登录并发',
     'alarm_type_9' => '会话越权',
     'audit_action_account_password' => '密码已更改',
+    'audit_action_account_password_reset' => '重置密码',
     'audit_action_account_update' => '个人资料已更新',
     'audit_action_address_book_create' => '地址簿已创建',
     'audit_action_address_book_delete' => '地址簿已删除',

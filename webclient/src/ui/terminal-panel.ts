@@ -8,7 +8,7 @@ import { disconnectIndependentWorker } from './advanced-worker-lifecycle';
 import { htl, tl, tn } from '../i18n';
 import { ModifierLatches, XKEY_PAGES, charToKey, type Mod, type PhysKey, type XKey } from '../input/extra-keys';
 import { SoftKeyboardInput, sinkAttributes, type SoftKeyAction } from '../input/soft-keyboard';
-import { escapeHtml, iconHtml, peerStorageKey } from './common';
+import { escapeHtml, iconHtml, peerStorageKey, type StorageIdentity } from './common';
 import { isRtcEvent, webRtcFor, type WorkerRtc } from './webrtc-host';
 import { withTicket, type PageTickets } from './page-tickets';
 
@@ -118,6 +118,7 @@ type TerminalPanelDeps = {
   root: HTMLElement;
   workerUrl: string;
   tickets?: PageTickets;
+  storageIdentity?: StorageIdentity;
   getConfig(): SessionConfig | null;
   toast(message: string): void;
   page?: TerminalPageHooks;
@@ -322,7 +323,7 @@ export class TerminalPanel {
       return;
     }
     const forceRelay = this.deps.page ? this.deps.page.forceRelay() : (this.forceRelay?.checked ?? false);
-    this.serviceStorageKey = peerStorageKey('terminal', config, config.peerId);
+    this.serviceStorageKey = peerStorageKey('terminal', this.deps.storageIdentity, config.peerId);
     const persistent = this.deps.page ? this.deps.page.persistent() : (this.persistent?.checked ?? false);
     this.persistentWanted = persistent;
     this.peerUnsupported = false;

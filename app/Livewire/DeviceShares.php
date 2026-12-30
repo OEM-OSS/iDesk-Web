@@ -7,8 +7,10 @@ use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\DeviceShare;
 use App\Models\Strategy;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -21,7 +23,11 @@ class DeviceShares extends Component
 {
     use AuthorizesConsole, WithPagination;
 
+    #[Locked]
     public int $deviceId;
+
+    #[Locked]
+    public string $deviceIdentity;
 
     public bool $creating = false;
 
@@ -32,13 +38,17 @@ class DeviceShares extends Component
     public int $maxViewers = 1;
 
     /** The link just created, shown once. Never stored anywhere else. */
-    public ?string $newLink = null;
+    private ?string $newLink = null;
+
+    public function boot(): void
+    {
+        $this->authorizeConsole('device', 'r');
+    }
 
     public function mount(int $deviceId): void
     {
-        $this->authorizeConsole('device', 'r');
         $this->deviceId = $deviceId;
-        $this->device();
+        $this->deviceIdentity = hash('sha256', (string) $this->device()->uuid);
         $this->resetForm();
         if (request()->boolean('share') && $this->consoleAllows('device', 'rw')) {
             $this->creating = true;
@@ -82,20 +92,26 @@ class DeviceShares extends Component
             'maxViewers' => ['required', 'integer', 'min:1', 'max:'.DeviceShare::MAX_VIEWERS],
         ]);
 
-        $device = $this->device();
-        $token = DeviceShare::newToken();
-        $share = DeviceShare::create([
-            'device_id' => $device->id,
-            'user_id' => auth()->id(),
-            'label' => trim($this->label),
-            'token_hash' => $token['hash'],
-            'max_viewers' => $this->maxViewers,
-            'expires_at' => now()->addMinutes(DeviceShare::DURATIONS[$this->duration]),
-        ]);
+        $plain = DB::transaction(function (): string {
+            $actor = $this->lockConsoleIssuer('device');
+            $device = Device::query()->visibleTo($actor)->lockForUpdate()->find($this->deviceId);
+            abort_unless($device && ! $device->trashed()
+                && hash_equals($this->deviceIdentity, hash('sha256', (string) $device->uuid)), 403);
 
-        ConsoleAudit::record('device.share.create', 'Created share link "'.$share->label.'" for device '.$device->rustdesk_id.' (up to '.$this->maxViewers.' at a time, '.$this->duration.')', 'device', $device->rustdesk_id);
+            $token = DeviceShare::newToken();
+            $share = DeviceShare::create([
+                'device_id' => $device->id,
+                'user_id' => $actor->id,
+                'label' => trim($this->label),
+                'token_hash' => $token['hash'],
+                'max_viewers' => $this->maxViewers,
+                'expires_at' => now()->addMinutes(DeviceShare::DURATIONS[$this->duration]),
+            ]);
+            ConsoleAudit::record('device.share.create', 'Created share link "'.$share->label.'" for device '.$device->rustdesk_id.' (up to '.$this->maxViewers.' at a time, '.$this->duration.')', 'device', $device->rustdesk_id, $actor);
 
-        $this->newLink = route('share.show').'#'.$token['token'];
+            return $token['token'];
+        }, 3);
+        $this->newLink = route('share.show').'#'.$plain;
         $this->resetPage('deviceSharesPage');
         $this->resetForm();
         $this->creating = false;
@@ -147,6 +163,7 @@ class DeviceShares extends Component
             ->paginate(20, pageName: 'deviceSharesPage');
 
         return view('livewire.device-shares', [
+            'newLink' => $this->newLink,
             'shares' => $shares,
             'passwordOnly' => $this->passwordOnly($device),
             'canManage' => $this->consoleAllows('device', 'rw') && ! $device->trashed(),

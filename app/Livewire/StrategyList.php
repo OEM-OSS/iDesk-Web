@@ -39,6 +39,7 @@ class StrategyList extends Component
     use AuthorizesConsole;
 
     /** Editor state: null = closed, 0 = creating, >0 = editing that strategy. */
+    #[Locked]
     public ?int $editingId = null;
 
     public string $formName = '';
@@ -62,6 +63,7 @@ class StrategyList extends Component
 
     public string $revisionNote = '';
 
+    #[Locked]
     public ?int $historyStrategyId = null;
 
     public ?int $compareFromRevisionId = null;
@@ -92,11 +94,13 @@ class StrategyList extends Component
     public ?int $restoreRevisionId = null;
 
     /** Compliance drill-down state: strategy id, or null when closed. */
+    #[Locked]
     public ?int $complianceStrategyId = null;
 
     public string $complianceState = 'all';
 
     /** Assignment editor state: strategy id, or null when closed. */
+    #[Locked]
     public ?int $assigningId = null;
 
     public string $assignTab = 'devices';
@@ -284,8 +288,20 @@ class StrategyList extends Component
         $this->formName = mb_substr($name, 0, 255);
     }
 
+    private function authorizePolicy(?Strategy $strategy): void
+    {
+        if (auth()->user()?->is_admin || ! $strategy?->exists) {
+            return;
+        }
+
+        abort_if($strategy->is_default || ! empty($strategy->optionMap()['id-whitelist-groups']), 403);
+        // Count the assignments themselves, including devices in the recycle bin.
+        abort_if(array_sum($strategy->assignmentCounts()) > 0, 403);
+    }
+
     private function fillForm(Strategy $strategy): void
     {
+        $this->authorizePolicy($strategy);
         $this->resetForm();
         $this->editingId = $strategy->id;
         $this->formName = $strategy->name;
@@ -314,6 +330,9 @@ class StrategyList extends Component
         }
         if (! in_array($key, ['id-whitelist-groups', 'options.id-whitelist-groups'], true)) {
             return (string) $value;
+        }
+        if (! auth()->user()?->is_admin) {
+            return __('messages.section_admin_only');
         }
         $ids = array_map('intval', $this->groupIdsFrom((string) $value));
         $names = DeviceGroup::query()->whereIn('id', $ids)->pluck('name', 'id');
@@ -347,6 +366,8 @@ class StrategyList extends Component
             'revisionNote' => ['nullable', 'string', 'max:500'],
         ], [], ['formName' => 'name', 'formNote' => 'note']);
 
+        abort_if(! auth()->user()?->is_admin && ($this->formIsDefault || $this->formIdWhitelistGroups !== []
+            || ($this->formOptions['id-whitelist-groups'] ?? '') !== ''), 403);
         $options = $this->validatedOptions();
         if ($this->getErrorBag()->isNotEmpty()) {
             return;
@@ -366,7 +387,10 @@ class StrategyList extends Component
             'restore_revision_id' => $this->restoreRevisionId,
         ];
         $strategy = $this->editingId ? Strategy::findOrFail($this->editingId) : null;
-        $this->impactPreview = StrategyImpact::preview($strategy, $this->previewSnapshot);
+        $this->authorizePolicy($strategy);
+        $this->impactPreview = StrategyImpact::preview(
+            $strategy, $this->previewSnapshot, includeSample: (bool) auth()->user()?->is_admin,
+        );
         $this->previewFingerprint = $this->impactPreview['fingerprint'];
         $this->previewTargetId = $this->editingId ?: 0;
         $this->previewing = true;
@@ -383,11 +407,14 @@ class StrategyList extends Component
         }
 
         $snapshot = $this->previewSnapshot;
+        abort_if(! auth()->user()?->is_admin && ($snapshot['is_default']
+            || isset($snapshot['options']['id-whitelist-groups'])), 403);
         $target = $this->previewTargetId > 0 ? Strategy::findOrFail($this->previewTargetId) : null;
         // Recheck immediately before the short write transaction. Do not hold
         // strategy row locks during the fleet scan: on MySQL/MariaDB that would
         // block registrations and approvals behind an operator's confirmation.
-        $currentImpact = StrategyImpact::preview($target, $snapshot);
+        $this->authorizePolicy($target);
+        $currentImpact = StrategyImpact::preview($target, $snapshot, includeSample: false);
         if (! hash_equals($this->previewFingerprint, $currentImpact['fingerprint'])) {
             $this->addError('preview', __('messages.strategy_changed'));
 
@@ -402,7 +429,11 @@ class StrategyList extends Component
             }
             $strategy = $target;
             $name = $strategy->name;
-            $strategy->delete();
+            DB::transaction(function () use ($strategy) {
+                $locked = Strategy::query()->lockForUpdate()->findOrFail($strategy->id);
+                $this->authorizePolicy($locked);
+                $locked->delete();
+            });
             ConsoleAudit::record('strategy.delete', 'Deleted strategy '.$name, 'strategy', $name);
             $this->closeModal();
 
@@ -417,6 +448,7 @@ class StrategyList extends Component
             $strategy = $targetId > 0
                 ? Strategy::query()->lockForUpdate()->findOrFail($targetId)
                 : new Strategy;
+            $this->authorizePolicy($strategy);
             $displacedDefault = $snapshot['is_default']
                 ? Strategy::query()->whereKeyNot($strategy->id ?: 0)->where('is_default', true)->lockForUpdate()->first()
                 : null;
@@ -490,6 +522,7 @@ class StrategyList extends Component
         $strategy = DB::transaction(function () use ($id): Strategy {
             Strategy::query()->orderBy('id')->lockForUpdate()->get(['id']);
             $strategy = Strategy::query()->lockForUpdate()->findOrFail($id);
+            $this->authorizePolicy($strategy);
             $strategy->update(['enabled' => ! $strategy->enabled]);
             $revision = StrategyRevision::capture($strategy, auth()->id(), 'Toggled enabled state');
             $strategy->forceFill(['active_revision_id' => $revision->id])->saveQuietly();
@@ -617,6 +650,7 @@ class StrategyList extends Component
     public function openAssign(int $id): void
     {
         $this->authorizeConsole('strategy', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $strategy = Strategy::findOrFail($id);
 
@@ -639,6 +673,7 @@ class StrategyList extends Component
     public function saveAssign(): void
     {
         $this->authorizeConsole('strategy', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $strategy = Strategy::findOrFail($this->assigningId);
 
@@ -832,11 +867,11 @@ class StrategyList extends Component
 
         return view('livewire.strategy-list', [
             'strategies' => $strategies,
-            'whitelistGroups' => $this->editingId !== null
+            'whitelistGroups' => $isAdmin && $this->editingId !== null
                 ? DeviceGroup::query()->withCount('devices')->orderBy('name')->get(['id', 'name'])
                 : collect(),
             'catalog' => self::catalog(),
-            'assigning' => $this->assigningId ? $strategies->firstWhere('id', $this->assigningId) : null,
+            'assigning' => $isAdmin && $this->assigningId ? $strategies->firstWhere('id', $this->assigningId) : null,
             'isAdmin' => $isAdmin,
             'complianceStrategy' => $complianceStrategy,
             'complianceSummary' => $complianceSummary,
@@ -861,7 +896,7 @@ class StrategyList extends Component
     {
         $empty = ['assignDevices' => collect(), 'assignUsers' => collect(), 'assignGroups' => collect(), 'assignTaken' => []];
 
-        if ($this->assigningId === null) {
+        if (! auth()->user()?->is_admin || $this->assigningId === null) {
             return $empty;
         }
 

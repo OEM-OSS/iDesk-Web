@@ -16,6 +16,7 @@ use App\Services\DeviceEnrollment;
 use App\Services\DuplicateDevices;
 use App\Support\Csv;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -88,8 +89,10 @@ class DeviceList extends Component
      * before it was sortable, so an existing install looks unchanged until
      * someone picks a column.
      */
+    #[Locked]
     public string $sortField = 'last_seen';
 
+    #[Locked]
     public string $sortDirection = 'desc';
 
     /**
@@ -147,10 +150,13 @@ class DeviceList extends Component
      * still decided entirely by Device::scopeVisibleTo — a role never widens
      * the fleet, so device:rw with no device-group grant lists nothing.
      */
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('device', 'r');
+    }
 
+    public function mount(): void
+    {
         // Outcome of a delete made on the device detail page, which lands here.
         $this->bulkResult = (string) session('devices.result', '');
 
@@ -162,11 +168,9 @@ class DeviceList extends Component
         // A saved sort that is no longer allowed — a removed key, or owner
         // sorting on a user who has since lost admin — falls back to the
         // default rather than erroring or leaking an ordering they cannot pick.
-        $savedSort = (string) (auth()->user()?->devices_sort ?? '');
-        if ($this->canSortBy($savedSort)) {
-            $this->sortField = $savedSort;
-            $this->sortDirection = auth()->user()?->devices_sort_direction === 'desc' ? 'desc' : 'asc';
-        }
+        $this->sortField = (string) auth()->user()?->devices_sort;
+        $this->sortDirection = (string) auth()->user()?->devices_sort_direction;
+        $this->normalizeSort();
     }
 
     /** Pick a column, or reverse it when it is already the active one. */
@@ -213,6 +217,14 @@ class DeviceList extends Component
     {
         return isset(self::SORTABLE[$field])
             && (! in_array($field, self::ADMIN_COLUMNS, true) || (bool) auth()->user()?->is_admin);
+    }
+
+    private function normalizeSort(): void
+    {
+        if (! $this->canSortBy($this->sortField) || ! in_array($this->sortDirection, ['asc', 'desc'], true)) {
+            $this->sortField = 'last_seen';
+            $this->sortDirection = 'desc';
+        }
     }
 
     /** Persist the column selection so it survives sign-out (issue #16). */
@@ -660,6 +672,9 @@ class DeviceList extends Component
     public function render()
     {
         $user = auth()->user();
+        // A signed snapshot may predate a role change. The mobile button
+        // interpolates the selected key into its Livewire action.
+        $this->normalizeSort();
         // Actions earlier in this request may have deleted a twin.
         $this->duplicates = null;
 
@@ -755,10 +770,10 @@ class DeviceList extends Component
      */
     private function applySort($query)
     {
-        // Re-validated rather than trusted: the properties are public, so a
-        // crafted Livewire payload can set them to anything.
-        $field = $this->canSortBy($this->sortField) ? $this->sortField : 'last_seen';
-        $direction = $this->sortDirection === 'asc' ? 'asc' : 'desc';
+        // Exports also build the query before rendering.
+        $this->normalizeSort();
+        $field = $this->sortField;
+        $direction = $this->sortDirection;
 
         if ($field === 'status') {
             // Presence is derived, not stored, so it sorts by the same window

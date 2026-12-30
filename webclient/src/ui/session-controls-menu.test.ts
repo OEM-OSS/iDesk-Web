@@ -140,6 +140,7 @@ describe('Lock remote screen', () => {
 
   it('is hidden in a View only session', () => {
     expect(buildSecurityControlMenu(input({ viewOnly: true })).map((i) => i.id)).not.toContain('lockScreen');
+    expect(buildSecurityControlMenu(input({ viewOnly: true, privacyModeOn: true, blockInputOn: true }))).toEqual([]);
   });
 
   it('is hidden without keyboard permission', () => {

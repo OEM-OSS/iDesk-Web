@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'last_admin' => 'Keep at least one active, approved super-admin.',
+    'edit_conflict' => 'This account changed while you were editing it. Refresh and reopen the form.',
     'staff_changes' => 'Handover and offboarding',
     'staff_target' => 'Review access for :user',
     'staff_successor' => 'New owner',

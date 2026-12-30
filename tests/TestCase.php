@@ -4,11 +4,24 @@ namespace Tests;
 
 use App\Contracts\IdServerConsole;
 use App\Contracts\RelayConsole;
+use App\Models\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
+    /** Only a simulated sign-in needs the marker normally set by the web Login event. */
+    public function actingAs(Authenticatable $user, $guard = null): static
+    {
+        parent::actingAs($user, $guard);
+        if ($user instanceof User && ($guard ?? config('auth.defaults.guard')) === 'web') {
+            $this->withSession([User::BROWSER_SESSION => $user->browser_session_version]);
+        }
+
+        return $this;
+    }
+
     /**
      * A test must never talk to a real hbbs or hbbr listening on this machine:
      * both consoles are down unless the test binds a fake.

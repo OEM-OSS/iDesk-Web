@@ -108,12 +108,8 @@ class AddressBookController extends Controller
         }
 
         $id = trim(DeviceId::fromInput($request->input('id')));
-        if ($id === '' || strlen($id) > 255) {
+        if ($id === '' || strlen($id) > 255 || preg_match('/[\x00-\x1F\x7F\x{2028}\x{2029}]/u', $id) !== 0) {
             return response()->json(['error' => 'id is required']);
-        }
-
-        if ($book->entries()->where('rustdesk_id', $id)->exists()) {
-            return response()->json(['error' => 'Peer already exists']);
         }
 
         // The client's group tab has no alias to send (its PeerPayload never
@@ -133,19 +129,23 @@ class AddressBookController extends Controller
             $book->assertCredentialManager($request->user());
             $request->validate(['password' => ['string', 'max:255']]);
         }
-        $book->entries()->create([
-            'rustdesk_id' => $id,
-            'alias' => $alias,
-            'note' => AddressBookEntry::cleanNote($request->input('note', '')),
-            'username' => (string) $request->input('username', ''),
-            'hostname' => (string) $request->input('hostname', ''),
-            'platform' => (string) $request->input('platform', ''),
-            'hash' => $book->is_personal ? (string) $request->input('hash', '') : null,
-            'password_enc' => $setPassword
-                ? Crypt::encryptString((string) $request->input('password'))
-                : null,
-            'tag_ids' => $this->tagNamesToIds($book, (array) $request->input('tags', [])),
-        ]);
+        try {
+            DB::transaction(fn () => $book->entries()->create([
+                'rustdesk_id' => $id,
+                'alias' => $alias,
+                'note' => AddressBookEntry::cleanNote($request->input('note', '')),
+                'username' => (string) $request->input('username', ''),
+                'hostname' => (string) $request->input('hostname', ''),
+                'platform' => (string) $request->input('platform', ''),
+                'hash' => $book->is_personal ? (string) $request->input('hash', '') : null,
+                'password_enc' => $setPassword
+                    ? Crypt::encryptString((string) $request->input('password'))
+                    : null,
+                'tag_ids' => $this->tagNamesToIds($book, (array) $request->input('tags', [])),
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['error' => 'Peer already exists'], 409);
+        }
 
         if ($setPassword) {
             $this->auditCredential($request, $book, $id);

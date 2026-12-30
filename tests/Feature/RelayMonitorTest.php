@@ -77,7 +77,9 @@ it('keeps all six copy targets and keyboard navigation local to the issuing resp
     preg_match_all('/<button\b[^>]*\bid="relay-tab-([a-z]+)"[^>]*>/', $ui->html(), $matches);
     expect(array_keys($templates))->toBe(array_keys($tabs))->and($matches[1])->toBe(array_keys($tabs))
         ->and(implode('', $matches[0]))->not->toContain('wire:')
-        ->and(substr_count($ui->html(), e(__('relays.token_prefilled'))))->toBe(2);
+        ->and(substr_count($ui->html(), e(__('relays.token_prefilled'))))->toBe(2)
+        ->and(substr_count($ui->html(), e(__('relays.key_conflict'))))->toBeGreaterThanOrEqual(6)
+        ->and($templates['compose'])->toContain('409', 'node_snapshot.json', 'instance_uid');
     $credential = $node->fresh()->credential;
     foreach ($tabs as $key => $label) {
         $ui->assertSee($label)->assertSeeHtml('aria-controls="relay-panel-'.$key.'"')
@@ -204,14 +206,22 @@ it('maps a safe WSS location to the actual published WebSocket port even when th
     }
 });
 
+it('matches only the root location for a bare WSS domain with or without a trailing slash', function (string $url) {
+    $node = relayDeploymentNode();
+    $node->ws_url = $url;
+    expect(app(RelayDeployment::class)->templates($node)['wss'])->toContain('location = / {')
+        ->not->toContain('location ^~ /ws/relay {', 'location / {');
+})->with(['wss://east.example.test', 'wss://east.example.test/']);
+
 it('falls back to the default location for absent and unsafe WSS paths', function () {
     $deployment = app(RelayDeployment::class);
     $node = relayDeploymentNode();
     $defaults = $deployment->templates($node);
     expect($defaults['compose'])->toContain('"127.0.0.1:21119:21119"');
+    expect($defaults['compose'])->toContain('--trusted-proxies', 'X-Forwarded-For');
     $fallback = $defaults['wss'];
     expect($fallback)->toContain('location ^~ /ws/relay {', 'proxy_pass http://127.0.0.1:21119/;');
-    foreach (['', '/', '/evil;return', '/evil{', '/evil}', "/evil\nline", '/evil$host', '/evil\\test', '/../admin', '/evil%0a'] as $path) {
+    foreach (['/evil;return', '/evil{', '/evil}', "/evil\nline", '/evil$host', '/evil\\test', '/../admin', '/evil%0a'] as $path) {
         $node->ws_url = 'wss://east.example.test'.$path;
         expect($deployment->templates($node)['wss'])->toBe($fallback);
     }

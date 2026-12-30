@@ -18,8 +18,9 @@ class EnsureUserIsActive
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if ($user && (! $user->is_active ||
-            $request->session()->get(User::BROWSER_SESSION) !== $user->browser_session_version)) {
+        if ($user && (! $user->is_active
+            || ! is_string($user->browser_session_version) || $user->browser_session_version === ''
+            || $request->session()->get(User::BROWSER_SESSION) !== $user->browser_session_version)) {
             Auth::guard('web')->logoutCurrentDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

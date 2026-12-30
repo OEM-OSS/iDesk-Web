@@ -121,6 +121,7 @@ class SettingsPage extends Component
     public string $oidcClientSecret = '';
 
     /** Whether a secret is already stored, so the UI can say so without revealing it. */
+    #[Locked]
     public bool $oidcClientSecretSet = false;
 
     public string $oidcScopes = '';
@@ -234,6 +235,11 @@ class SettingsPage extends Component
 
     public string $pruneResult = '';
 
+    public function boot(): void
+    {
+        $this->authorizeConsole('setting', 'r');
+    }
+
     public function mount(): void
     {
         // "View" opens the screen read-only; every mutator below re-checks for
@@ -242,7 +248,6 @@ class SettingsPage extends Component
         // credentials out of the component state. Keep it that way: any future
         // card that hydrates a plaintext secret into a public property would
         // leak it to a view-only role.
-        $this->authorizeConsole('setting', 'r');
 
         // Only an explicit override belongs in the form. Saving another tab
         // must not pin the ID server inherited from IDESK_ID_SERVER or APP_URL.
@@ -264,45 +269,53 @@ class SettingsPage extends Component
         $this->twoFactorRequired = Setting::get('two_factor_required', '0') === '1';
         $this->twoFactorRequiredAdmins = Setting::get('two_factor_required_admins', '0') === '1';
 
-        $this->oidcEnabled = Setting::get('oidc_enabled', '0') === '1';
-        $this->oidcDiscoveryUrl = Setting::get('oidc_discovery_url', '') ?? '';
-        $this->oidcPublicBaseUrl = Setting::get('oidc_public_base_url', '') ?? '';
-        $this->oidcClientId = Setting::get('oidc_client_id', '') ?? '';
-        $this->oidcClientSecretSet = trim((string) Setting::get('oidc_client_secret', '')) !== '';
-        $this->oidcScopes = Setting::get('oidc_scopes', 'openid email profile') ?? '';
-        $this->oidcButtonLabel = Setting::get('oidc_button_label', '') ?? '';
-        $this->oidcNewUserPolicy = Setting::get('oidc_new_user_policy', 'deny') ?? 'deny';
-        $this->oidcDefaultAdmin = Setting::get('oidc_default_admin', '0') === '1';
-        $this->oidcDefaultGroupId = (int) (Setting::get('oidc_default_group_id', '0') ?: 0);
-        $this->oidcAllowedDomains = Setting::get('oidc_allowed_domains', '') ?? '';
-        $this->oidcRequireVerifiedEmail = Setting::get('oidc_require_verified_email', '0') === '1';
-        $this->oidcLogoutEnabled = Setting::get('oidc_logout_enabled', '0') === '1';
-        $this->oidcDisableLocalLogin = Setting::get('oidc_disable_local_login', '0') === '1';
+        $isAdmin = (bool) auth()->user()->is_admin;
+        if ($isAdmin) {
+            $this->oidcEnabled = Setting::get('oidc_enabled', '0') === '1';
+            $this->oidcDiscoveryUrl = Setting::get('oidc_discovery_url', '') ?? '';
+            $this->oidcPublicBaseUrl = Setting::get('oidc_public_base_url', '') ?? '';
+            $this->oidcClientId = Setting::get('oidc_client_id', '') ?? '';
+            $this->oidcClientSecretSet = trim((string) Setting::get('oidc_client_secret', '')) !== '';
+            $this->oidcScopes = Setting::get('oidc_scopes', 'openid email profile') ?? '';
+            $this->oidcButtonLabel = Setting::get('oidc_button_label', '') ?? '';
+            $this->oidcNewUserPolicy = Setting::get('oidc_new_user_policy', 'deny') ?? 'deny';
+            $this->oidcDefaultAdmin = Setting::get('oidc_default_admin', '0') === '1';
+            $this->oidcDefaultGroupId = (int) (Setting::get('oidc_default_group_id', '0') ?: 0);
+            $this->oidcAllowedDomains = Setting::get('oidc_allowed_domains', '') ?? '';
+            $this->oidcRequireVerifiedEmail = Setting::get('oidc_require_verified_email', '0') === '1';
+            $this->oidcLogoutEnabled = Setting::get('oidc_logout_enabled', '0') === '1';
+            $this->oidcDisableLocalLogin = Setting::get('oidc_disable_local_login', '0') === '1';
 
-        $this->smtpEnabled = Setting::get('smtp_enabled', '0') === '1';
-        $this->smtpHost = Setting::get('smtp_host', '') ?? '';
-        $this->smtpPort = (int) (Setting::get('smtp_port', '587') ?: 587);
-        $this->smtpEncryption = Setting::get('smtp_encryption', 'starttls') ?? 'starttls';
-        $this->smtpUsername = Setting::get('smtp_username', '') ?? '';
-        $this->smtpSkipCertCheck = Setting::get('smtp_skip_cert_check', '0') === '1';
-        $this->smtpPasswordSet = trim((string) Setting::get('smtp_password', '')) !== '';
-        $this->smtpFromAddress = Setting::get('smtp_from_address', '') ?? '';
-        $this->smtpFromName = Setting::get('smtp_from_name', '') ?? '';
-        $this->smtpFooter = Setting::get('smtp_footer', '') ?? '';
-        $this->smtpTestTo = (string) (auth()->user()?->email ?: '');
+            $this->smtpEnabled = Setting::get('smtp_enabled', '0') === '1';
+            $this->smtpHost = Setting::get('smtp_host', '') ?? '';
+            $this->smtpPort = (int) (Setting::get('smtp_port', '587') ?: 587);
+            $this->smtpEncryption = Setting::get('smtp_encryption', 'starttls') ?? 'starttls';
+            $this->smtpUsername = Setting::get('smtp_username', '') ?? '';
+            $this->smtpSkipCertCheck = Setting::get('smtp_skip_cert_check', '0') === '1';
+            $this->smtpPasswordSet = trim((string) Setting::get('smtp_password', '')) !== '';
+            $this->smtpFromAddress = Setting::get('smtp_from_address', '') ?? '';
+            $this->smtpFromName = Setting::get('smtp_from_name', '') ?? '';
+            $this->smtpFooter = Setting::get('smtp_footer', '') ?? '';
+            $this->smtpTestTo = (string) (auth()->user()?->email ?: '');
+
+            $this->appriseEnabled = Setting::get('apprise_enabled', '0') === '1';
+            $this->appriseMode = Setting::get('apprise_delivery_mode', 'config') === 'urls' ? 'urls' : 'config';
+            $this->appriseEndpointSet = trim((string) Setting::get('apprise_endpoint', '')) !== '';
+            $this->appriseConfigKeySet = trim((string) Setting::get('apprise_config_key', '')) !== '';
+            $this->appriseUrlsSet = trim((string) Setting::get('apprise_urls', '')) !== '';
+        }
+
         $this->emailLoginVerification = Setting::get('email_login_verification', '0') === '1';
         $this->emailTrustedDeviceDays = (int) (Setting::get('email_trusted_device_days', '30') ?: 30);
 
-        $this->appriseEnabled = Setting::get('apprise_enabled', '0') === '1';
-        $this->appriseMode = Setting::get('apprise_delivery_mode', 'config') === 'urls' ? 'urls' : 'config';
-        $this->appriseEndpointSet = trim((string) Setting::get('apprise_endpoint', '')) !== '';
-        $this->appriseConfigKeySet = trim((string) Setting::get('apprise_config_key', '')) !== '';
-        $this->appriseUrlsSet = trim((string) Setting::get('apprise_urls', '')) !== '';
         $this->appriseCooldownMinutes = (int) (Setting::get('apprise_cooldown_minutes', '15') ?: 15);
         $this->appriseOfflineGraceMinutes = (int) (Setting::get('apprise_offline_grace_minutes', '0') ?: 0);
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
             $suffix = str_replace('.', '_', $event);
             $this->appriseEvents[$suffix] = Setting::get('apprise_event_'.$suffix, '0') === '1';
+            if (! $isAdmin) {
+                continue;
+            }
             $this->appriseScopes[$suffix] = Setting::get('apprise_scope_'.$suffix, 'all') === 'selected' ? 'selected' : 'all';
             $this->appriseScopeGroups[$suffix] = json_decode((string) Setting::get('apprise_scope_groups_'.$suffix, '[]'), true) ?: [];
             $this->appriseScopeDevices[$suffix] = json_decode((string) Setting::get('apprise_scope_devices_'.$suffix, '[]'), true) ?: [];
@@ -418,6 +431,7 @@ class SettingsPage extends Component
     public function save(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $actor = auth()->user();
 
         try {
             $this->validate([
@@ -425,36 +439,40 @@ class SettingsPage extends Component
                 'relayServer' => 'nullable|string|max:255',
                 'publicKey' => 'nullable|string|max:255',
                 'onlineWindow' => 'required|integer|min:20|max:600',
-                'rdgenUrl' => 'nullable|url|max:255',
+                'rdgenUrl' => 'nullable|url:http,https|max:255',
                 'clientUrlScheme' => 'nullable|string|max:64',
-                'logRetentionDays' => self::retentionRules(0),
+                ...($actor->consoleAllows('audit', 'rw') ? [
+                    'logRetentionDays' => self::retentionRules(0),
+                ] : []),
                 'defaultDeviceGroupId' => 'required|integer|min:0',
                 'serverAccessMode' => 'required|in:'.ServerLink::MODE_OPEN.','.ServerLink::MODE_APPROVED,
                 'relayServers' => 'array',
                 'relayServers.*.address' => 'nullable|string|max:255',
                 'relayServers.*.geo' => 'nullable|string|max:64',
-                'oidcDiscoveryUrl' => 'nullable|url|max:255',
-                'oidcPublicBaseUrl' => 'nullable|url|max:255',
-                'oidcClientId' => 'nullable|string|max:255',
-                'oidcClientSecret' => 'nullable|string|max:512',
-                'oidcScopes' => 'nullable|string|max:255',
-                'oidcButtonLabel' => 'nullable|string|max:64',
-                'oidcNewUserPolicy' => 'required|in:deny,pending,active',
-                'oidcDefaultGroupId' => 'nullable|integer|min:0',
-                'oidcAllowedDomains' => 'nullable|string|max:512',
-                'smtpHost' => 'nullable|string|max:255',
-                'smtpPort' => 'required|integer|min:1|max:65535',
-                'smtpEncryption' => 'required|in:starttls,ssl,none',
-                'smtpUsername' => 'nullable|string|max:255',
-                'smtpPassword' => 'nullable|string|max:512',
-                'smtpFromAddress' => 'nullable|email|max:255',
-                'smtpFromName' => 'nullable|string|max:64',
-                'smtpFooter' => 'nullable|string|max:500',
+                ...($actor->is_admin ? [
+                    'oidcDiscoveryUrl' => 'nullable|url:http,https|max:255',
+                    'oidcPublicBaseUrl' => 'nullable|url:http,https|max:255',
+                    'oidcClientId' => 'nullable|string|max:255',
+                    'oidcClientSecret' => 'nullable|string|max:512',
+                    'oidcScopes' => 'nullable|string|max:255',
+                    'oidcButtonLabel' => 'nullable|string|max:64',
+                    'oidcNewUserPolicy' => 'required|in:deny,pending,active',
+                    'oidcDefaultGroupId' => 'nullable|integer|min:0',
+                    'oidcAllowedDomains' => 'nullable|string|max:512',
+                    'smtpHost' => 'nullable|string|max:255',
+                    'smtpPort' => 'required|integer|min:1|max:65535',
+                    'smtpEncryption' => 'required|in:starttls,ssl,none',
+                    'smtpUsername' => 'nullable|string|max:255',
+                    'smtpPassword' => 'nullable|string|max:512',
+                    'smtpFromAddress' => 'nullable|email|max:255',
+                    'smtpFromName' => 'nullable|string|max:64',
+                    'smtpFooter' => 'nullable|string|max:500',
+                    'appriseEndpoint' => 'nullable|url:http,https|max:2048',
+                    'appriseMode' => 'required|in:config,urls',
+                    'appriseConfigKey' => 'nullable|string|max:255',
+                    'appriseUrls' => 'nullable|string|max:10000',
+                ] : []),
                 'emailTrustedDeviceDays' => 'required|integer|min:1|max:365',
-                'appriseEndpoint' => 'nullable|url:http,https|max:2048',
-                'appriseMode' => 'required|in:config,urls',
-                'appriseConfigKey' => 'nullable|string|max:255',
-                'appriseUrls' => 'nullable|string|max:10000',
                 'appriseCooldownMinutes' => 'required|integer|min:0|max:1440',
                 'appriseOfflineGraceMinutes' => 'required|integer|min:0|max:1440',
             ]);
@@ -481,7 +499,11 @@ class SettingsPage extends Component
             return;
         }
 
-        if ($this->defaultDeviceGroupId > 0 && ! DeviceGroup::query()->whereKey($this->defaultDeviceGroupId)->exists()) {
+        $groupChanged = $this->defaultDeviceGroupId !== (DeviceEnrollment::defaultGroup()?->id ?? 0);
+        if ($groupChanged && $this->defaultDeviceGroupId > 0 && (
+            (! $actor->is_admin && ! in_array($this->defaultDeviceGroupId, $actor->accessibleDeviceGroupIds(), true))
+            || ! DeviceGroup::query()->whereKey($this->defaultDeviceGroupId)->exists()
+        )) {
             $this->tab = 'server';
             $this->addError('defaultDeviceGroupId', __('messages.group_gone'));
 
@@ -490,7 +512,7 @@ class SettingsPage extends Component
 
         // Turning SSO on without the three fields needed to reach a provider
         // would hide the password form behind a door that doesn't open.
-        if ($this->oidcEnabled) {
+        if ($actor->is_admin && $this->oidcEnabled) {
             $missingSecret = $this->oidcClientSecret === '' && ! $this->oidcClientSecretSet;
 
             if ($this->oidcDiscoveryUrl === '' || $this->oidcClientId === '' || $missingSecret) {
@@ -503,7 +525,7 @@ class SettingsPage extends Component
 
         // Switching email on without somewhere to send from would silently
         // swallow every invitation and sign-in code.
-        if ($this->smtpEnabled && (trim($this->smtpHost) === '' || trim($this->smtpFromAddress) === '')) {
+        if ($actor->is_admin && $this->smtpEnabled && (trim($this->smtpHost) === '' || trim($this->smtpFromAddress) === '')) {
             $this->tab = 'email';
             $this->addError('smtpHost', __('messages.smtp_fields_required'));
 
@@ -530,15 +552,19 @@ class SettingsPage extends Component
             $this->displayClientScheme($scheme);
         }
         Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
-        Setting::put('log_retention_days', (string) $this->logRetentionDays);
-        $this->prunePreview = null;
+        if ($actor->consoleAllows('audit', 'rw')) {
+            Setting::put('log_retention_days', (string) $this->logRetentionDays);
+            $this->prunePreview = null;
+        }
         Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
         Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
         $this->webClientIceServers = (string) IceServers::normalize($this->webClientIceServers);
         Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $this->webClientIceServers);
-        Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
+        if ($groupChanged) {
+            Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
+        }
         if ($this->serverAccessMode !== ServerLink::mode()) {
             Setting::put('server_access_mode', $this->serverAccessMode);
             ConsoleAudit::record('settings.server-access', 'Server access set to '.$this->serverAccessMode, 'settings', null);
@@ -550,74 +576,82 @@ class SettingsPage extends Component
         Setting::put('two_factor_required', $this->twoFactorRequired ? '1' : '0');
         Setting::put('two_factor_required_admins', $this->twoFactorRequiredAdmins ? '1' : '0');
 
-        Setting::put('oidc_enabled', $this->oidcEnabled ? '1' : '0');
-        Setting::put('oidc_discovery_url', rtrim(trim($this->oidcDiscoveryUrl), '/'));
-        Setting::put('oidc_public_base_url', rtrim(trim($this->oidcPublicBaseUrl), '/'));
-        Setting::put('oidc_client_id', trim($this->oidcClientId));
-        Setting::put('oidc_scopes', trim($this->oidcScopes));
-        Setting::put('oidc_button_label', trim($this->oidcButtonLabel));
-        Setting::put('oidc_new_user_policy', $this->oidcNewUserPolicy);
-        Setting::put('oidc_default_admin', $this->oidcDefaultAdmin ? '1' : '0');
-        Setting::put('oidc_default_group_id', (string) $this->oidcDefaultGroupId);
-        Setting::put('oidc_allowed_domains', trim($this->oidcAllowedDomains));
-        Setting::put('oidc_require_verified_email', $this->oidcRequireVerifiedEmail ? '1' : '0');
-        Setting::put('oidc_logout_enabled', $this->oidcLogoutEnabled ? '1' : '0');
-        Setting::put('oidc_disable_local_login', $this->oidcDisableLocalLogin ? '1' : '0');
+        if ($actor->is_admin) {
+            Setting::put('oidc_enabled', $this->oidcEnabled ? '1' : '0');
+            Setting::put('oidc_discovery_url', rtrim(trim($this->oidcDiscoveryUrl), '/'));
+            Setting::put('oidc_public_base_url', rtrim(trim($this->oidcPublicBaseUrl), '/'));
+            Setting::put('oidc_client_id', trim($this->oidcClientId));
+            Setting::put('oidc_scopes', trim($this->oidcScopes));
+            Setting::put('oidc_button_label', trim($this->oidcButtonLabel));
+            Setting::put('oidc_new_user_policy', $this->oidcNewUserPolicy);
+            Setting::put('oidc_default_admin', $this->oidcDefaultAdmin ? '1' : '0');
+            Setting::put('oidc_default_group_id', (string) $this->oidcDefaultGroupId);
+            Setting::put('oidc_allowed_domains', trim($this->oidcAllowedDomains));
+            Setting::put('oidc_require_verified_email', $this->oidcRequireVerifiedEmail ? '1' : '0');
+            Setting::put('oidc_logout_enabled', $this->oidcLogoutEnabled ? '1' : '0');
+            Setting::put('oidc_disable_local_login', $this->oidcDisableLocalLogin ? '1' : '0');
 
-        // Blank means "leave the stored secret alone" — the field is never
-        // populated with the real value, so a save from the UI must not wipe it.
-        if ($this->oidcClientSecret !== '') {
-            Setting::put('oidc_client_secret', Crypt::encryptString($this->oidcClientSecret));
-            $this->oidcClientSecret = '';
-            $this->oidcClientSecretSet = true;
+            // Blank means "leave the stored secret alone" — the field is never
+            // populated with the real value, so a save from the UI must not wipe it.
+            if ($this->oidcClientSecret !== '') {
+                Setting::put('oidc_client_secret', Crypt::encryptString($this->oidcClientSecret));
+                $this->oidcClientSecret = '';
+                $this->oidcClientSecretSet = true;
+            }
+            app(OidcService::class)->forgetCaches();
+
+            Setting::put('smtp_enabled', $this->smtpEnabled ? '1' : '0');
+            Setting::put('smtp_host', trim($this->smtpHost));
+            Setting::put('smtp_port', (string) $this->smtpPort);
+            Setting::put('smtp_encryption', $this->smtpEncryption);
+            Setting::put('smtp_username', trim($this->smtpUsername));
+            Setting::put('smtp_skip_cert_check', $this->smtpSkipCertCheck ? '1' : '0');
+            Setting::put('smtp_from_address', trim($this->smtpFromAddress));
+            Setting::put('smtp_from_name', trim($this->smtpFromName));
+            Setting::put('smtp_footer', trim($this->smtpFooter));
+
+            Setting::put('apprise_enabled', $this->appriseEnabled ? '1' : '0');
+            Setting::put('apprise_delivery_mode', $this->appriseMode);
+            if ($this->appriseEndpoint !== '') {
+                Setting::put('apprise_endpoint', Crypt::encryptString(trim($this->appriseEndpoint)));
+                $this->appriseEndpoint = '';
+                $this->appriseEndpointSet = true;
+            }
+            if ($this->appriseConfigKey !== '') {
+                Setting::put('apprise_config_key', Crypt::encryptString(trim($this->appriseConfigKey)));
+                $this->appriseConfigKey = '';
+                $this->appriseConfigKeySet = true;
+            }
+            if ($this->appriseUrls !== '') {
+                $urls = preg_split('/[\r\n]+/', trim($this->appriseUrls)) ?: [];
+                Setting::put('apprise_urls', Crypt::encryptString(json_encode(array_values(array_filter(array_map('trim', $urls))))));
+                $this->appriseUrls = '';
+                $this->appriseUrlsSet = true;
+            }
+
+            // Blank means "leave the stored password alone" — same rule as the SSO
+            // client secret above.
+            if ($this->smtpPassword !== '') {
+                Setting::put('smtp_password', Crypt::encryptString($this->smtpPassword));
+                $this->smtpPassword = '';
+                $this->smtpPasswordSet = true;
+            }
         }
 
-        Setting::put('smtp_enabled', $this->smtpEnabled ? '1' : '0');
-        Setting::put('smtp_host', trim($this->smtpHost));
-        Setting::put('smtp_port', (string) $this->smtpPort);
-        Setting::put('smtp_encryption', $this->smtpEncryption);
-        Setting::put('smtp_username', trim($this->smtpUsername));
-        Setting::put('smtp_skip_cert_check', $this->smtpSkipCertCheck ? '1' : '0');
-        Setting::put('smtp_from_address', trim($this->smtpFromAddress));
-        Setting::put('smtp_from_name', trim($this->smtpFromName));
-        Setting::put('smtp_footer', trim($this->smtpFooter));
         Setting::put('email_trusted_device_days', (string) $this->emailTrustedDeviceDays);
 
-        Setting::put('apprise_enabled', $this->appriseEnabled ? '1' : '0');
-        Setting::put('apprise_delivery_mode', $this->appriseMode);
         Setting::put('apprise_cooldown_minutes', (string) $this->appriseCooldownMinutes);
         Setting::put('apprise_offline_grace_minutes', (string) $this->appriseOfflineGraceMinutes);
         foreach (AppriseNotifications::EVENTS as $event => $_label) {
             $suffix = str_replace('.', '_', $event);
             Setting::put('apprise_event_'.$suffix, ! empty($this->appriseEvents[$suffix]) ? '1' : '0');
+            if (! $actor->is_admin) {
+                continue;
+            }
             $scope = ($this->appriseScopes[$suffix] ?? 'all') === 'selected' ? 'selected' : 'all';
             Setting::put('apprise_scope_'.$suffix, $scope);
             Setting::put('apprise_scope_groups_'.$suffix, json_encode(array_values(array_unique(array_map('intval', $this->appriseScopeGroups[$suffix] ?? [])))));
             Setting::put('apprise_scope_devices_'.$suffix, json_encode(array_values(array_unique(array_map('intval', $this->appriseScopeDevices[$suffix] ?? [])))));
-        }
-        if ($this->appriseEndpoint !== '') {
-            Setting::put('apprise_endpoint', Crypt::encryptString(trim($this->appriseEndpoint)));
-            $this->appriseEndpoint = '';
-            $this->appriseEndpointSet = true;
-        }
-        if ($this->appriseConfigKey !== '') {
-            Setting::put('apprise_config_key', Crypt::encryptString(trim($this->appriseConfigKey)));
-            $this->appriseConfigKey = '';
-            $this->appriseConfigKeySet = true;
-        }
-        if ($this->appriseUrls !== '') {
-            $urls = preg_split('/[\r\n]+/', trim($this->appriseUrls)) ?: [];
-            Setting::put('apprise_urls', Crypt::encryptString(json_encode(array_values(array_filter(array_map('trim', $urls))))));
-            $this->appriseUrls = '';
-            $this->appriseUrlsSet = true;
-        }
-
-        // Blank means "leave the stored password alone" — same rule as the SSO
-        // client secret above.
-        if ($this->smtpPassword !== '') {
-            Setting::put('smtp_password', Crypt::encryptString($this->smtpPassword));
-            $this->smtpPassword = '';
-            $this->smtpPasswordSet = true;
         }
 
         // Emailed sign-in codes can only be armed once email actually works —
@@ -625,9 +659,6 @@ class SettingsPage extends Component
         $canVerifyByEmail = app(MailSettings::class)->isEnabled();
         $this->emailLoginVerification = $this->emailLoginVerification && $canVerifyByEmail;
         Setting::put('email_login_verification', $this->emailLoginVerification ? '1' : '0');
-
-        // Endpoints and keys may have moved with the provider URL.
-        app(OidcService::class)->forgetCaches();
 
         ConsoleAudit::record('settings.update', 'Updated server settings', 'settings', null);
 
@@ -648,6 +679,7 @@ class SettingsPage extends Component
     public function pruneNow(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->authorizeConsole('audit', 'rw');
         $this->pruneResult = '';
         $this->prunePreview = null;
         $this->validate(['logRetentionDays' => self::retentionRules(1)]);
@@ -667,6 +699,7 @@ class SettingsPage extends Component
     public function confirmPrune(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->authorizeConsole('audit', 'rw');
         $preview = $this->prunePreview;
         $this->prunePreview = null;
         $this->validate(['logRetentionDays' => self::retentionRules(1)]);
@@ -698,7 +731,7 @@ class SettingsPage extends Component
      */
     public function testOidc(): void
     {
-        $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $service = app(OidcService::class);
 
@@ -722,6 +755,7 @@ class SettingsPage extends Component
     public function sendTestEmail(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
 
         $mail = app(MailSettings::class);
 
@@ -780,6 +814,7 @@ class SettingsPage extends Component
     public function sendTestNotification(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
         $delivery = app(AppriseNotifications::class)->test();
         $this->appriseTestOk = $delivery->status === NotificationDelivery::STATUS_SENT;
         $this->appriseTestMessage = $this->appriseTestOk
@@ -847,8 +882,8 @@ class SettingsPage extends Component
 
         if (! $actor?->is_admin) {
             $visible = $actor?->accessibleDeviceGroupIds() ?? [];
-            if ($this->defaultDeviceGroupId > 0) {
-                $visible[] = $this->defaultDeviceGroupId;
+            if ($current = DeviceEnrollment::defaultGroup()) {
+                $visible[] = $current->id;
             }
             $query->whereIn('id', $visible);
         }
@@ -896,6 +931,14 @@ class SettingsPage extends Component
     public function render()
     {
         $isAdmin = (bool) auth()->user()?->is_admin;
+        // Applies to URL hydration and subsequent Livewire tab changes alike.
+        $tabs = ['server', 'client', 'security', 'notifications', 'maintenance'];
+        if ($isAdmin) {
+            array_push($tabs, 'sso', 'email', 'backups');
+        }
+        if (! in_array($this->tab, $tabs, true)) {
+            $this->tab = 'server';
+        }
         $pool = app(RelayPool::class);
 
         return view('livewire.settings-page', [
@@ -909,19 +952,19 @@ class SettingsPage extends Component
             'relayPool' => $pool->migrated() ? $pool->summary() : null,
             'relayLimitsAvailable' => ! $pool->migrated() && RelayLimits::available(),
             'bundledKey' => Setting::bundledServerKey() !== '',
-            'userGroups' => UserGroup::query()->orderBy('name')->get(['id', 'name']),
+            'userGroups' => $isAdmin ? UserGroup::query()->orderBy('name')->get(['id', 'name']) : collect(),
             'oidcCallbackUrl' => route('login.oidc.callback'),
             // Sign-in from the RustDesk client returns here; the provider must
             // allow it as a redirect URI too (#124).
             'oidcClientCallbackUrl' => route('login.oidc.client-callback'),
             'mailEnabled' => app(MailSettings::class)->isEnabled(),
-            'usersWithoutEmail' => LoginEmailVerification::usersWithoutEmail(),
+            'usersWithoutEmail' => $isAdmin ? LoginEmailVerification::usersWithoutEmail() : 0,
             'appriseEventLabels' => collect(AppriseNotifications::EVENTS)->map(fn ($label, $event) => AppriseNotifications::eventLabel($event))->all(),
-            'appriseDeviceGroups' => DeviceGroup::query()->orderBy('name')->get(['id', 'name']),
+            'appriseDeviceGroups' => $isAdmin ? DeviceGroup::query()->orderBy('name')->get(['id', 'name']) : collect(),
             'deviceGroups' => $this->selectableDefaultGroups(),
-            'appriseDevices' => Device::query()->approved()->orderByRaw("COALESCE(NULLIF(alias, ''), NULLIF(hostname, ''), rustdesk_id)")->get(['id', 'rustdesk_id', 'alias', 'hostname']),
-            'notificationDeliveries' => $deliveries = NotificationDelivery::query()->latest()->limit(10)->get(),
-            'notificationDeliveryDevices' => $this->deliveryDevices($deliveries),
+            'appriseDevices' => $isAdmin ? Device::query()->approved()->orderByRaw("COALESCE(NULLIF(alias, ''), NULLIF(hostname, ''), rustdesk_id)")->get(['id', 'rustdesk_id', 'alias', 'hostname']) : collect(),
+            'notificationDeliveries' => $deliveries = $isAdmin ? NotificationDelivery::query()->latest()->limit(10)->get() : collect(),
+            'notificationDeliveryDevices' => $isAdmin ? $this->deliveryDevices($deliveries) : collect(),
             'presenceSnoozes' => $isAdmin ? DevicePresenceSnooze::query()->active()->orderBy('expires_at')->get() : collect(),
             'presenceSnoozeGroups' => $isAdmin ? DeviceGroup::query()->orderBy('name')->get(['id', 'name']) : collect(),
             'presenceSnoozeDevices' => $isAdmin ? Device::query()->approved()->orderByRaw("COALESCE(NULLIF(alias, ''), NULLIF(hostname, ''), rustdesk_id)")->get(['id', 'rustdesk_id', 'alias', 'hostname']) : collect(),

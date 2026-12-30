@@ -91,6 +91,7 @@ return [
     'reset_used' => '该重置链接已被使用。',
     'restore_failed' => '恢复失败。:error',
     'restore_ignored' => '在 :table 中忽略了：:columns。',
+    'restore_access' => '已恢复 :count 个活跃的 API Token，请核对其权限。所有设备分享均已撤销，未接受的邀请已清除。',
     'restore_rekeyed' => '加密值已使用此安装实例的密钥重新加密。',
     'restore_reload' => '请刷新页面：你看到的设置可能已过时。',
     'restore_server_files' => '服务器文件（:files）已暂存；重启容器以启用它们。',

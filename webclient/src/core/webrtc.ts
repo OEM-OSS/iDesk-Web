@@ -3,8 +3,7 @@
 // - The offer/answer envelope: "webrtc://" + standard base64 (padded) of the
 //   UTF-8 JSON {type, sdp, ice_policy?}, with every a=candidate and
 //   a=end-of-candidates line removed from the SDP (candidates trickle).
-// - The session key: the offer's a=fingerprint value, verbatim. Session-level
-//   attribute first, else the first one in the first application section.
+// - The session key: the offer's single, canonical DTLS fingerprint.
 // - Candidates: JSON RTCIceCandidateInit strings in rendezvous IceCandidate.
 // - Framing on the data channel: each channel message is one fragment, a
 //   header byte (0 = last, 1 = more) and up to 60000 payload bytes. The
@@ -22,6 +21,8 @@ export const MAX_PENDING_REMOTE_CANDIDATES = 64;
 export const CANDIDATE_RESEND_MS = 400;
 /** How long a relay that paired first waits for WebRTC before it is used. */
 export const RELAY_FALLBACK_DELAY_MS = 2500;
+/** After losing WSS, bound the wait for ICE and the device's SignedId together. */
+export const RTC_AFTER_RELAY_LOSS_MS = 3500;
 /** Largest message we accept from the peer (the protocol's own limit). */
 export const MAX_RECV_MESSAGE = 0x3fffffff;
 
@@ -51,7 +52,7 @@ function fromBase64(b64: string): Uint8Array {
 /** The SDP without candidate lines, which trickle separately. */
 export function stripCandidates(sdp: string): string {
   return sdp
-    .split(/\r?\n/)
+    .split(/\r\n|\n|\r/)
     .filter((l) => l !== '' && !l.startsWith('a=candidate:') && !l.startsWith('a=end-of-candidates'))
     .map((l) => `${l}\r\n`)
     .join('');
@@ -75,34 +76,39 @@ export function decodeEndpoint(s: string): Endpoint {
   return e;
 }
 
-/**
- * The a=fingerprint value ("sha-256 AB:CD:..."), as written: the
- * session-level one, else the first in the first application section.
- */
+// A session fingerprint can be overridden per media section. Accept only
+// unambiguous descriptions so the browser and SignedId bind the same DTLS key.
 export function sdpFingerprint(sdp: string): string {
   let section: 'session' | 'application' | 'other' = 'session';
   let seenApplication = false;
-  for (const line of sdp.split(/\r?\n/)) {
-    if (line.startsWith('m=')) {
-      section = !seenApplication && line.startsWith('m=application') ? 'application' : 'other';
-      if (section === 'application') seenApplication = true;
+  let fingerprint = '';
+  for (const line of sdp.split(/\r\n|\n|\r/)) {
+    if (/^\s*m\s*=/i.test(line)) {
+      if (!/^m=\S+[ \t]+\S/.test(line)) return '';
+      section = /^m=application[ \t]/.test(line) ? 'application' : 'other';
+      if (section === 'other' && /^m=application\s/i.test(line)) return '';
+      if (section === 'application') {
+        if (seenApplication) return '';
+        seenApplication = true;
+      }
       continue;
     }
-    if (line.startsWith('a=fingerprint:') && section !== 'other') {
-      // A session-level value wins over any media one, so stop at the first.
-      return line.slice('a=fingerprint:'.length).trim();
-    }
+    if (!/^\s*a\s*=\s*fingerprint\b/i.test(line)) continue;
+    if (fingerprint || section === 'other' || !line.startsWith('a=fingerprint:')) return '';
+    const match = /^a=fingerprint:(sha-(256|384|512))[ \t]+([a-f\d]{2}(?::[a-f\d]{2}){31,63})[ \t]*$/i.exec(line);
+    if (!match || match[3].length !== Number(match[2]) / 8 * 3 - 1) return '';
+    fingerprint = `${match[1].toLowerCase()} ${match[3].toUpperCase()}`;
   }
-  return '';
+  return seenApplication ? fingerprint : '';
 }
 
 /** The a=mid of the first application section, or null. */
 export function applicationMid(sdp: string): string | null {
   let inApp = false;
-  for (const line of sdp.split(/\r?\n/)) {
+  for (const line of sdp.split(/\r\n|\n|\r/)) {
     if (line.startsWith('m=')) {
       if (inApp) return null;
-      inApp = line.startsWith('m=application');
+      inApp = /^m=application[ \t]/.test(line);
       continue;
     }
     if (inApp && line.startsWith('a=mid:')) return line.slice('a=mid:'.length).trim();

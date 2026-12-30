@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\DockerSeeder;
 use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Hash;
@@ -94,6 +95,13 @@ it('interprets web client, sharing and audit flags as booleans', function (strin
     }
 })->with([['off', false], ['NO', false], ['0', false], ['false', false], ['on', true], ['1', true]]);
 
+it('initializes the administrator identity even when sample devices are seeded quietly', function () {
+    $this->seed(DatabaseSeeder::class);
+    $admin = User::sole();
+    expect($admin->account_uid)->not->toBeEmpty()
+        ->and($admin->browser_session_version)->toHaveLength(32);
+});
+
 it('requires an explicit initial password and leaves an existing admin alone', function (string $prefix) {
     $env = Env::getRepository();
     $name = $prefix.'_ADMIN_PASSWORD';
@@ -110,6 +118,7 @@ it('requires an explicit initial password and leaves an existing admin alone', f
         $admin = User::sole();
         expect($admin->username)->toBe('admin')
             ->and((bool) $admin->is_admin)->toBeTrue()
+            ->and($admin->browser_session_version)->toHaveLength(32)
             ->and(Hash::check($password, $admin->password))->toBeTrue();
     } finally {
         $env->clear($name);

@@ -32,6 +32,7 @@ function privacyModeLabel(label: string): string {
 }
 
 export function buildSecurityControlMenu(input: SecurityControlMenuInput): SecurityControlMenuItem[] {
+  if (input.viewOnly) return [];
   const platform = input.platform.toLowerCase();
   const desktop = platform.includes('windows') || platform.includes('linux') || platform.includes('mac');
   const canLockScreen = !input.viewOnly && input.permissions.Keyboard !== false;

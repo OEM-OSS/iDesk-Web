@@ -451,3 +451,10 @@ it('switches tabs, rejects unknown ones, and opens Details for ?share=1', functi
         ->test(DeviceDetail::class, ['deviceId' => $device->id])
         ->assertSet('tab', 'details');
 });
+
+it('suspends detail polling until the note or modal edit ends', function () {
+    Livewire::actingAs(User::factory()->admin()->create())->test(DeviceDetail::class, ['deviceId' => detailDevice()->id])
+        ->assertSeeHtml('wire:poll.15s')->call('editNote')->assertDontSeeHtml('wire:poll.15s')
+        ->call('cancelNote')->assertSeeHtml('wire:poll.15s')
+        ->call('editDevice')->assertDontSeeHtml('wire:poll.15s')->call('closeModal')->assertSeeHtml('wire:poll.15s');
+});

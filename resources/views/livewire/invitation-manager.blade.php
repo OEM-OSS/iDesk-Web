@@ -5,9 +5,9 @@
                 <h4 class="header-title">{{ __('invitations.invitations') }}</h4>
                 <p class="rd-card-sub mb-0">
                     {{ __('invitations.invite_someone_by_email_they') }}
-                    @unless ($mailEnabled)
+                    @if (! $mailEnabled && auth()->user()?->is_admin)
                         <span class="text-warning">{{ __('invitations.email_is_not_configured_so') }}<a href="{{ route('settings') }}?tab=email">{{ __('invitations.settings_email_link') }}</a>).</span>
-                    @endunless
+                    @endif
                 </p>
             </div>
             <div class="rd-card-actions">
@@ -16,6 +16,11 @@
                 </button>
             </div>
         </div>
+
+            @unless ($showModal)
+                @error('email') <div class="alert alert-warning" role="alert">{{ $message }}</div> @enderror
+                @error('username') <div class="alert alert-warning" role="alert">{{ $message }}</div> @enderror
+            @endunless
 
             {{-- The plaintext token is unrecoverable, so the link is shown once. --}}
             @if ($inviteUrl)

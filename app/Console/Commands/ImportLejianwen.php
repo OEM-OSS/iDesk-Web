@@ -166,8 +166,6 @@ class ImportLejianwen extends Command
             return;
         }
 
-        $usedEmails = User::query()->whereNotNull('email')->pluck('email', 'username')->all();
-
         foreach ($source->table('users')->orderBy('id')->get() as $row) {
             $username = trim((string) $row->username);
 
@@ -179,20 +177,14 @@ class ImportLejianwen extends Command
 
             $email = trim((string) $row->email) ?: null;
 
-            // users.email is unique+nullable in our schema; the source only
-            // indexes it non-uniquely, so drop duplicate emails.
-            if ($email !== null) {
-                $holder = array_search($email, $usedEmails, true);
-
-                if ($holder !== false && $holder !== $username) {
-                    $this->warn("Duplicate email `{$email}` on user `{$username}` — imported without email.");
-                    $email = null;
-                } else {
-                    $usedEmails[$username] = $email;
-                }
+            $user = User::query()->lockForUpdate()->firstOrNew(['username' => $username]);
+            // Source addresses need not be unique. Keep the existing owner
+            // even when the source differs only in case on SQLite.
+            if ($email !== null && User::emailTaken($email, $user->id)) {
+                $this->warn("Duplicate email `{$email}` on user `{$username}` — imported without email.");
+                $email = null;
             }
 
-            $user = User::query()->firstOrNew(['username' => $username]);
             $isNew = ! $user->exists;
 
             $user->fill([
@@ -207,6 +199,8 @@ class ImportLejianwen extends Command
             if ($isNew) {
                 // Placeholder; the real hash is written verbatim below.
                 $user->password = Str::random(40);
+            } elseif ($user->isDirty('email')) {
+                $user->discardUnusedPasswordResets();
             }
 
             $user->save();

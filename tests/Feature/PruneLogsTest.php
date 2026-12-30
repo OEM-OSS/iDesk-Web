@@ -170,3 +170,43 @@ it('counts all batches for a full clear by a delegate with both write grants', f
         ->assertSee(__('settings.cleared_total', ['count' => 10_001]));
     expect(DB::table('login_logs')->count())->toBe(0)->and(ConsoleAudit::sole()->user_id)->toBe($user->id);
 });
+
+it('deletes only eligible primary keys in bounded batches on every database', function () {
+    $row = ['rustdesk_id' => '111', 'uuid' => 'u', 'typ' => 0, 'info' => '{}', 'created_at' => now()];
+    for ($i = 0; $i < 11; $i++) {
+        DB::table('alarm_logs')->insert(array_fill(0, 100, $row));
+    }
+    DB::table('alarm_logs')->insert(['rustdesk_id' => '222'] + $row);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $deleted = PruneLogs::deleteInBatches(DB::table('alarm_logs')->where('rustdesk_id', '111')->orderByDesc('id'));
+    $queries = collect(DB::getQueryLog())->filter(fn ($q) => preg_match('/^\s*delete\b/i', $q['query']));
+    DB::disableQueryLog();
+    expect($queries)->toHaveCount(2)->and($deleted)->toBe(1100)
+        ->and(AlarmLog::sole()->rustdesk_id)->toBe('222');
+});
+
+it('keeps retryable notifications through retention and full clears', function () {
+    $table = DB::table('notification_deliveries');
+    $row = ['event' => 'alarm', 'title' => 'Retry', 'status' => 'failed', 'created_at' => now()->subDays(90)];
+    $table->insert($row + ['next_retry_at' => now()->subMinute()]);
+    $table->insert($row);
+    PruneLogs::pruneBefore(now()->subDay(), 1);
+    expect($table->count())->toBe(1);
+    PruneLogs::clearAll();
+    expect($table->sole()->next_retry_at)->not->toBeNull();
+});
+
+it('does not load server-wide groups, delivery history or device targets for a settings delegate', function () {
+    $role = Role::create(['name' => 'Operator', 'permissions' => ['setting' => 'r']]);
+    $user = User::factory()->create(['role_id' => $role->id]);
+    \App\Models\DeviceGroup::create(['name' => 'Another team']);
+    \App\Models\UserGroup::create(['name' => 'Private']);
+    \App\Models\Device::create(['rustdesk_id' => '654321', 'uuid' => 'hidden']);
+    DB::table('notification_deliveries')->insert(['event' => 'alarm', 'title' => 'Private alert', 'status' => 'sent']);
+    $page = Livewire::actingAs($user)->test(SettingsPage::class);
+    foreach (['userGroups', 'appriseDeviceGroups', 'deviceGroups', 'appriseDevices', 'notificationDeliveries',
+        'notificationDeliveryDevices', 'presenceSnoozeGroups', 'presenceSnoozeDevices'] as $field) {
+        expect($page->viewData($field))->toBeEmpty();
+    }
+});

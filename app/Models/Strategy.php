@@ -338,6 +338,7 @@ class Strategy extends Model
     private static function groupRustdeskIds(array $groupIds): array
     {
         return Device::query()
+            ->approved()
             ->whereIn('device_group_id', $groupIds)
             ->whereNotNull('rustdesk_id')
             ->where('rustdesk_id', '!=', '')

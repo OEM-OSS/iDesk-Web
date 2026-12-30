@@ -81,7 +81,9 @@
                                 @if ($isAdmin)
                                     <a href="javascript:void(0);" class="rd-act me-2" wire:click="showCompliance({{ $strategy->id }})">{{ __('strategies.compliance') }}</a>
                                 @endif
-                                <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $strategy->id }})">{{ __('strategies.assign') }}</a>
+                                @if ($isAdmin)
+                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $strategy->id }})">{{ __('strategies.assign') }}</a>
+                                @endif
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="edit({{ $strategy->id }})">{{ __('common.edit') }}</a>
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="duplicate({{ $strategy->id }})">{{ __('strategies.duplicate') }}</a>
                                 <a href="javascript:void(0);" class="text-danger"
@@ -143,8 +145,10 @@
                                         <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('strategies.compliance') }}"
                                            wire:click="showCompliance({{ $strategy->id }})"><i class="ri-pulse-line"></i></a>
                                     @endif
-                                    <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('strategies.assign') }}"
-                                       wire:click="openAssign({{ $strategy->id }})"><i class="ri-links-line"></i></a>
+                                    @if ($isAdmin)
+                                        <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('strategies.assign') }}"
+                                           wire:click="openAssign({{ $strategy->id }})"><i class="ri-links-line"></i></a>
+                                    @endif
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}"
                                        wire:click="edit({{ $strategy->id }})"><i class="ri-pencil-line"></i></a>
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('strategies.duplicate') }}"
@@ -205,13 +209,15 @@
                                     </div>
                                     <small class="text-muted">{{ __('strategies.disabled_strategy_is_skipped_as') }}</small>
                                 </div>
-                                <div class="col-12 col-md-4">
-                                    <div class="form-check form-switch">
-                                        <input class="form-check-input" type="checkbox" role="switch" id="sl-default" wire:model="formIsDefault">
-                                        <label class="form-check-label" for="sl-default">{{ __('strategies.default_strategy') }}</label>
+                                @if ($isAdmin)
+                                    <div class="col-12 col-md-4">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="sl-default" wire:model="formIsDefault">
+                                            <label class="form-check-label" for="sl-default">{{ __('strategies.default_strategy') }}</label>
+                                        </div>
+                                        <small class="text-muted">{{ __('strategies.applied_to_every_device_with') }}</small>
                                     </div>
-                                    <small class="text-muted">{{ __('strategies.applied_to_every_device_with') }}</small>
-                                </div>
+                                @endif
                                 <div class="col-12 col-md-4">
                                     <div class="form-check form-switch">
                                         <input class="form-check-input" type="checkbox" role="switch" id="sl-enforce" wire:model="formEnforce">
@@ -243,6 +249,7 @@
 
                                 <div class="row">
                                     @foreach ($group['options'] as $key => $opt)
+                                        @continue(! $isAdmin && $key === 'id-whitelist-groups')
                                         <div class="col-12 {{ $opt['wide'] ? '' : 'col-md-6' }} mb-3" wire:key="opt-{{ $key }}">
                                             <label class="form-label mb-1" for="sl-opt-{{ $key }}">{{ $opt['label'] }}</label>
                                             @if ($opt['type'] === 'groups')

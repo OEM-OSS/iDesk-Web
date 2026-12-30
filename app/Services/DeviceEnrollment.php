@@ -44,15 +44,16 @@ class DeviceEnrollment
     }
 
     /** Both password and OIDC logins must bind the same identity before issuing a token. */
-    public static function issueToken(User $user, array $client, ?string $ip = null): ?ClientToken
+    public static function issueToken(User $user, array $client, ?string $sessionVersion, ?string $ip = null): ?ClientToken
     {
         if (! self::validIdentity($client['id'] ?? null, $client['uuid'] ?? null)) {
             return null;
         }
 
-        return DB::transaction(function () use ($user, $client, $ip) {
+        return DB::transaction(function () use ($user, $client, $sessionVersion, $ip) {
             $user = User::query()->lockForUpdate()->find($user->id);
-            if (! $user || ! $user->is_active || $user->isSsoPending()) {
+            if (! $user || ! $user->is_active || $user->isSsoPending()
+                || $user->browser_session_version !== $sessionVersion) {
                 return null;
             }
             $id = trim(DeviceId::fromInput($client['id'] ?? null));

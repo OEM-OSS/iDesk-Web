@@ -6,6 +6,7 @@ use App\Models\ConsoleAudit;
 use App\Models\User;
 use App\Support\ConsoleLocale;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -44,6 +45,11 @@ class AccountProfile extends Component
     /** Console language: a code from User::LOCALES, or '' to follow the browser. */
     public string $locale = '';
 
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->is_active, 403);
+    }
+
     public function mount(): void
     {
         $user = $this->user();
@@ -61,14 +67,23 @@ class AccountProfile extends Component
 
         $validated = $this->validate([
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id), User::emailFree($user->id)],
         ]);
 
-        $user->forceFill([
-            'name' => $validated['name'] !== '' ? $validated['name'] : null,
-            'email' => $validated['email'] !== '' ? $validated['email'] : null,
-        ])->save();
+        $user = DB::transaction(function () use ($validated) {
+            $current = $this->lockAccount();
+            $current->forceFill([
+                'name' => $validated['name'] !== '' ? $validated['name'] : null,
+                'email' => $validated['email'] !== '' ? $validated['email'] : null,
+            ]);
+            if ($current->isDirty('email')) {
+                $current->discardUnusedPasswordResets();
+            }
+            $current->saveOrFail();
 
+            return $current;
+        }, 3);
+        Auth::setUser($user);
         ConsoleAudit::record('account.update', 'Updated own profile', 'user', (string) $user->id);
 
         $this->profileSaved = true;
@@ -98,13 +113,21 @@ class AccountProfile extends Component
 
         // Proving knowledge of the current password is what stops a hijacked
         // session from locking the real owner out.
-        if (! Hash::check($this->currentPassword, $user->password)) {
+        $user = DB::transaction(function () {
+            $current = $this->lockAccount();
+            if ($current->isSsoProvisioned() || ! Hash::check($this->currentPassword, $current->password)) {
+                return null;
+            }
+            $current->forceFill(['password' => $this->password])->revokeBrowserSessions();
+            $current->discardUnusedPasswordResets();
+
+            return $current;
+        }, 3);
+        if (! $user) {
             $this->addError('currentPassword', __('messages.wrong_current_password'));
 
             return;
         }
-
-        $user->forceFill(['password' => $this->password])->revokeBrowserSessions();
 
         // Rotate the session id after a credential change, and keep this
         // session signed in as the same user.
@@ -124,6 +147,16 @@ class AccountProfile extends Component
     private function user(): User
     {
         return Auth::user();
+    }
+
+    private function lockAccount(): User
+    {
+        $session = $this->user();
+        $user = User::query()->lockForUpdate()->findOrFail($session->id);
+        abort_unless($user->is_active && ! $user->isSsoPending()
+            && $user->browser_session_version === $session->browser_session_version, 403);
+
+        return $user;
     }
 
     /** Saved as soon as it is picked, and applied to the open page. */

@@ -19,7 +19,7 @@
             {{-- SMTP errors routinely carry a long unbroken token (a host, a URL, a
                  certificate subject). .rd-mono breaks anywhere, so it cannot set a
                  min-content wider than the phone and drag the body sideways. --}}
-            @if ($mailError = $mailSvc->lastError())
+            @if (auth()->user()?->is_admin && ($mailError = $mailSvc->lastError()))
                 <div class="mt-2 rd-mono">{{ $mailError }}</div>
             @endif
         </div>
@@ -54,6 +54,9 @@
             'maintenance' => ['ri-database-2-line', __('settings.maintenance')],
             'backups' => ['ri-archive-line', __('backups.backups')],
         ];
+        if (! auth()->user()?->is_admin) {
+            unset($tabs['sso'], $tabs['email'], $tabs['backups']);
+        }
     @endphp
     {{-- The label stays visible at every width. Six tabs do not fit across a
          390px screen, but .rd-tabbar is a horizontal scroller (section 17 of
@@ -455,7 +458,7 @@
                                             @else
                                                 <span class="d-block mt-1">{{ __('settings.account_with_no_email_address') }}</span>
                                             @endif
-                                        @else
+                                        @elseif (auth()->user()?->is_admin)
                                             {{ __('settings.configure_and_enable_mail_relay') }} <a href="#" wire:click.prevent="$set('tab', 'email')">{{ __('common.email') }}</a>
                                             {{ __('settings.tab_first_without_one_there') }}
                                         @endif
@@ -486,6 +489,7 @@
         </div>
 
         {{-- ============================= SSO ============================= --}}
+        @if (auth()->user()?->is_admin)
         <div class="tab-pane {{ $tab === 'sso' ? 'show active' : '' }}">
             <div class="row">
                 <div class="col-lg-8">
@@ -794,6 +798,7 @@
                 </div>
             </div>
         </div>
+        @endif
 
         {{-- ======================== NOTIFICATIONS ======================== --}}
         <div class="tab-pane {{ $tab === 'notifications' ? 'show active' : '' }}">
@@ -804,33 +809,35 @@
                         <div class="card-body">
                             <p class="text-muted fs-13">{{ __('settings.send_fleet_and_security_events') }}</p>
                             <form wire:submit="save">
-                                <div class="form-check form-switch mb-3">
-                                    <input class="form-check-input" type="checkbox" id="appriseEnabled" wire:model="appriseEnabled">
-                                    <label class="form-check-label" for="appriseEnabled">{{ __('settings.enable_notifications') }}</label>
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">{{ __('settings.apprise_api_endpoint') }}</label>
-                                    <input type="url" class="form-control @error('appriseEndpoint') is-invalid @enderror" wire:model="appriseEndpoint"
-                                           autocomplete="off" data-1p-ignore data-lpignore="true"
-                                           placeholder="{{ $appriseEndpointSet ? __('settings.stored_leave_blank_to_keep') : 'https://apprise.example.com' }}">
-                                    @error('appriseEndpoint')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                                    <div class="form-text">{{ __('settings.base_url_only_cortendesk_appends') }} <code>/notify</code>.</div>
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">{{ __('settings.delivery_mode') }}</label>
-                                    <select class="form-select" wire:model.live="appriseMode">
-                                        <option value="config">{{ __('settings.saved_apprise_configuration_key') }}</option>
-                                        <option value="urls">{{ __('settings.stateless_apprise_urls') }}</option>
-                                    </select>
-                                </div>
-                                @if ($appriseMode === 'config')
-                                    <div class="mb-3"><label class="form-label">{{ __('settings.configuration_key') }}</label><input type="password" class="form-control" wire:model="appriseConfigKey"
-                                               autocomplete="new-password" data-1p-ignore data-lpignore="true"
-                                               placeholder="{{ $appriseConfigKeySet ? __('settings.stored_leave_blank_to_keep') : 'office-alerts' }}"></div>
-                                @else
-                                    <div class="mb-3"><label class="form-label">{{ __('settings.apprise_urls') }}</label><textarea class="form-control rd-mono" rows="4" wire:model="appriseUrls"
-                                                       autocomplete="off" data-1p-ignore data-lpignore="true"
-                                                       placeholder="{{ $appriseUrlsSet ? __('settings.stored_leave_blank_to_keep') : __('settings.one_apprise_url_per_line') }}"></textarea><div class="form-text">{{ __('settings.write_only_and_encrypted_at') }}</div></div>
+                                @if (auth()->user()?->is_admin)
+                                    <div class="form-check form-switch mb-3">
+                                        <input class="form-check-input" type="checkbox" id="appriseEnabled" wire:model="appriseEnabled">
+                                        <label class="form-check-label" for="appriseEnabled">{{ __('settings.enable_notifications') }}</label>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label">{{ __('settings.apprise_api_endpoint') }}</label>
+                                        <input type="url" class="form-control @error('appriseEndpoint') is-invalid @enderror" wire:model="appriseEndpoint"
+                                               autocomplete="off" data-1p-ignore data-lpignore="true"
+                                               placeholder="{{ $appriseEndpointSet ? __('settings.stored_leave_blank_to_keep') : 'https://apprise.example.com' }}">
+                                        @error('appriseEndpoint')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <div class="form-text">{{ __('settings.base_url_only_cortendesk_appends') }} <code>/notify</code>.</div>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label">{{ __('settings.delivery_mode') }}</label>
+                                        <select class="form-select" wire:model.live="appriseMode">
+                                            <option value="config">{{ __('settings.saved_apprise_configuration_key') }}</option>
+                                            <option value="urls">{{ __('settings.stateless_apprise_urls') }}</option>
+                                        </select>
+                                    </div>
+                                    @if ($appriseMode === 'config')
+                                        <div class="mb-3"><label class="form-label">{{ __('settings.configuration_key') }}</label><input type="password" class="form-control" wire:model="appriseConfigKey"
+                                                   autocomplete="new-password" data-1p-ignore data-lpignore="true"
+                                                   placeholder="{{ $appriseConfigKeySet ? __('settings.stored_leave_blank_to_keep') : 'office-alerts' }}"></div>
+                                    @else
+                                        <div class="mb-3"><label class="form-label">{{ __('settings.apprise_urls') }}</label><textarea class="form-control rd-mono" rows="4" wire:model="appriseUrls"
+                                                           autocomplete="off" data-1p-ignore data-lpignore="true"
+                                                           placeholder="{{ $appriseUrlsSet ? __('settings.stored_leave_blank_to_keep') : __('settings.one_apprise_url_per_line') }}"></textarea><div class="form-text">{{ __('settings.write_only_and_encrypted_at') }}</div></div>
+                                    @endif
                                 @endif
                                 <div class="mb-3"><label class="form-label">{{ __('settings.cooldown_minutes') }}</label><input type="number" class="form-control" style="max-width: 140px" min="0" max="1440" wire:model="appriseCooldownMinutes"></div>
                                 <div class="mb-3"><label class="form-label">{{ __('settings.offline_alert_grace_minutes') }}</label><input type="number" class="form-control @error('appriseOfflineGraceMinutes') is-invalid @enderror" style="max-width: 140px" min="0" max="1440" wire:model="appriseOfflineGraceMinutes"><div class="form-text">{{ __('settings.wait_this_long_after_device') }}</div>@error('appriseOfflineGraceMinutes')<div class="invalid-feedback">{{ $message }}</div>@enderror</div>
@@ -842,7 +849,7 @@
                                                 <input class="form-check-input" type="checkbox" id="event-{{ str_replace('.', '-', $event) }}" wire:model="appriseEvents.{{ $eventKey }}">
                                                 <label class="form-check-label" for="event-{{ str_replace('.', '-', $event) }}">{{ $label }}</label>
                                             </div>
-                                            @if (in_array($event, \App\Services\AppriseNotifications::SCOPED_EVENTS, true))
+                                            @if (auth()->user()?->is_admin && in_array($event, \App\Services\AppriseNotifications::SCOPED_EVENTS, true))
                                                 <select class="form-select form-select-sm mt-2" wire:model.live="appriseScopes.{{ $eventKey }}">
                                                     <option value="all">{{ __('settings.all_approved_devices') }}</option>
                                                     <option value="selected">{{ __('settings.selected_groups_or_devices') }}</option>
@@ -860,8 +867,10 @@
                                     @endforeach
                                 </div>
                                 <button class="btn btn-primary mt-2" type="submit" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('settings.save_settings_2') }}</button>
-                                <button class="btn btn-outline-secondary mt-2" type="button" wire:click="sendTestNotification" @disabled(! $canManageSettings)>{{ __('settings.send_test') }}</button>
-                                @if ($appriseTestMessage)<div class="alert {{ $appriseTestOk ? 'alert-success' : 'alert-danger' }} py-2 mt-3 mb-0">{{ $appriseTestMessage }}</div>@endif
+                                @if (auth()->user()?->is_admin)
+                                    <button class="btn btn-outline-secondary mt-2" type="button" wire:click="sendTestNotification" @disabled(! $canManageSettings)>{{ __('settings.send_test') }}</button>
+                                    @if ($appriseTestMessage)<div class="alert {{ $appriseTestOk ? 'alert-success' : 'alert-danger' }} py-2 mt-3 mb-0">{{ $appriseTestMessage }}</div>@endif
+                                @endif
                             </form>
                         </div>
                     </div>
@@ -887,7 +896,6 @@
                             </div>
                         </div>
                         </div>
-                    @endif
                     <div class="card">
                         <div class="card-header"><h5 class="card-title mb-0">{{ __('settings.recent_deliveries') }}</h5></div>
                         <div class="card-body">
@@ -921,6 +929,7 @@
                             @endforelse
                         </div>
                     </div>
+                    @endif
                 </div>
             </div>
         </div>
@@ -929,44 +938,44 @@
         <div class="tab-pane {{ $tab === 'maintenance' ? 'show active' : '' }}">
             <div class="row">
                 <div class="col-lg-5">
-                    <div class="card">
-                        <div class="card-header">
-                            <h5 class="card-title mb-0">{{ __('settings.log_retention') }}</h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="mb-3">
-                                <label class="form-label">{{ __('settings.log_retention_days') }}</label>
-                                <input type="number" class="form-control @error('logRetentionDays') is-invalid @enderror"
-                                       wire:model="logRetentionDays" min="0" max="3650" style="max-width: 140px;">
-                                @error('logRetentionDays') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                                <div class="form-text">{{ __('settings.connection_file_transfer_login_and') }} <strong>{{ __('settings.0_keeps_logs_forever') }}</strong></div>
+                    @if ($canManageSettings && auth()->user()?->consoleAllows('audit', 'rw'))
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="card-title mb-0">{{ __('settings.log_retention') }}</h5>
                             </div>
-                            <div class="d-flex flex-wrap gap-2">
-                                <button type="button" class="btn btn-primary" wire:click="save" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('common.save') }}</button>
-                                <button type="button" class="btn btn-light" wire:click="pruneNow" @disabled(! $canManageSettings)>
-                                    <i class="ri-delete-bin-6-line me-1"></i>{{ __('settings.preview_prune') }}
-                                </button>
-                                @if ($canManageSettings && auth()->user()?->consoleAllows('audit', 'rw'))
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label class="form-label">{{ __('settings.log_retention_days') }}</label>
+                                    <input type="number" class="form-control @error('logRetentionDays') is-invalid @enderror"
+                                           wire:model="logRetentionDays" min="0" max="3650" style="max-width: 140px;">
+                                    @error('logRetentionDays') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    <div class="form-text">{{ __('settings.connection_file_transfer_login_and') }} <strong>{{ __('settings.0_keeps_logs_forever') }}</strong></div>
+                                </div>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <button type="button" class="btn btn-primary" wire:click="save" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('common.save') }}</button>
+                                    <button type="button" class="btn btn-light" wire:click="pruneNow" @disabled(! $canManageSettings)>
+                                        <i class="ri-delete-bin-6-line me-1"></i>{{ __('settings.preview_prune') }}
+                                    </button>
                                     <button type="button" class="btn btn-outline-danger" wire:click="clearAllLogs"
                                             wire:confirm="{{ __('settings.clear_all_logs_confirm') }}" wire:loading.attr="disabled">
                                         <i class="ri-delete-bin-line me-1" aria-hidden="true"></i>{{ __('settings.clear_all_logs') }}
                                     </button>
+                                </div>
+                                @if ($prunePreview && $canManageSettings)
+                                    <div class="alert alert-warning mt-2" role="alert">
+                                        <p>{{ __('settings.delete_logs_older_than_confirm', ['days' => $prunePreview['days'], 'cutoff' => $prunePreview['cutoff']]) }}</p>
+                                        <button type="button" class="btn btn-danger" wire:click="confirmPrune" wire:loading.attr="disabled">{{ __('settings.prune_now') }}</button>
+                                        <button type="button" class="btn btn-light" wire:click="cancelPrune">{{ __('common.cancel') }}</button>
+                                    </div>
+                                @endif
+                                @if ($pruneResult)
+                                    {{-- pre-line keeps the line breaks the pruner emits; rd-mono adds the
+                                         break-anywhere guard, since the counts are printed per table name. --}}
+                                    <div class="alert alert-info py-2 mt-2 mb-0 rd-mono" style="white-space: pre-line;">{{ $pruneResult }}</div>
                                 @endif
                             </div>
-                            @if ($prunePreview && $canManageSettings)
-                                <div class="alert alert-warning mt-2" role="alert">
-                                    <p>{{ __('settings.delete_logs_older_than_confirm', ['days' => $prunePreview['days'], 'cutoff' => $prunePreview['cutoff']]) }}</p>
-                                    <button type="button" class="btn btn-danger" wire:click="confirmPrune" wire:loading.attr="disabled">{{ __('settings.prune_now') }}</button>
-                                    <button type="button" class="btn btn-light" wire:click="cancelPrune">{{ __('common.cancel') }}</button>
-                                </div>
-                            @endif
-                            @if ($pruneResult)
-                                {{-- pre-line keeps the line breaks the pruner emits; rd-mono adds the
-                                     break-anywhere guard, since the counts are printed per table name. --}}
-                                <div class="alert alert-info py-2 mt-2 mb-0 rd-mono" style="white-space: pre-line;">{{ $pruneResult }}</div>
-                            @endif
                         </div>
-                    </div>
+                    @endif
 
                     <div class="card">
                         <div class="card-header">
@@ -985,9 +994,11 @@
         </div>
 
         {{-- =========================== BACKUPS =========================== --}}
+        @if (auth()->user()?->is_admin)
         <div class="tab-pane {{ $tab === 'backups' ? 'show active' : '' }}">
             @livewire(App\Livewire\BackupManager::class)
         </div>
+        @endif
 
     </div>
 </div>

@@ -3,9 +3,13 @@
 use App\Livewire\BackupManager;
 use App\Livewire\ClientDownloadManager;
 use App\Models\AddressBook;
+use App\Models\ApiToken;
 use App\Models\ClientDownload;
 use App\Models\ClientToken;
 use App\Models\ConsoleAudit;
+use App\Models\DeviceShare;
+use App\Models\DeviceShareSession;
+use App\Models\Invitation;
 use App\Models\OidcAuthRequest;
 use App\Models\PasswordReset;
 use App\Models\RelayNode;
@@ -270,6 +274,55 @@ it('restores every data table and stages the server files', function () {
     expect(fn () => $service->restore($backup['path']))->toThrow(RuntimeException::class, 'pending');
     expect(fn () => $service->create())->toThrow(RuntimeException::class, 'pending');
 });
+
+it('restores automation but never an invitation, viewer lease or usable share from either archive format', function (bool $legacy) {
+    $admin = backupAdmin();
+    $device = \App\Models\Device::create(['rustdesk_id' => '654321', 'uuid' => 'backup-peer']);
+    $share = DeviceShare::create([
+        'user_id' => $admin->id, 'device_id' => $device->id, 'label' => 'Test', 'max_viewers' => 2,
+        'token_hash' => DeviceShare::newToken()['hash'], 'expires_at' => now()->addHour(),
+    ]);
+    $revoked = DeviceShare::create([
+        'user_id' => $admin->id, 'device_id' => $device->id, 'label' => 'Previously revoked', 'max_viewers' => 1,
+        'token_hash' => DeviceShare::newToken()['hash'], 'expires_at' => now()->addHour(), 'revoked_at' => now()->subDay(),
+    ]);
+    $revokedAt = $revoked->fresh()->revoked_at->timestamp;
+    $session = $share->sessions()->create([
+        'key_hash' => hash('sha256', 'viewer'), 'started_at' => now(), 'last_seen_at' => now(),
+    ]);
+    [$pending] = Invitation::issue(['username' => 'pending', 'email' => 'p@example.test'], $admin);
+    [$accepted] = Invitation::issue(['username' => 'accepted', 'email' => 'a@example.test'], $admin);
+    $accepted->update(['accepted_at' => now()]);
+    [, $secret] = ApiToken::issue($admin, 'active', ['device' => 'r']);
+    ApiToken::issue($admin, 'expired', [], now()->subHour());
+    ApiToken::issue($admin, 'disabled', [])[0]->update(['is_active' => false]);
+    $backup = app(BackupService::class)->create();
+    $manifest = $backup['manifest'];
+    expect($manifest['tables'])->not->toHaveKey('device_share_sessions')
+        ->and($manifest['tables']['invitations'])->toBe(1);
+    if ($legacy) {
+        $tar = new PharData($backup['path']);
+        foreach (['device_share_sessions' => $session, 'invitations' => $pending] as $table => $model) {
+            $file = 'db/'.$table.'.ndjson.gz';
+            $rows = isset($tar[$file]) ? gzdecode($tar[$file]->getContent()) : '';
+            $tar->addFromString($file, gzencode($rows.json_encode($model->getRawOriginal(), JSON_THROW_ON_ERROR)."\n"));
+            $manifest['tables'][$table] = ($manifest['tables'][$table] ?? 0) + 1;
+        }
+        $tar->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        unset($tar);
+    }
+    $share->update(['revoked_at' => now()]);
+    ApiToken::query()->delete();
+    $component = Livewire::test(BackupManager::class)->call('restore', $backup['name'])->assertSet('notice.tone', 'success');
+    expect($component->get('notice')['text'])->toContain(__('messages.restore_access', ['count' => 1]))
+        ->and(ConsoleAudit::where('action', 'backup.restore')->sole()->summary)->toContain('1 active API tokens')
+        ->and(DeviceShareSession::count())->toBe(0)
+        ->and($share->refresh()->revoked_at)->not->toBeNull()
+        ->and($revoked->refresh()->revoked_at->timestamp)->toBe($revokedAt)
+        ->and(Invitation::sole()->id)->toBe($accepted->id)
+        ->and(ApiToken::count())->toBe(3)
+        ->and(ApiToken::findValid($secret)?->name)->toBe('active');
+})->with([false, true]);
 
 it('restores device links and per-book rights without reviving a native grant', function (bool $legacy) {
     $user = User::factory()->create();
@@ -860,6 +913,8 @@ it('imports a legacy archive and stages its server identity in the configured di
     expect($service->import($archive, $name))->toBe($name)
         ->and($service->list()[0]['manifest']['app'])->toBe('cortendesk')
         ->and(Artisan::call('idesk:restore', ['backup' => $name, '--force' => true]))->toBe(0)
+        ->and(Artisan::output())->toContain('0 active API tokens')
+        ->and(ConsoleAudit::where('action', 'backup.restore')->sole()->summary)->toContain('0 active API tokens')
         ->and(RelayNode::sole()->endpoint())->toBe('old.example:31117')
         ->and(Setting::get('rdgen_url'))->toBe('original')
         ->and(file_get_contents($this->dir.'/server-state/id_ed25519'))->toBe($currentKey)
@@ -1751,19 +1806,38 @@ it('refuses every backup action to a view-only settings role', function () {
 
     $this->actingAs($viewer)->get(route('settings'))->assertOk();
 
-    Livewire::actingAs($viewer)->test(BackupManager::class)->assertSet('enabled', true)
-        ->call('backupNow')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('save')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('restore', 'cortendesk-backup-20260101-000000.tar')->assertForbidden();
-    Livewire::actingAs($viewer)->test(BackupManager::class)->call('delete', 'cortendesk-backup-20260101-000000.tar')->assertForbidden();
+    Livewire::actingAs($viewer)->test(BackupManager::class)->assertForbidden();
+    $manager = User::factory()->create(['role_id' => Role::create([
+        'name' => 'Delegated settings', 'permissions' => ['setting' => 'rw'],
+    ])->id]);
+    $this->actingAs($manager)->get(route('settings'))->assertOk()->assertDontSee('wire:click="backupNow"', false);
+    Livewire::actingAs($manager)->test(BackupManager::class)->assertForbidden();
 
     touch(app(BackupService::class)->directory().'/cortendesk-backup-20260101-000000.tar');
-    // console-can bounces to the overview rather than rendering a 403.
+    $this->actingAs($manager)->get(route('settings.backups.download', 'cortendesk-backup-20260101-000000.tar'))
+        ->assertRedirect(route('overview'));
     $this->actingAs($viewer)->get(route('settings.backups.download', 'cortendesk-backup-20260101-000000.tar'))
         ->assertRedirect(route('overview'));
 });
 
-it('lets a manager download a backup and 404s on anything else', function () {
+it('denies backup actions on an already mounted component after demotion', function () {
+    $admin = backupAdmin();
+    $role = Role::create(['name' => 'Former admin', 'permissions' => ['setting' => 'rw']]);
+    $actions = [
+        'backupNow' => [], 'save' => [], 'testTarget' => [], 'restoreUpload' => [],
+        'restore' => ['cortendesk-backup-20260101-000000.tar'],
+        'delete' => ['cortendesk-backup-20260101-000000.tar'],
+    ];
+    foreach ($actions as $method => $args) {
+        $admin->update(['is_admin' => true]);
+        $component = Livewire::actingAs($admin)->test(BackupManager::class)
+            ->assertViewHas('canManage', true);
+        $admin->update(['is_admin' => false, 'role_id' => $role->id]);
+        $component->call($method, ...$args)->assertForbidden();
+    }
+});
+
+it('lets a super-admin download a backup and 404s on anything else', function () {
     backupAdmin();
     $backup = app(BackupService::class)->create();
 

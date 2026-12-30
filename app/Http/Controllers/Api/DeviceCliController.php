@@ -39,7 +39,7 @@ use Illuminate\Support\Str;
  * Permissions: the base assign needs a Device rw token (enforced by the
  * `api-token-can:device,rw` route middleware). Any `address_book_*` field
  * additionally needs address_book rw, and `strategy_name` additionally needs
- * strategy rw — both checked here, because the route middleware can only ask
+ * strategy rw and a super-admin owner. The route middleware can only ask
  * one question and this endpoint reaches into three areas.
  */
 class DeviceCliController extends Controller
@@ -68,6 +68,11 @@ class DeviceCliController extends Controller
 
     public function assign(Request $request): Response
     {
+        $actor = $request->attributes->get('api_token')?->user;
+        if ($request->has('strategy_name') && ! $actor?->is_admin) {
+            return $this->message('Only a super-admin can assign a strategy.', 403);
+        }
+
         $id = trim(DeviceId::fromInput($request->input('id')));
         $uuid = trim(DeviceUuid::fromInput($request->input('uuid')) ?? '');
 
@@ -77,6 +82,12 @@ class DeviceCliController extends Controller
 
         // At least one recognized assign flag must be present (the client
         // enforces this too — src/core_main.rs:581-599).
+        foreach (array_unique([...self::ASSIGN_FLAGS, ...self::AB_FIELDS]) as $field) {
+            $value = $request->input($field);
+            if ($value !== null && ! is_string($value)) {
+                return $this->message("{$field} must be a string.", 400);
+            }
+        }
         $hasFlag = false;
         foreach (self::ASSIGN_FLAGS as $flag) {
             if ($request->filled($flag)) {
@@ -117,7 +128,7 @@ class DeviceCliController extends Controller
         }
 
         try {
-            return DB::transaction(fn () => $this->applyAssignment($request, $id, $uuid));
+            return DB::transaction(fn () => $this->applyAssignment($request, $id, $uuid), 3);
         } catch (UniqueConstraintViolationException) {
             // Another registration may have won the same device ID.
             return $this->message('Assignment conflict. Refresh and retry.', 409);
@@ -201,7 +212,7 @@ class DeviceCliController extends Controller
             ($device && (! Device::ownershipVisibleTo($actor)->whereKey($device->id)->exists()
                 || ! DeviceUuid::matches($device->uuid, $uuid)))
             || ($groupChange !== null && $groupChange !== $device?->device_group_id && ! in_array($groupChange, $actor->accessibleDeviceGroupIds(), true))
-            || ($userChange !== null && $userChange !== ($device?->user_id ?? $actor->id))
+            || ($userChange !== null && $userChange !== ($device ? $device->user_id : $actor->id))
             || (! $device && $userChange !== $actor->id && $groupChange === null)
         )) {
             return $this->message('Device assignment outside your scope.', 403);

@@ -8,8 +8,10 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\GroupAccess;
 use App\Models\UserGroup;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Url;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class GroupList extends Component
@@ -22,8 +24,10 @@ class GroupList extends Component
     // Modal state — $editing null means "create".
     public bool $showModal = false;
 
+    #[Locked]
     public string $modalType = 'devices'; // devices|users
 
+    #[Locked]
     public ?int $editing = null;
 
     public string $name = '';
@@ -43,9 +47,15 @@ class GroupList extends Component
      * Groups needs "View" to open (PLAN D4). The `group` area covers BOTH
      * device groups and user groups, exactly as the API-token matrix does.
      */
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('group', 'r');
+        $this->tab = $this->validType($this->tab);
+    }
+
+    public function mount(): void
+    {
+        $this->tab = $this->validType($this->tab);
     }
 
     public function setTab(string $tab): void
@@ -64,6 +74,14 @@ class GroupList extends Component
         $this->showModal = true;
     }
 
+    private function authorizeGroup(DeviceGroup|UserGroup $group): void
+    {
+        $ids = $group instanceof DeviceGroup
+            ? $this->grantableDeviceGroupIds([$group->id])
+            : $this->grantableUserGroupIds([$group->id]);
+        abort_if($ids === [], 403);
+    }
+
     public function edit(string $type, int $id): void
     {
         $this->authorizeConsole('group', 'rw');
@@ -71,6 +89,7 @@ class GroupList extends Component
         $this->resetForm();
         $this->modalType = $this->validType($type);
         $group = $this->model()::findOrFail($id);
+        $this->authorizeGroup($group);
 
         $this->editing = $group->id;
         $this->name = $group->name;
@@ -97,6 +116,12 @@ class GroupList extends Component
             'accessor_group_ids.*' => [Rule::exists('user_groups', 'id')],
         ]);
 
+        DB::transaction(fn () => $this->saveLocked($validated), 3);
+        $this->closeModal();
+    }
+
+    private function saveLocked(array $validated): void
+    {
         $deviceGroupIds = array_map('intval', $validated['device_group_ids'] ?? []);
         $accessorGroupIds = array_map('intval', $validated['accessor_group_ids'] ?? []);
         unset($validated['device_group_ids'], $validated['accessor_group_ids']);
@@ -104,10 +129,14 @@ class GroupList extends Component
         $validated['note'] = ($validated['note'] ?? '') !== '' ? $validated['note'] : null;
 
         if ($this->editing) {
-            $group = $this->model()::findOrFail($this->editing);
+            $group = $this->model()::lockForUpdate()->findOrFail($this->editing);
+            $this->authorizeGroup($group);
             $group->update($validated);
         } else {
             $group = $this->model()::create($validated);
+            if ($group instanceof DeviceGroup && ! auth()->user()->is_admin) {
+                auth()->user()->deviceGroups()->attach($group->id);
+            }
         }
 
         // ---- Escalation guards for a delegated group-manager (PLAN D4) -------
@@ -118,32 +147,14 @@ class GroupList extends Component
         // otherwise grant themselves the whole fleet. They may only ever pass on
         // folders they can already see, and grants outside their reach are left
         // exactly as they were — the editor never showed them.
-        $actor = auth()->user();
-        $isSuperAdmin = (bool) $actor?->is_admin;
-
-        // Folder access granted to every member of this user group.
         if ($group instanceof UserGroup) {
-            if (! $isSuperAdmin) {
-                $existing = $group->deviceGroups()->pluck('device_groups.id')
-                    ->map(fn ($id) => (int) $id)->all();
-                $deviceGroupIds = array_values(array_unique(array_merge(
-                    $this->grantableDeviceGroupIds($deviceGroupIds),
-                    array_diff($existing, $this->grantableDeviceGroupIds($existing)),
-                )));
-            }
-
-            $group->deviceGroups()->sync($deviceGroupIds);
+            $group->deviceGroups()->sync($this->grantableDeviceGroupIds($deviceGroupIds));
         }
-
-        // "Accessed from": user groups whose members may see this group (B4).
-        // A group can never be accessed from itself.
-        //
-        // On a DEVICE group this is the same grant from the other side, so a
-        // delegate may only edit it for a folder they can see themselves.
-        if ($group instanceof DeviceGroup && ! $isSuperAdmin
-            && $this->grantableDeviceGroupIds([$group->id]) === []) {
-            $accessorGroupIds = $group->accessorUserGroupIds();
-        }
+        $existing = $group->accessorUserGroupIds();
+        $accessorGroupIds = array_unique(array_merge(
+            $this->grantableUserGroupIds($accessorGroupIds),
+            array_diff($existing, $this->grantableUserGroupIds($existing)),
+        ));
 
         $group->syncAccessorUserGroups(
             $group instanceof UserGroup
@@ -158,26 +169,28 @@ class GroupList extends Component
             'group',
             $group->name,
         );
-
-        $this->closeModal();
     }
 
     public function deleteGroup(string $type, int $id): void
     {
         $this->authorizeConsole('group', 'rw');
 
-        $type = $this->validType($type);
+        DB::transaction(fn () => $this->deleteLocked($this->validType($type), $id), 3);
+    }
 
+    private function deleteLocked(string $type, int $id): void
+    {
         if ($type === 'devices') {
-            $group = DeviceGroup::findOrFail($id);
+            $group = DeviceGroup::lockForUpdate()->findOrFail($id);
+            $this->authorizeGroup($group);
             $name = $group->name;
             Device::where('device_group_id', $id)->update(['device_group_id' => null]);
             GroupAccess::purgeFor(GroupAccess::TARGET_DEVICE_GROUP, $group->id);
             $group->delete();
         } else {
-            $group = UserGroup::findOrFail($id);
+            $group = UserGroup::lockForUpdate()->findOrFail($id);
+            $this->authorizeGroup($group);
             // Deleting the group would also remove all of its memberships.
-            abort_if($this->grantableUserGroupIds([$id]) === [], 403);
             $name = $group->name;
             $group->users()->detach();
             $group->deviceGroups()->detach();
@@ -215,13 +228,16 @@ class GroupList extends Component
 
     public function render()
     {
+        $this->tab = $this->validType($this->tab);
+        $devices = $this->grantableDeviceGroups()->loadCount('devices');
+
         return view('livewire.group-list', [
-            'deviceGroups' => DeviceGroup::withCount('devices')->orderBy('name')->get(),
-            'userGroups' => UserGroup::withCount('users')->with('deviceGroups')->orderBy('name')->get(),
+            'deviceGroups' => $devices,
+            'userGroups' => $this->grantableUserGroups()->loadCount('users')->load('deviceGroups'),
             // The folder picker inside the editor offers only what save() would
             // accept from this actor; the lists above are the screen itself and
             // stay whole.
-            'grantableDeviceGroups' => $this->grantableDeviceGroups(),
+            'grantableDeviceGroups' => $devices,
         ]);
     }
 }

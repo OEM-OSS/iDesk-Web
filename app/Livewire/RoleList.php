@@ -6,6 +6,7 @@ use App\Models\ConsoleAudit;
 use App\Models\Role;
 use App\Support\Permissions;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -23,6 +24,7 @@ class RoleList extends Component
     public bool $showModal = false;
 
     /** null = creating, otherwise the role id being edited. */
+    #[Locked]
     public ?int $editing = null;
 
     public string $name = '';
@@ -34,9 +36,14 @@ class RoleList extends Component
 
     public bool $require_two_factor = false;
 
+    public function boot(): void
+    {
+        $actor = auth()->user();
+        abort_unless($actor?->is_active && $actor->is_admin, 403);
+    }
+
     public function mount(): void
     {
-        abort_unless(auth()->user()?->is_admin, 403);
         $this->resetForm();
     }
 

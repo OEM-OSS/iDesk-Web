@@ -176,7 +176,7 @@
                 @php
                     $rdgenUrl = \App\Models\Setting::get('rdgen_url', config('idesk.rdgen_url'));
                 @endphp
-                @if ($rdgenUrl)
+                @if (is_string($rdgenUrl) && preg_match('~^https?://~i', $rdgenUrl) === 1)
                     <li class="rd-nav-item">
                         <a href="{{ $rdgenUrl }}" target="_blank" rel="noopener" class="rd-nav-link" title="{{ __('common.build_installers') }}">
                             <i class="ri-install-line" aria-hidden="true"></i>

@@ -10,8 +10,10 @@ define('LARAVEL_START', microtime(true));
 // root-owned cache and backup files that php-fpm (www-data) cannot open: a
 // root-run backup broke "Back up now" for good. Become www-data first. The
 // entrypoint sets IDESK_AS_ROOT=1 for its own setup.
-if ((getenv('IDESK_DOCKER') ?: getenv('CORTENDESK_DOCKER')) === '1'
-    && (getenv('IDESK_AS_ROOT') ?: getenv('CORTENDESK_AS_ROOT')) !== '1'
+$docker = getenv('IDESK_DOCKER');
+$asRoot = getenv('IDESK_AS_ROOT');
+if (($docker === false ? getenv('CORTENDESK_DOCKER') : $docker) === '1'
+    && ($asRoot === false ? getenv('CORTENDESK_AS_ROOT') : $asRoot) !== '1'
     && function_exists('posix_geteuid') && posix_geteuid() === 0
     && ($www = posix_getpwnam('www-data')) !== false) {
     if (posix_initgroups('www-data', $www['gid']) && posix_setgid($www['gid']) && posix_setuid($www['uid'])) {

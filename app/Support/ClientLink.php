@@ -33,6 +33,7 @@ class ClientLink
      */
     private static function encode(string $id): string
     {
+        $id = preg_replace('/[\x00-\x1F\x7F\x{2028}\x{2029}]/u', '', $id) ?? '';
         [$path, $query] = array_pad(explode('?', $id, 2), 2, '');
         $path = str_replace(['%40', '%3A', '%2F'], ['@', ':', '/'], rawurlencode($path));
         if ($query === '') {
@@ -72,6 +73,13 @@ class ClientLink
     public static function normalize(string $value): string
     {
         $scheme = strtolower(trim(explode(':', trim($value), 2)[0]));
+
+        if (in_array($scheme, [
+            'javascript', 'vbscript', 'data', 'blob', 'file', 'about', 'http',
+            'https', 'mailto', 'tel', 'ftp', 'ws', 'wss', 'filesystem',
+        ], true)) {
+            return '';
+        }
 
         return preg_match('/^[a-z][a-z0-9+.-]*$/', $scheme) === 1 ? $scheme : '';
     }

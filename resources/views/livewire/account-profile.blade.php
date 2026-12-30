@@ -129,11 +129,11 @@
         </div>
         <div class="card-body">
             <div class="btn-group" role="group" aria-label="Theme">
-                <input type="radio" class="btn-check" id="theme-dark" value="dark" wire:model.live="theme">
+                <input type="radio" name="theme" class="btn-check" id="theme-dark" value="dark" wire:model.live="theme">
                 <label class="btn btn-outline-primary" for="theme-dark"><i class="ri-moon-line me-1"></i>{{ __('account.dark') }}</label>
-                <input type="radio" class="btn-check" id="theme-light" value="light" wire:model.live="theme">
+                <input type="radio" name="theme" class="btn-check" id="theme-light" value="light" wire:model.live="theme">
                 <label class="btn btn-outline-primary" for="theme-light"><i class="ri-sun-line me-1"></i>{{ __('account.light') }}</label>
-                <input type="radio" class="btn-check" id="theme-system" value="system" wire:model.live="theme">
+                <input type="radio" name="theme" class="btn-check" id="theme-system" value="system" wire:model.live="theme">
                 <label class="btn btn-outline-primary" for="theme-system"><i class="ri-computer-line me-1"></i>{{ __('account.match_system') }}</label>
             </div>
             @error('theme') <div class="text-danger fs-13 mt-2">{{ $message }}</div> @enderror

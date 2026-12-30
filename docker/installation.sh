@@ -212,11 +212,49 @@ idesk_check_database() {
     _external_db=1
 }
 
+idesk_container_root() {
+    [ "${IDESK_DOCKER:-0}" = 1 ] && [ "$(id -u)" = 0 ]
+}
+
+idesk_own_private_file() {
+    [ ! -L "$1" ] || idesk_error 'Unexpected symlink in database or server storage.'
+    [ -e "$1" ] || return 0
+    [ -f "$1" ] && [ "$(stat -c %h -- "$1")" = 1 ] ||
+        idesk_error 'Expected a regular database or server file with a single link.'
+    chown -h www-data:www-data -- "$1" || idesk_error 'Cannot set database or server file owner.'
+}
+
+# A committed restore can be the only surviving copy of the peer database.
+# Its directory is private (0700) and may already be partially consumed.
+idesk_prepare_server_storage() {
+    [ ! -L "$1" ] || idesk_error 'Unexpected server directory symlink.'
+    [ -e "$1" ] || return 0
+    [ -d "$1" ] || idesk_error 'Expected a server directory.'
+    chown -h www-data:www-data "$1" || idesk_error 'Cannot set server directory owner.'
+    for _entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ ! -L "$_entry" ] || idesk_error 'Unexpected link in server storage.'
+        [ -e "$_entry" ] || continue
+        case "${_entry##*/}" in
+            .idesk-restore-*)
+                [ -d "$_entry" ] || idesk_error 'Expected a restore directory.'
+                chown -h www-data:www-data "$_entry" || idesk_error 'Cannot set restore directory owner.'
+                for _member in "$_entry"/* "$_entry"/.[!.]* "$_entry"/..?*; do
+                    idesk_own_private_file "$_member"
+                done ;;
+            *)
+                if [ ! -d "$_entry" ]; then idesk_own_private_file "$_entry"; fi ;;
+        esac
+    done
+}
+
 idesk_peer_state() {
-    php -r '
+    _peer_path=$1
+    set --
+    if idesk_container_root; then set -- su-exec www-data; fi
+    "$@" php -r '
         require "/app/vendor/autoload.php";
         echo App\Services\Backups\ServerRestore::peerState($argv[1]);
-    ' "$1"
+    ' "$_peer_path"
 }
 
 idesk_select_storage() {
@@ -292,6 +330,12 @@ idesk_select_storage() {
     if [ -n "${APP_KEY:-}" ] && [ -s "$_root/.app_key" ] && [ "$APP_KEY" != "$(cat "$_root/.app_key")" ]; then
         idesk_error 'APP_KEY differs from the persisted key. Verify the original deployment.'
     fi
+    # The peer restore check below already opens the console as www-data.
+    if idesk_container_root && [ "${_external_db:-0}" = 0 ] && [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+        for _db_file in "$DB_DATABASE" "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
+            idesk_own_private_file "$_db_file"
+        done
+    fi
     [ "$EMBEDDED" = 1 ] || return 0
 
     RD_DIR="$_root/idesk-server"
@@ -319,6 +363,7 @@ idesk_select_storage() {
             idesk_error 'Unverified legacy .restore files found. Preserve them offline, check the original snapshot and restore again from the archive.'
         fi
     done
+    if idesk_container_root; then idesk_prepare_server_storage "$RD_DIR"; fi
     _private="$RD_DIR/id_ed25519"
     if [ -n "${IDESK_PRIVATE_KEY_FILE:-}" ]; then
         [ -s "$IDESK_PRIVATE_KEY_FILE" ] && [ -r "$IDESK_PRIVATE_KEY_FILE" ] ||
@@ -368,7 +413,7 @@ idesk_select_storage() {
         fi
     fi
     # Only a committed restore can replace a missing or mis-mounted DB.
-    if ! IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction; then
+    if ! IDESK_AS_ROOT=0 IDESK_SERVER_DIR="$RD_DIR" php artisan idesk:apply-server-restore --check-peer-restore --no-interaction; then
         if [ "$_peer_state" = invalid ] && [ -s "$_peers-journal" ]; then
             idesk_error 'Could not verify the peer database with a pending journal. Keep the database and journal together and verify recovery on an offline copy.'
         fi

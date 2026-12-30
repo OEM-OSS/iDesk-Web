@@ -104,6 +104,7 @@ class ClientAuthController extends Controller
         }
 
         $user = User::forLogin($username);
+        $sessionVersion = $user?->browser_session_version;
         // The route still limits each IP. Share this budget across addresses
         // and spellings of one account. Unknown names get the same responses.
         $key = 'client-password:'.($user ? 'id:'.$user->id : 'name:'.hash('sha256', mb_strtolower($username)));
@@ -145,9 +146,8 @@ class ClientAuthController extends Controller
             $lock->release();
         }
 
-        $this->log($request, $username, $ok ? $user : null, $ok);
-
         if (! $ok) {
+            $this->log($request, $username, null, false);
             // Same reasoning as the console form: unauthenticated, repeatable,
             // and delivery is a synchronous HTTP call, so it happens after the
             // response and its cooldown keys on the address alone.
@@ -192,7 +192,7 @@ class ClientAuthController extends Controller
             return $this->challenge($request, $user, 'email');
         }
 
-        return $this->signIn($request, $user);
+        return $this->signIn($request, $user, $sessionVersion);
     }
 
     /**
@@ -248,13 +248,30 @@ class ClientAuthController extends Controller
     {
         $expired = response()->json(['error' => 'Your sign-in expired. Sign in again.']);
 
-        $secret = (string) $request->input('secret', '');
+        $secret = $request->input('secret');
+        if (! is_string($secret) || $secret === '') {
+            return $expired;
+        }
         $key = self::challengeKey($secret);
-        $pending = $secret !== '' ? Cache::get($key) : null;
+        $id = Cache::get($key)['user_id'] ?? null;
+        if (! $id) {
+            return $expired;
+        }
+
+        // All challenges for this account share the console's attempt budget.
+        return Cache::lock('check:code-user:'.$id, 60)->get(
+            fn () => $this->verifyLocked($request, $key, $expired)
+        ) ?: response()->json(['error' => 'Too many attempts. Try again in 1 second.']);
+    }
+
+    private function verifyLocked(Request $request, string $key, JsonResponse $expired): JsonResponse
+    {
+        $pending = Cache::get($key);
         $user = is_array($pending) ? User::find($pending['user_id']) : null;
 
         // Bound to the device that gave the password.
         if (! $user || ! $user->is_active || $user->isSsoPending() || $user->isSsoProvisioned()
+            || ($pending['expires'] ?? 0) <= now()->timestamp
             || $pending['device_id'] !== (string) $request->input('id', '')
             || ($pending['device_uuid'] ?? null) !== (string) $request->input('uuid', '')
             || ! array_key_exists('session_version', $pending) || $pending['session_version'] !== $user->browser_session_version
@@ -310,18 +327,18 @@ class ClientAuthController extends Controller
         }
 
         // One prompt, one token.
-        if (Cache::pull($key) === null) {
+        if (! Cache::forget($key)) {
             return $expired;
         }
 
         RateLimiter::clear($throttleKey);
         RateLimiter::clear($userKey);
 
-        return $this->signIn($request, $user);
+        return $this->signIn($request, $user, $pending['session_version']);
     }
 
     /** Issue the token and answer with AuthBody. */
-    private function signIn(Request $request, User $user): JsonResponse
+    private function signIn(Request $request, User $user, ?string $sessionVersion): JsonResponse
     {
         $deviceInfo = (array) $request->input('deviceInfo', []);
 
@@ -331,10 +348,13 @@ class ClientAuthController extends Controller
             'os' => $deviceInfo['os'] ?? null,
             'name' => $deviceInfo['name'] ?? null,
             'type' => $deviceInfo['type'] ?? null,
-        ], $request->ip());
+        ], $sessionVersion, $request->ip());
         if ($token === null) {
+            $this->log($request, $user->username, null, false, 'device enrollment failed');
+
             return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
         }
+        $this->log($request, $user->username, $user, true);
 
         // AuthBody: access_token, type and user are required by the client.
         return response()->json([

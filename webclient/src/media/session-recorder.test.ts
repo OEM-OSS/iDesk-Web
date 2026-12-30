@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   LocalSessionRecorder,
+  browserRecordingEnvironment,
   chooseRecordingMime,
   type RecordingEnvironment,
   type RecordingStream,
@@ -102,4 +103,21 @@ describe('LocalSessionRecorder', () => {
     });
     expect(local.start()).toEqual({ ok: false, reason: 'This browser cannot capture the visible remote video.' });
   });
+});
+
+it('keeps a recording URL alive while the browser starts its download, then releases it', () => {
+  vi.useFakeTimers();
+  const link = { style: {}, click: vi.fn(), remove: vi.fn() };
+  vi.stubGlobal('document', { body: { appendChild: vi.fn() }, createElement: () => link });
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:recording', revokeObjectURL: vi.fn() });
+  try {
+    browserRecordingEnvironment.download(new Blob(), 'webm', 0);
+    vi.advanceTimersByTime(1000);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(59_000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:recording');
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });

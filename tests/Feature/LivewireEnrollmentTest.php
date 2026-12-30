@@ -2,6 +2,7 @@
 
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\MailSettings;
 use App\Services\OidcService;
 use Livewire\Livewire;
 
@@ -58,6 +59,19 @@ it('checks each bundled page when an email becomes mandatory', function () {
     $this->postJson(Livewire::getUpdateUri(), ['components' => [$setup, $devices]], ['X-Livewire' => 'true'])
         ->assertRedirect(route('account'));
     expect($user->fresh()->devices_sort)->toBeNull();
+});
+
+it('rechecks mail repair restrictions for every signed page in a bundled update', function () {
+    $admin = User::factory()->admin()->create(['email' => 'repair@example.com']);
+    $this->actingAs($admin);
+    $devices = enrollmentUpdate('devices', 'sortBy', ['alias']);
+    $profile = enrollmentUpdate('account', 'saveProfile', updates: ['name' => 'Repairer']);
+    requireEnrollmentEmail();
+    app(MailSettings::class)->recordFailure('Connection refused');
+    $this->withSession(['mail_repair' => true])
+        ->postJson(Livewire::getUpdateUri(), ['components' => [$profile, $devices]], ['X-Livewire' => 'true'])
+        ->assertRedirect(route('settings', ['tab' => 'email']));
+    expect($admin->fresh()->devices_sort)->toBeNull();
 });
 
 it('allows the missing email to be saved through the account page', function () {

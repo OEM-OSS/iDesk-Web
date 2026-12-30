@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'last_admin' => '至少保留一位已获批准且启用的超级管理员。',
+    'edit_conflict' => '编辑期间账号已发生变更，请刷新页面并重新打开编辑窗口。',
     'staff_changes' => '交接与离职',
     'staff_target' => '处理 :user 的资产与权限',
     'staff_successor' => '接任负责人',

@@ -90,6 +90,7 @@ const REPEAT_MS = 70;
 export class CompactKeyboard {
   readonly el: HTMLElement;
   private readonly model = new CompactKeyboardModel();
+  private readonly stopRepeat: () => void;
 
   constructor(private readonly emit: (a: CompactAction) => void, label: string, hideLabel: string) {
     const el = document.createElement('div');
@@ -103,12 +104,13 @@ export class CompactKeyboard {
     // Never take focus; act on the key, repeat Backspace while held.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let repeat: ReturnType<typeof setInterval> | undefined;
-    const stop = (): void => {
+    this.stopRepeat = (): void => {
       clearTimeout(timer);
       clearInterval(repeat);
       timer = repeat = undefined;
     };
     el.addEventListener('pointerdown', (e) => {
+      this.stopRepeat();
       e.preventDefault();
       const b = (e.target as Element).closest<HTMLButtonElement>('button[data-ck]');
       if (!b) return;
@@ -121,7 +123,9 @@ export class CompactKeyboard {
         }, REPEAT_DELAY_MS);
       }
     });
-    for (const t of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(t, stop);
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'] as const) {
+      el.addEventListener(t, this.stopRepeat);
+    }
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     this.render();
   }
@@ -131,11 +135,17 @@ export class CompactKeyboard {
   }
 
   show(on: boolean): void {
+    if (!on) this.stopRepeat();
     this.el.hidden = !on;
     if (!on && this.model.layer !== 'lower') {
       this.model.layer = 'lower';
       this.render();
     }
+  }
+
+  destroy(): void {
+    this.stopRepeat();
+    this.el.remove();
   }
 
   private fire(key: CKey): void {

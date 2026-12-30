@@ -38,7 +38,7 @@ describe('terminal page mode (own login)', () => {
     vi.unstubAllGlobals();
   });
 
-  function pagePanel(config: SessionConfig | null = null) {
+  function pagePanel(config: SessionConfig | null = null, storageIdentity: import('./common').StorageIdentity | undefined = config ?? undefined) {
     const hooks = {
       persistent: vi.fn(() => false),
       forceRelay: vi.fn(() => false),
@@ -54,6 +54,7 @@ describe('terminal page mode (own login)', () => {
     const panel = new TerminalPanel({
       root: {} as HTMLElement,
       workerUrl: 'worker.js',
+      storageIdentity,
       getConfig: () => config,
       toast,
       page: hooks,
@@ -93,6 +94,27 @@ describe('terminal page mode (own login)', () => {
         terminalPersistent: true, terminalServiceId: 'svc-9',
       }),
     });
+  });
+
+  it('uses the page owner and never restores account services into a share or book', () => {
+    const getItem = vi.fn(() => 'owned');
+    vi.stubGlobal('localStorage', { getItem });
+    vi.stubGlobal('Worker', class { postMessage = vi.fn(); terminate = vi.fn(); });
+    const identity = { ...baseConfig, accountUid: 'alice' };
+    for (const scoped of [
+      identity,
+      { ...identity, ticketRefresh: { book: 'team', url: '/ticket', csrfToken: 'csrf' } },
+      { ...identity, share: {} as import('./common').ShareInfo },
+      { ...identity, accountUid: 'bob' },
+    ]) {
+      const { panel, hooks } = pagePanel(baseConfig, scoped);
+      panel.worker = undefined;
+      hooks.persistent.mockReturnValue(true);
+      panel.connect();
+      expect(panel.serviceStorageKey).toBe('ticketRefresh' in scoped || 'share' in scoped
+        ? null : 'idesk.terminal.v2.' + scoped.accountUid + '.' + 'A'.repeat(43) + '.123456789');
+    }
+    expect(getItem).toHaveBeenCalledTimes(2);
   });
 
   it('hands a refused login to the page and closes the connection', () => {

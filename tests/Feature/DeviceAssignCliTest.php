@@ -21,6 +21,7 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 
 function assignToken(array $perms = ['device' => 'rw']): string
 {
@@ -89,6 +90,24 @@ it('assigns a device to a user by user_name', function () {
     $res->assertOk();
     expect($res->getContent())->toBe('');            // empty body = success
     expect($device->fresh()->user_id)->toBe($user->id);
+});
+
+it('requests three transaction attempts for a CLI assignment', function () {
+    $headers = assignHeaders(assignToken());
+    $device = existingDevice();
+    $db = DB::getFacadeRoot();
+    $probe = Mockery::mock($db);
+    $probe->shouldReceive('transaction')->once()->with(Mockery::type(Closure::class), 3)
+        ->andReturnUsing($db->connection()->transaction(...));
+    DB::swap($probe);
+    try {
+        $this->postJson('/api/devices/cli', [
+            'id' => $device->rustdesk_id, 'uuid' => $device->uuid, 'note' => 'assigned',
+        ], $headers)->assertOk();
+    } finally {
+        DB::swap($db);
+    }
+    expect($device->fresh()->note)->toBe('assigned');
 });
 
 it('returns 404 for an unknown user_name and mutates nothing', function () {
@@ -167,6 +186,23 @@ it('applies strategy_name as a device-level assignment', function () {
     ], assignHeaders($token))->assertOk();
 
     expect($device->fresh()->strategy_id_resolved)->toBe($policy->id);
+});
+
+it('denies a delegated CLI policy assignment even on an owned device with both grants', function () {
+    $rights = ['device' => 'rw', 'strategy' => 'rw', 'token' => 'rw'];
+    $role = Role::create(['name' => 'Deploy policies', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    [, $plain] = ApiToken::issue($actor, 'deploy', $rights);
+    $device = existingDevice(['user_id' => $actor->id, 'note' => 'untouched']);
+    $policy = Strategy::create(['name' => 'Restricted']);
+    foreach ([$policy->name, 'Unknown', ''] as $name) {
+        $this->postJson('/api/devices/cli', [
+            'id' => $device->rustdesk_id, 'uuid' => $device->uuid,
+            'strategy_name' => $name, 'note' => 'changed',
+        ], assignHeaders($plain))->assertForbidden();
+    }
+    expect($device->fresh()->assignedStrategyId())->toBeNull()
+        ->and($device->fresh()->note)->toBe('untouched');
 });
 
 it('rejects an unknown strategy_name before mutating anything', function () {
@@ -451,3 +487,32 @@ it('allows delegated enrollment of matching pending devices and new devices in g
     $this->postJson('/api/devices/cli', $body, $headers)->assertOk();
     expect(Device::where('rustdesk_id', $body['id'])->sole()->device_group_id)->toBe($group->id);
 });
+
+it('allows a first registration for self without claiming an existing ownerless peer', function () {
+    $rights = ['device' => 'rw', 'token' => 'rw'];
+    $role = Role::create(['name' => 'Deployer', 'permissions' => Role::normalizePermissions($rights)]);
+    $actor = User::factory()->create(['role_id' => $role->id]);
+    $group = DeviceGroup::create(['name' => 'Field']);
+    $actor->deviceGroups()->attach($group->id);
+    $entry = existingDevice(['device_group_id' => $group->id]);
+    [, $token] = ApiToken::issue($actor, 'deploy', $rights);
+    $headers = assignHeaders($token);
+    $this->postJson('/api/devices/cli', [
+        'id' => $entry->rustdesk_id, 'uuid' => $entry->uuid, 'user_name' => $actor->username,
+    ], $headers)->assertForbidden();
+    expect($entry->fresh()->user_id)->toBeNull();
+    $this->postJson('/api/devices/cli', [
+        'id' => '733333333', 'uuid' => 'fresh-device', 'user_name' => $actor->username,
+    ], $headers)->assertOk();
+    expect(Device::where('rustdesk_id', '733333333')->sole()->user_id)->toBe($actor->id);
+});
+
+it('rejects a structured CLI field before any mutation', function (string $field) {
+    $token = assignToken(['device' => 'rw', 'strategy' => 'rw', 'address_book' => 'rw']);
+    $this->postJson('/api/devices/cli', [$field => ['nested']] + [
+        'id' => '55555555', 'uuid' => 'fresh-device', 'note' => 'register',
+    ], assignHeaders($token))->assertStatus(400);
+    expect(Device::count())->toBe(0);
+})->with(['device_name', 'device_username', 'user_name', 'device_group_name', 'strategy_name',
+    'note', 'address_book_name', 'address_book_guid', 'address_book_note', 'address_book_password',
+    'address_book_alias', 'address_book_tag']);

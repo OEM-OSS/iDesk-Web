@@ -18,12 +18,15 @@ describe('address-book session config', () => {
     app.cfg = g;
     app.refusedAddressBookPeers = new Set<string>();
     app.el = {
+      root: { dataset: {} },
+      peerSub: { textContent: '' },
+      toast: { classList: { remove: vi.fn() } },
       saveCheckbox: { checked: false },
       peerIdInput: { value: '123 456 789' },
       passwordInput: { value: '', focus: vi.fn(), select: vi.fn() },
     };
     for (const name of [
-      'clearRestartFlow', 'teardown', 'hideTwoFactor', 'showOverlay', 'setOverlayBusy',
+      'clearRestartFlow', 'teardown', 'hideTwoFactor', 'closeSide', 'showOverlay', 'setOverlayBusy',
       'setOverlayError', 'setLoggedOutFlag', 'secureContextProblem', 'startSession',
     ]) app[name] = vi.fn();
     const connect = (id: string) => {
@@ -37,6 +40,8 @@ describe('address-book session config', () => {
     expect(app.pendingHashHex).toBeUndefined();
     expect(app.sessionHashHex).toBeUndefined();
     app.onEvent({ t: 'loginError', message: 'wrong password' });
+    expect(app.state).toBe('error');
+    expect(app.el.root.dataset.state).toBe('error');
     const prompt = app.el.passwordInput.placeholder;
     app.hydrateSavedPassword('123456789');
     expect(app.el.passwordInput.placeholder).toBe(prompt);

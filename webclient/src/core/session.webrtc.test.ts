@@ -2,16 +2,16 @@
 // race against the relay and the handshake over the data channel.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import sodium from 'libsodium-wrappers';
-import type { SessionEvent } from './contracts';
-import { Hash, IdPk, Message } from '../gen/message';
+import type { SessionEvent, RelayRoute } from './contracts';
+import { Clipboard, ClipboardFormat, Hash, IdPk, Message } from '../gen/message';
 import { RelayResponse, RendezvousMessage } from '../gen/rendezvous';
 import { sodiumReady } from './crypto';
 import { Session, type SessionSinks } from './session';
-import { CANDIDATE_RESEND_MS, RELAY_FALLBACK_DELAY_MS, encodeEndpoint, type CandidateInit } from './webrtc';
+import { CANDIDATE_RESEND_MS, RELAY_FALLBACK_DELAY_MS, RTC_AFTER_RELAY_LOSS_MS, encodeEndpoint, type CandidateInit } from './webrtc';
 
 const PEER_ID = '123456789';
 const OFFER_KEY = 'sha-256 0A:0B';
-const DEVICE_FP = 'sha-256 DE:VI:CE';
+const DEVICE_FP = `sha-256 ${Array(32).fill('DE').join(':')}`;
 const ANSWER_SDP = [
   'v=0', 'o=- 1 2 IN IP4 0.0.0.0', 's=-', 't=0 0',
   'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
@@ -49,7 +49,7 @@ function signedId(ed: sodium.KeyPair, box: sodium.KeyPair, dtlsFingerprint = '')
   return Message.encode({ union: { $case: 'signed_id', signed_id: { id: sodium.crypto_sign(idpk, ed.privateKey) } } }).finish();
 }
 
-function harness(webrtc?: { hairpinCidrs?: string[] }) {
+function harness(webrtc?: { hairpinCidrs?: string[] }, route: Partial<RelayRoute> = {}) {
   const events: SessionEvent[] = [];
   const signaling: Uint8Array[] = [];
   const sent: { via: string; bytes: Uint8Array }[] = [];
@@ -84,6 +84,7 @@ function harness(webrtc?: { hairpinCidrs?: string[] }) {
       password: 'pw',
       myId: 'web-1',
       myName: 'tester',
+      ...route,
       ...(webrtc ? { webrtc: { iceServers: [], ...webrtc } } : {}),
     },
     sinks,
@@ -109,6 +110,21 @@ function startRacing(h: ReturnType<typeof harness>, answer = ANSWER) {
 }
 
 describe('WebRTC offer and candidates', () => {
+  it('retires candidate retries and the held relay timer when disconnected mid-race', async () => {
+    const h = harness();
+    startRacing(h);
+    h.session.onLocalCandidate(LOCAL);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    h.session.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+    const count = h.iceCandidates().length;
+    h.session.onLocalCandidate(LOCAL);
+    vi.advanceTimersByTime(CANDIDATE_RESEND_MS + RELAY_FALLBACK_DELAY_MS);
+    expect(h.iceCandidates()).toHaveLength(count);
+    expect(h.transports()).toEqual([]);
+  });
+
   it('puts the offer in the punch request', () => {
     const h = harness();
     h.session.start({ endpoint: 'webrtc://offer', sessionKey: OFFER_KEY });
@@ -174,9 +190,17 @@ describe('WebRTC offer and candidates', () => {
     expect(h.remote).toEqual([{ candidate: 'candidate:9 1 udp 1 198.51.100.4 7000 typ host', sdpMid: '0', sdpMLineIndex: 0 }]);
   });
 
-  it('goes relay-only when the device sends no answer', async () => {
+  it.each([
+    ['absent', ''],
+    ['offer', encodeEndpoint({ type: 'offer', sdp: ANSWER_SDP })],
+    ['duplicate', encodeEndpoint({ type: 'answer', sdp: ANSWER_SDP + `a=fingerprint:${DEVICE_FP}` })],
+    ['weak', encodeEndpoint({ type: 'answer', sdp: ANSWER_SDP.replace('sha-256', 'sha-1') })],
+  ])('goes relay-only for an invalid answer (%s)', async (_, answer) => {
     const h = harness();
-    startRacing(h, '');
+    startRacing(h, answer);
+    expect(h.calls).toContain('webrtcClose');
+    expect(h.calls.some(c => c.startsWith('answer:'))).toBe(false);
+    h.session.onWebRtcOpen(false);
     h.session.onLocalCandidate(LOCAL);
     expect(h.iceCandidates()).toEqual([]);
     await h.session.onRelayBytes(signedId(h.ed, h.box));
@@ -186,6 +210,61 @@ describe('WebRTC offer and candidates', () => {
 });
 
 describe('WebRTC race and handshake', () => {
+  it.each(['blocked', 'open', 'later', 'turn'])('bounds an unverified WebRTC path after WSS loss (%s)', async path => {
+    const uid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const h = harness(undefined, {
+      relayCandidateVersion: 2,
+      relayCandidates: [
+        { uid, relay_server: 'relay:21117', ws_url: 'wss://relay.test/one' },
+        { uid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', relay_server: 'second:21117', ws_url: 'wss://relay.test/two' },
+      ],
+    });
+    startRacing(h);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    if (path === 'open' || path === 'turn') h.session.onWebRtcOpen(path === 'turn');
+    expect(h.session.onRelayClosed()).toBe(false);
+    vi.advanceTimersByTime(RTC_AFTER_RELAY_LOSS_MS - 1);
+    if (path === 'later') h.session.onWebRtcOpen(false);
+    expect(h.session.onRelayClosed()).toBe(false);
+    expect(h.events.some(e => e.t === 'relayMismatch')).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(h.calls).toContain('webrtcClose');
+    expect(h.session.currentState).toBe('closed');
+    h.session.onWebRtcClosed();
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    expect(h.events.filter(e => e.t === 'relayMismatch')).toEqual([{ t: 'relayMismatch', failedUid: uid }]);
+    expect(h.transports()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['disconnect', 'verified', 'timeout'])('cleans up the WSS loss deadline on %s', async outcome => {
+    const h = harness();
+    startRacing(h);
+    h.session.onRelayClosed();
+    if (outcome === 'disconnect') h.session.disconnect();
+    if (outcome === 'verified') {
+      h.session.onWebRtcOpen(false);
+      await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    }
+    if (outcome !== 'timeout') expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(RTC_AFTER_RELAY_LOSS_MS);
+    expect(h.session.currentState).toBe(outcome === 'timeout' ? 'error' : outcome === 'verified' ? 'handshake' : 'closed');
+    expect(h.events.some(e => e.t === 'relayMismatch')).toBe(false);
+  });
+
+  it('drops oversized uncompressed clipboard messages before decoding text', async () => {
+    const h = harness();
+    startRacing(h);
+    h.session.onWebRtcOpen(false);
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
+    const send = (content: Uint8Array) => h.session.onWebRtcMessage(Message.encode({
+      union: { $case: 'clipboard', clipboard: Clipboard.fromPartial({ format: ClipboardFormat.Text, content }) },
+    }).finish());
+    await send(new Uint8Array(8 * 1024 * 1024 + 1));
+    await send(Uint8Array.of(65));
+    expect(h.events.filter(e => e.t === 'clipboard')).toEqual([{ t: 'clipboard', text: 'A' }]);
+  });
+
   it('a direct connection wins, is bound to the signed fingerprint, and drops the relay', async () => {
     const h = harness();
     startRacing(h);
@@ -237,6 +316,45 @@ describe('WebRTC race and handshake', () => {
     expect(Message.decode(h.sent.at(-1)!.bytes).union?.$case).toBe('public_key');
     await h.session.onWebRtcMessage(signedId(h.ed, h.box, DEVICE_FP));
     expect(h.transports()).toEqual(['relay']);
+  });
+
+  it.each(['before', 'after', 'held'])('renews a lost relay %s failed WebRTC identity binding', async order => {
+    const uid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const h = harness(undefined, {
+      relayCandidateVersion: 2,
+      relayCandidates: [
+        { uid, relay_server: 'relay:21117', ws_url: 'wss://relay.test/one' },
+        { uid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', relay_server: 'second:21117', ws_url: 'wss://relay.test/two' },
+      ],
+    });
+    startRacing(h);
+    h.session.onWebRtcOpen(false);
+    if (order === 'held') await h.session.onRelayBytes(signedId(h.ed, h.box));
+    if (order !== 'after') expect(h.session.onRelayClosed()).toBe(false);
+    await h.session.onWebRtcMessage(signedId(h.ed, h.box, 'sha-256 BAD'));
+    if (order === 'after') expect(h.session.onRelayClosed()).toBe(false);
+    expect(h.events.at(-1)).toEqual({ t: 'relayMismatch', failedUid: uid });
+    expect(h.transports()).toEqual([]);
+    expect(h.sent.filter(s => s.via === 'webrtc')).toEqual([]);
+  });
+
+  it('retries another relay when both the held relay and racing WebRTC close', async () => {
+    const uid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const h = harness(undefined, {
+      relayCandidateVersion: 2,
+      relayCandidates: [
+        { uid, relay_server: 'relay:21117', ws_url: 'wss://relay.test/one' },
+        { uid: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', relay_server: 'second:21117', ws_url: 'wss://relay.test/two' },
+      ],
+    });
+    startRacing(h);
+    await h.session.onRelayBytes(signedId(h.ed, h.box));
+    expect(h.session.onRelayClosed()).toBe(false);
+    h.session.onWebRtcClosed();
+    h.session.onWebRtcClosed();
+    expect(h.events.filter(e => e.t === 'relayMismatch')).toEqual([{ t: 'relayMismatch', failedUid: uid }]);
+    expect(h.session.currentState).toBe('closed');
+    expect(h.transports()).toEqual([]);
   });
 
   it('cannot fall back to a relay that closed during the direct handshake', async () => {

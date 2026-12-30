@@ -111,7 +111,7 @@ import { LocalSessionRecorder, type RecordingSurface } from '../media/session-re
 import { VoiceCaptureController, browserVoiceCaptureDeps } from '../media/voice-capture';
 import { voiceCallUiModel } from './voice-call-ui';
 import { VoiceCallAttemptOwner } from './voice-call-attempt';
-import { remoteInputAllowed, type RemoteInputChannel } from './view-only-policy';
+import { remoteCommandAllowed, remoteInputAllowed, type RemoteInputChannel } from './view-only-policy';
 import { htl, tl, tn, lowerLabel } from '../i18n';
 import {
   loadPrefs,
@@ -134,7 +134,7 @@ import { showWindowsSessions, watchFirstFrame, type WindowsOffer } from './windo
 // external importers.
 export * from './common';
 
-type RdWindow = Window & { __RD__?: RdGlobalConfig };
+type RdWindow = Window & { __RD__?: RdGlobalConfig; __rdApp?: RdApp };
 
 /** Screen pixels per CSS pixel (Windows display scaling times browser zoom). */
 function devicePixels(): number {
@@ -260,6 +260,10 @@ const SOFT_KEY_CONTROL: Record<SoftKey, ControlKey> = {
 };
 
 export class RdApp {
+  private readonly lifetime = new AbortController();
+  private stopViewport?: () => void;
+  private resizeObserver?: ResizeObserver;
+  private keyboardFrame?: number;
   private cfg: RdGlobalConfig | undefined;
   private el!: Els;
   private canvas!: HTMLCanvasElement;
@@ -403,7 +407,7 @@ export class RdApp {
   private ckbd: CompactKeyboard | undefined;
 
   mount(): void {
-    (window as unknown as { __rdApp?: RdApp }).__rdApp = this; // console/debug handle
+    (window as RdWindow).__rdApp = this; // console/debug handle
     this.cfg = (window as unknown as RdWindow).__RD__;
     this.ensureDom();
     this.renderTopBar();
@@ -414,7 +418,7 @@ export class RdApp {
     this.setupExtraKeys();
     if (coarsePointer()) {
       this.setupMobileBar();
-      trackVisualViewport(this.el.root, (s) => this.onViewportChange(s));
+      this.stopViewport = trackVisualViewport(this.el.root, (s) => this.onViewportChange(s));
     }
 
     const attr = document
@@ -485,7 +489,7 @@ export class RdApp {
       this.endVoiceCall(true);
       this.releaseRemoteSecurityState();
       this.post({ c: 'disconnect' });
-    });
+    }, { signal: this.lifetime.signal });
   }
 
   // --- DOM scaffolding -------------------------------------------------------
@@ -561,7 +565,7 @@ export class RdApp {
     root.dataset.state = 'closed';
     viewport.dataset.fit = 'fit';
     // Safari's own pinch would zoom the whole page out from under the session.
-    viewport.addEventListener('gesturestart', (e) => e.preventDefault());
+    viewport.addEventListener('gesturestart', (e) => e.preventDefault(), { signal: this.lifetime.signal });
     let tpCursor = document.getElementById('rd-tp-cursor');
     if (!tpCursor) {
       tpCursor = document.createElement('div');
@@ -575,7 +579,8 @@ export class RdApp {
     }
     this.tpCursor = tpCursor;
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => this.updateView()).observe(viewport);
+      this.resizeObserver = new ResizeObserver(() => this.updateView());
+      this.resizeObserver.observe(viewport);
     }
     // Scale mode counts screen pixels: follow a move to a monitor with another
     // scaling, or a browser zoom, even when the CSS size stays the same.
@@ -584,7 +589,7 @@ export class RdApp {
         matchMedia(`(resolution: ${devicePixels()}dppx)`).addEventListener('change', () => {
           this.updateView();
           watchDpr();
-        }, { once: true });
+        }, { once: true, signal: this.lifetime.signal });
       };
       watchDpr();
     }
@@ -692,7 +697,7 @@ export class RdApp {
       updateSideLayout();
     };
 
-    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('fullscreenchange', onFullscreenChange, { signal: this.lifetime.signal });
     onFullscreenChange();
   }
 
@@ -835,6 +840,13 @@ export class RdApp {
   }
 
   private toggleViewOnly(): void {
+    if (!this.viewOnly) {
+      this.releaseRemoteSecurityState();
+      if (this.lockAfterSessionEnd) {
+        this.post({ c: 'lockAfterSessionEnd', on: false });
+        this.lockAfterSessionEnd = false;
+      }
+    }
     this.viewOnly = !this.viewOnly;
     this.el.btnViewOnly.setAttribute('aria-pressed', String(this.viewOnly));
     this.el.btnViewOnly.classList.toggle('rd-on', this.viewOnly);
@@ -1128,6 +1140,7 @@ export class RdApp {
     }
     if (!this.terminalPanel) {
       this.terminalPanel = new TerminalPanel({
+        storageIdentity: this.cfg,
         root: this.el.root,
         workerUrl: this.workerUrl,
         tickets: this.tickets,
@@ -1385,10 +1398,10 @@ export class RdApp {
   private openMonitorPop(anchor: HTMLElement = this.el.btnMonitors): void {
     this.openPop(anchor, (pop) => {
       const currentDisplay = this.displays[this.current];
-      const virtual = parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
+      const virtual = !this.viewOnly && parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
       const isVirtualDisplay = !!virtual && currentDisplay?.originalResolution?.width === 0 && currentDisplay.originalResolution.height === 0;
       const fit = { width: Math.round(this.el.viewport.clientWidth), height: Math.round(this.el.viewport.clientHeight) };
-      const resolutions = currentDisplay ? buildResolutionChoices({
+      const resolutions = !this.viewOnly && currentDisplay ? buildResolutionChoices({
         supported: currentDisplay.resolutions,
         original: currentDisplay.originalResolution,
         fit,
@@ -1732,6 +1745,7 @@ export class RdApp {
   }
 
   private activateSecurityControl(id: string): void {
+    if (this.viewOnly) return;
     if (id === 'restart') {
       this.closePop();
       this.beginRemoteRestart();
@@ -2123,7 +2137,12 @@ export class RdApp {
     if (on) this.el.root.dataset.ckbd = '1';
     else delete this.el.root.dataset.ckbd;
     this.syncSoftKeyboardButton();
-    requestAnimationFrame(() => (on ? this.keyboardSpaceOpened(false) : this.keyboardSpaceClosed()));
+    if (this.keyboardFrame !== undefined) cancelAnimationFrame(this.keyboardFrame);
+    this.keyboardFrame = requestAnimationFrame(() => {
+      this.keyboardFrame = undefined;
+      if (on) this.keyboardSpaceOpened(false);
+      else this.keyboardSpaceClosed();
+    });
   }
 
   /** Hide whichever keyboard is open (extra-keys bar button). */
@@ -2342,15 +2361,16 @@ export class RdApp {
     this.el.root.insertBefore(this.ckbd.el, this.el.dock);
     this.syncOrientation();
     this.syncBar();
-    document.addEventListener('fullscreenchange', () => this.syncBar());
+    const signal = this.lifetime.signal;
+    document.addEventListener('fullscreenchange', () => this.syncBar(), { signal });
     const onRotate = (): void => this.syncOrientation();
-    screen.orientation?.addEventListener?.('change', onRotate);
-    window.addEventListener('orientationchange', onRotate);
-    window.addEventListener('resize', onRotate);
+    screen.orientation?.addEventListener?.('change', onRotate, { signal });
+    window.addEventListener('orientationchange', onRotate, { signal });
+    window.addEventListener('resize', onRotate, { signal });
     // Remember where the remote screen was last touched (keyboard avoidance).
     this.el.viewport.addEventListener('pointerdown', (e) => {
       if (e.target === this.canvas || e.target === this.videoEl) this.focusFrac = this.clientToFrac(e.clientX, e.clientY);
-    }, true);
+    }, { capture: true, signal });
   }
 
   /** Dock the bar to the remembered edge for the way the device is held. */
@@ -2639,11 +2659,11 @@ export class RdApp {
     } else {
       config = buildSessionConfig(this.cfg, peerId, typed, undefined, undefined, !this.refusedAddressBookPeers.has(peerId));
     }
-    this.relayAttempt = new RelayAttempt();
     this.startSession({ ...config, sessionId: newSessionId() });
   }
 
   private beginRemoteRestart(): void {
+    if (this.viewOnly) return;
     if (this.state !== 'streaming' || !this.reconnectConfig) {
       this.toast(tl('restart_is_unavailable_until_session'));
       return;
@@ -2779,6 +2799,7 @@ export class RdApp {
     if (this.tickets?.ended) return;
     this.userClosing = false;
     this.teardown();
+    this.relayAttempt = new RelayAttempt();
     // Retain only the challenge-independent password hash for reconnects. The
     // typed plaintext is transferred to the worker and never kept in UI state.
     this.reconnectConfig = { ...config, password: '' };
@@ -2922,6 +2943,7 @@ export class RdApp {
 
   /** Returns true when the command reached the worker. */
   private post(cmd: UiCommand): boolean {
+    if (!remoteCommandAllowed(this.viewOnly, cmd)) return false;
     const fileCommand = cmd.c === 'connectFile' || cmd.c.startsWith('ft')
       || (cmd.c === 'connect' && cmd.config.connType === 'fileTransfer');
     if (fileCommand && !this.canUseFiles()) return false;
@@ -3245,6 +3267,7 @@ export class RdApp {
     switch (ev.t) {
       case 'state':
         if (ev.state === 'streaming') {
+          this.relayAttempt.connected();
           this.desktopLogin();
         } else if (this.restartFlow && ev.peerInitiated) {
           this.clearRestartFlow();
@@ -3299,7 +3322,7 @@ export class RdApp {
           !!parseVirtualDisplayCapability(this.peerPlatform, this.platformAdditions);
         this.el.btnMonitors.hidden = this.displays.length < 2 && !hasDisplayControls;
         this.syncBar();
-        document.title = `${this.peerId} — iDesk`;
+        if (!this.share) document.title = `${this.peerId} — iDesk`;
         break;
       }
       case 'switchDisplay': {
@@ -3425,8 +3448,6 @@ export class RdApp {
         break;
       case 'loginError':
         this.clearRestartFlow();
-        this.teardown();
-        this.hideTwoFactor();
         if (this.connectedWithSavedHash) {
           // The stored credential no longer works (password changed) — drop it.
           clearSavedHash(this.cfg, this.peerId);
@@ -3444,11 +3465,11 @@ export class RdApp {
         }
         // A share viewer has no password to try: only the person at the device can let them in.
         if (this.share) loginMessage = `${tl('share_refused')} (${ev.message || tl('login_failed')})`;
-        this.showOverlay();
-        this.setOverlayBusy(false);
-        this.setOverlayError(loginMessage);
-        this.el.passwordInput.focus();
-        this.el.passwordInput.select();
+        this.setState('error', loginMessage);
+        if (!this.share) {
+          this.el.passwordInput.focus();
+          this.el.passwordInput.select();
+        }
         break;
     }
   }
@@ -3873,7 +3894,7 @@ export class RdApp {
 
   private showClipboardSyncOffer(): void {
     this.removeClipboardSyncOffer();
-    if (!this.clipboardEnabled || this.permissions.Clipboard === false || this.state !== 'streaming') return;
+    if (!this.canSendClipboard() || this.state !== 'streaming') return;
     const prompt = document.createElement('div');
     prompt.className = 'rd-clipboard-sync-offer';
     const text = document.createElement('span');
@@ -3986,8 +4007,7 @@ export class RdApp {
       this.toast(tl('clipboard_unavailable_permission_denied'));
       return;
     }
-    this.post({ c: 'clipboardText', text });
-    this.toast(tl('clipboard_sent'));
+    if (this.post({ c: 'clipboardText', text })) this.toast(tl('clipboard_sent'));
   }
 
   private async toggleFullscreen(): Promise<void> {
@@ -4053,14 +4073,30 @@ export class RdApp {
   }
 
   dispose(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.stopViewport?.();
+    this.resizeObserver?.disconnect();
+    if (this.keyboardFrame !== undefined) cancelAnimationFrame(this.keyboardFrame);
     this.tickets?.dispose();
     this.clearRestartFlow();
-    this.teardown();
+    this.teardown(true);
     this.filePanel?.destroy();
     this.filePanel = undefined;
     this.destroyAdvancedPanels();
     this.closePop();
-    if (this.ticker) clearInterval(this.ticker);
+    this.ckbd?.destroy();
+    this.xkeys?.destroy();
+    clearInterval(this.ticker);
+    clearTimeout(this.toastTimer);
+    clearTimeout(this.shareWaitTimer);
+    clearTimeout(this.tpCursorFade);
+    // The remaining listeners belong to controls created under this root.
+    // A later mount must get fresh controls, including the transferred canvas.
+    if (typeof window !== 'undefined' && (window as RdWindow).__rdApp === this) {
+      delete (window as RdWindow).__rdApp;
+      this.el.root.replaceChildren();
+    }
   }
 }
 

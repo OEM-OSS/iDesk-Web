@@ -3,8 +3,13 @@
         // Roles gate the screen; is_admin additionally gates the two controls
         // that could hand out MORE authority than the actor holds (D4).
         $canManageUsers = auth()->user()?->consoleAllows('user', 'rw');
+        $canAssign = $canManageUsers && auth()->user()?->consoleAllows('device', 'rw');
         $isSuperAdmin = auth()->user()?->is_admin;
     @endphp
+
+    @error('activation')
+        <div class="alert alert-warning" role="alert">{{ $message }}</div>
+    @enderror
 
     @if ($isSuperAdmin && $staffResult !== null)
         <div class="alert alert-success" role="status">
@@ -121,7 +126,9 @@
                                 <a href="{{ route('users.show', $user->id) }}" class="rd-act me-2" title="{{ __('common.view_details') }}"><i class="ri-eye-line"></i></a>
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-act me-2" wire:click="edit({{ $user->id }})">{{ __('common.edit') }}</a>
-                                <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
+                                @if ($canAssign)
+                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="openAssign({{ $user->id }})">{{ __('common.devices') }}</a>
+                                @endif
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
                                     <button type="button" class="rd-act me-2 border-0 bg-transparent p-0 fw-medium"
                                             wire:click="openHandover({{ $user->id }})">{{ __('users.staff_changes') }}</button>
@@ -137,7 +144,7 @@
                                            wire:click="approveSso({{ $user->id }})"
                                            wire:confirm="{{ __('users.approve_confirm', ['user' => $user->username]) }}">{{ __('users.approve') }}</a>
                                     @endif
-                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="toggleActive({{ $user->id }})">
+                                    <a href="javascript:void(0);" class="rd-act me-2" wire:click="setActive({{ $user->id }}, {{ $user->is_active ? 'false' : 'true' }}, '{{ $activeVersions[$user->id] }}')">
                                         {{ $user->is_active ? __('users.disable') : __('users.enable') }}
                                     </a>
                                     <a href="javascript:void(0);" class="rd-act me-2"
@@ -215,7 +222,9 @@
                                 <a href="{{ route('users.show', $user->id) }}" class="rd-iconbtn" title="{{ __('common.view_details') }}"><i class="ri-eye-line"></i></a>
                                 @if ($canTouch)
                                 <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('common.edit') }}" wire:click="edit({{ $user->id }})"><i class="ri-pencil-line"></i></a>
-                                <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
+                                @if ($canAssign)
+                                    <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.assign_devices_2') }}" wire:click="openAssign({{ $user->id }})"><i class="ri-computer-line"></i></a>
+                                @endif
                                 @if ($isSuperAdmin && $user->id !== auth()->id())
                                     <button type="button" class="rd-iconbtn" wire:click="openHandover({{ $user->id }})"
                                             title="{{ __('users.staff_changes') }}" aria-label="{{ __('users.staff_changes') }}">
@@ -231,7 +240,7 @@
                                         </a>
                                     @endif
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ $user->is_active ? __('users.disable') : __('users.enable') }}"
-                                       wire:click="toggleActive({{ $user->id }})">
+                                       wire:click="setActive({{ $user->id }}, {{ $user->is_active ? 'false' : 'true' }}, '{{ $activeVersions[$user->id] }}')">
                                         <i class="{{ $user->is_active ? 'ri-user-unfollow-line' : 'ri-user-follow-line' }}"></i>
                                     </a>
                                     <a href="javascript:void(0);" class="rd-iconbtn" title="{{ __('users.force_logout_everywhere') }}"
@@ -356,6 +365,7 @@
 
                                         {{-- Delegated role (PLAN D4). Only a full administrator may
                                              grant one; save() strips it from anyone else's payload. --}}
+                                        @error('is_admin') <div class="text-danger fs-13">{{ $message }}</div> @enderror
                                         @unless ($is_admin)
                                             <div class="mb-3">
                                                 <label class="form-label" for="ul-role">{{ __('common.role') }}</label>
@@ -437,7 +447,7 @@
     @endif
 
     {{-- Assign devices modal: bulk-set which devices this user owns --}}
-    @if ($showAssignModal)
+    @if ($canAssign && $showAssignModal)
         <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" wire:key="assign-modal">
             <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content">

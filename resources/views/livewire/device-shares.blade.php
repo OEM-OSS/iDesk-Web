@@ -1,4 +1,4 @@
-<div class="card" id="share" wire:poll.10s>
+<div class="card" id="share" @if (! $creating && $newLink === null) wire:poll.10s @endif>
     <div class="card-header d-flex justify-content-between align-items-center">
         <h5 class="card-title mb-0"><i class="ri-share-forward-line me-1"></i>{{ __('shares.card_title') }}</h5>
         @if ($canManage && ! $creating)

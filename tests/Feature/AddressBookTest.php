@@ -446,6 +446,7 @@ it('sets, keeps and removes a shared book default password (#162)', function () 
     $component = Livewire::test(AddressBookManager::class)
         ->call('selectBook', $book->id)
         ->call('openRenameBook')
+        ->assertSeeHtml('wire:model.live="bookPasswordClear"')
         ->assertSet('bookPasswordSet', true)
         ->assertSet('bookPassword', '')
         ->call('renameBook');

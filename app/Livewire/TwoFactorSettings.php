@@ -40,6 +40,11 @@ class TwoFactorSettings extends Component
     #[Locked]
     public array $recoveryCodes = [];
 
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->is_active, 403);
+    }
+
     public function startSetup(): void
     {
         // Nothing would ever ask for the code (issue #129): these accounts

@@ -236,10 +236,11 @@ class OidcService
         // provider's mappers — Keycloak, Authentik and Entra all put
         // preferred_username in the ID token but not always in userinfo, and
         // some providers do the reverse. Merge, letting the signed ID token win.
-        $claims = array_merge(
-            $this->userInfo((string) ($response->json('access_token') ?? '')),
-            $claims,
-        );
+        $info = $this->userInfo((string) ($response->json('access_token') ?? ''));
+        if ($info !== [] && (! is_string($info['sub'] ?? null) || $info['sub'] !== $claims['sub'])) {
+            throw new OidcException(__('messages.idp_no_user'));
+        }
+        $claims = array_merge($info, $claims);
 
         return ['claims' => $claims, 'id_token' => $idToken];
     }

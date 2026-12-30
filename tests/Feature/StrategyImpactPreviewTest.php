@@ -160,10 +160,14 @@ it('applies a reviewed save only to its locked target', function () {
         ->call('edit', $reviewed->id)
         ->set('formOptions.enable-file-transfer', 'N')
         ->call('previewSave')
-        ->set('editingId', $other->id)
+        ->assertSet('editingId', $reviewed->id)
         ->call('confirmSave')
         ->assertHasNoErrors();
 
+    $editor = Livewire::actingAs($admin)->test(StrategyList::class)->call('edit', $reviewed->id)
+        ->call('previewSave');
+    expect(fn () => $editor->set('editingId', $other->id))
+        ->toThrow(\Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException::class);
     expect($reviewed->fresh()->optionMap())->toBe(['enable-file-transfer' => 'N'])
         ->and($other->fresh()->optionMap())->toBe([]);
 });

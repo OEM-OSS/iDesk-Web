@@ -126,3 +126,18 @@ it('blocks only web routing after two failures, requires two successes and forge
     $this->relay->wss_probe_enabled = false;
     expect($this->probe->status($this->relay))->toBe('disabled');
 });
+
+it('retains failures across a complete rotation of a large slow pool', function () {
+    $nodes = [$this->relay];
+    foreach (range(2, 30) as $n) {
+        $node = clone $this->relay;
+        $node->node_uid = (string) $n;
+        $node->ws_url = "wss://node$n.example/relay";
+        $nodes[] = $node;
+    }
+    for ($round = 0; $round < 7; $round++) {
+        $this->probe->sweep($nodes);
+        $this->travel(61)->seconds();
+    }
+    expect($this->probe->status($nodes[0]))->toBe('down');
+});

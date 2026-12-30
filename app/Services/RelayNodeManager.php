@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\RelayNode;
+use App\Models\RelaySession;
 use App\Models\Setting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -52,6 +53,14 @@ class RelayNodeManager
         $node->ws_url = trim((string) $node->ws_url) ?: null;
         if (! $node->ws_url) {
             $node->wss_probe_enabled = false;
+        } else {
+            $key = RelayNodeValidation::wssKey($node->ws_url);
+            if ($key === null) {
+                throw ValidationException::withMessages(['form.ws_url' => __('relays.invalid_wss')]);
+            }
+            if (RelayNodeValidation::wssTaken($key, $node)) {
+                throw ValidationException::withMessages(['form.ws_url' => __('relays.duplicate_wss')]);
+            }
         }
         validator([
             'capacity_mbps' => $node->capacity_mbps, 'capacity_pairs' => $node->capacity_pairs,
@@ -68,6 +77,12 @@ class RelayNodeManager
         if (RelayNode::where('address_key', hash('sha256', $node->endpoint()))
             ->when($node->exists, fn ($q) => $q->whereKeyNot($node->id))->exists()) {
             throw ValidationException::withMessages(['advertise_host' => __('relays.duplicate')]);
+        }
+        $domain = $node->native_ws_enabled ? RelayNodeValidation::nativeWsDomain($node->advertise_host) : null;
+        if ($domain !== null && RelayNode::where('native_ws_enabled', true)
+            ->when($node->exists, fn ($q) => $q->whereKeyNot($node->id))
+            ->pluck('advertise_host')->contains(fn ($host) => RelayNodeValidation::nativeWsDomain($host) === $domain)) {
+            throw ValidationException::withMessages(['form.advertise_host' => __('relays.duplicate_native_ws')]);
         }
     }
 
@@ -155,7 +170,6 @@ class RelayNodeManager
                 $row->config_version++;
                 // A resumed node must acknowledge the enable before first use.
                 $row->applied_version = null;
-                $row->key_fingerprint = null;
                 $row->save();
                 $this->pool->bump();
             }
@@ -172,9 +186,12 @@ class RelayNodeManager
             $credential->fill([
                 'token_hash' => hash('sha256', $token), 'token_prefix' => substr($token, 0, 12),
                 'generation' => (int) $credential->generation + 1, 'issued_at' => now(),
-                'instance_uid' => null, 'boot_id' => null, 'last_used_at' => null, 'revoked_at' => null,
+                'instance_uid' => null, 'boot_id' => null, 'registration_revision' => null,
+                'last_used_at' => null, 'revoked_at' => null,
             ]);
             $row->credential()->save($credential);
+            // The previous generation can no longer authenticate its final reports.
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             if ($row->kind === 'legacy') {
                 $row->kind = 'managed';
             }
@@ -192,6 +209,7 @@ class RelayNodeManager
             $row = $this->locked($node);
             abort_unless($row->kind === 'managed', 422);
             $row->credential()->update(['revoked_at' => now(), 'boot_id' => null, 'instance_uid' => null]);
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             $row->fill(RelayNode::RESET)->save();
             $this->pool->bump();
         });
@@ -203,6 +221,7 @@ class RelayNodeManager
             $row = $this->locked($node);
             abort_if($row->kind === 'embedded', 422);
             $row->credential()->delete();
+            RelaySession::where('relay_node_id', $row->id)->whereNull('ended_at')->update(['ended_at' => now()]);
             if (Setting::get(RelayPool::WEB) === $row->node_uid) {
                 Setting::put(RelayPool::WEB, null);
             }
@@ -218,7 +237,7 @@ class RelayNodeManager
             $this->pool->lock();
             if ($node) {
                 $node = $this->locked($node);
-                if (! $node->enabled || $node->draining || ! $node->ws_url) {
+                if (! $node->enabled || $node->draining || RelayNodeValidation::wssKey((string) $node->ws_url) === null) {
                     throw ValidationException::withMessages(['ws_url' => __('relays.select_web_error')]);
                 }
             }

@@ -49,6 +49,7 @@ class AddressBookManager extends Component
     public string $tagColor = '#2563EB';
 
     // Entry form (create when $entryId is null, edit otherwise)
+    #[Locked]
     public ?int $entryId = null;
 
     public string $entryRustdeskId = '';
@@ -103,6 +104,11 @@ class AddressBookManager extends Component
             ? Crypt::encryptString($value) : null;
         $this->bookPassword = '';
         $this->entryPassword = '';
+    }
+
+    public function boot(): void
+    {
+        $this->authorizeConsole('address_book', 'r');
     }
 
     public function mount(): void
@@ -489,6 +495,7 @@ class AddressBookManager extends Component
             $this->validate([
                 'entryRustdeskId' => [
                     'required', 'string', 'max:255',
+                    'not_regex:/[\x00-\x1F\x7F\x{2028}\x{2029}]/u',
                     Rule::unique('address_book_entries', 'rustdesk_id')->where('address_book_id', $book->id),
                 ],
                 'entryAlias' => 'nullable|string|max:255',
@@ -521,9 +528,9 @@ class AddressBookManager extends Component
         }
 
         $entry = AddressBookEntry::where('address_book_id', $book->id)->findOrFail($id);
-        $book->removeEntries(auth()->user(), [$entry->id]);
-
-        ConsoleAudit::record('address-book.peer-delete', 'Removed peer '.$entry->rustdesk_id.' from address book '.$book->name, 'address-book', $book->name);
+        if ($book->removeEntries(auth()->user(), [$entry->id]) > 0) {
+            ConsoleAudit::record('address-book.peer-delete', 'Removed peer '.$entry->rustdesk_id.' from address book '.$book->name, 'address-book', $book->name);
+        }
     }
 
     /* ---------------------------------------------------------------------
@@ -702,7 +709,7 @@ class AddressBookManager extends Component
                         ->orWhere('alias', 'like', $term)
                         ->orWhere('username', 'like', $term));
                 })
-                ->orderByRaw('CASE WHEN hostname IS NULL OR hostname = "" THEN 1 ELSE 0 END')
+                ->orderByRaw("CASE WHEN hostname IS NULL OR hostname = '' THEN 1 ELSE 0 END")
                 ->orderBy('hostname')
                 ->orderBy('rustdesk_id')
                 ->paginate(15)

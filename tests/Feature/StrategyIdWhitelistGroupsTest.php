@@ -57,6 +57,19 @@ it('fails closed when the groups hold no devices', function () {
     expect($strategy->configOptions())->toBe(['id-whitelist' => Strategy::ID_WHITELIST_NOBODY]);
 });
 
+it('keeps quarantined group members off the ID whitelist until approval', function () {
+    $group = DeviceGroup::create(['name' => 'Restricted']);
+    $waiting = whitelistDevice('111111111', $group);
+    $waiting->update(['status' => Device::STATUS_PENDING]);
+    $rules = ['id-whitelist-groups' => (string) $group->id];
+    expect(Strategy::expandIdWhitelistGroups($rules))->toBe(['id-whitelist' => Strategy::ID_WHITELIST_NOBODY]);
+
+    whitelistDevice('222222222', $group);
+    expect(Strategy::expandIdWhitelistGroups($rules))->toBe(['id-whitelist' => '222222222']);
+    $waiting->update(['status' => Device::STATUS_ACTIVE]);
+    expect(Strategy::expandIdWhitelistGroups($rules))->toBe(['id-whitelist' => '111111111,222222222']);
+});
+
 it('delivers the expanded list to a device and resends when the group changes', function () {
     $group = DeviceGroup::create(['name' => 'IT']);
     whitelistDevice('111111111', $group);

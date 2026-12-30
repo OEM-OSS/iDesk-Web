@@ -4,15 +4,18 @@ namespace App\Livewire;
 
 use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AddressBook;
+use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Device;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\UserGroup;
 use App\Services\DeviceOwnership;
 use App\Services\StaffHandover;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -38,7 +41,11 @@ class UserList extends Component
     // Modal state — null means "create", otherwise id of user being edited.
     public bool $showModal = false;
 
+    #[Locked]
     public ?int $editing = null;
+
+    #[Locked]
+    public string $editVersion = '';
 
     public string $username = '';
 
@@ -67,12 +74,17 @@ class UserList extends Component
     // "Assign devices" modal — bulk-set the owner of several devices at once.
     public bool $showAssignModal = false;
 
+    #[Locked]
     public ?int $assignUserId = null;
 
     public string $assignSearch = '';
 
     /** @var array<int,int> device ids selected in the assign modal */
     public array $assignDeviceIds = [];
+
+    /** @var array<int,int> visible devices already owned when the modal opened */
+    #[Locked]
+    public array $assignInitialDeviceIds = [];
 
     /** The Users screen needs "View"; every mutator below re-checks "Manage". */
     #[Locked]
@@ -85,7 +97,7 @@ class UserList extends Component
     #[Locked]
     public ?array $staffResult = null;
 
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('user', 'r');
     }
@@ -98,13 +110,14 @@ class UserList extends Component
      * My Account is where you edit yourself), never a super-admin, and never
      * another role-holder. A full administrator is unaffected.
      */
-    private function guardTarget(User $target): void
+    private function guardTarget(User $target, ?User $actor = null): void
     {
-        if (auth()->user()?->is_admin) {
+        $actor ??= auth()->user();
+        if ($actor->is_admin) {
             return;
         }
 
-        abort_if($target->id === auth()->id(), 403);
+        abort_if($target->is($actor), 403);
         abort_if($target->is_admin || $target->role_id !== null, 403);
     }
 
@@ -164,6 +177,7 @@ class UserList extends Component
 
         $this->resetForm();
         $this->editing = $user->id;
+        $this->editVersion = $this->versionFor($user);
         $this->username = $user->username;
         $this->name = $user->name ?? '';
         $this->email = $user->email ?? '';
@@ -175,6 +189,17 @@ class UserList extends Component
         $this->showModal = true;
     }
 
+    private function versionFor(User $user): string
+    {
+        // Include memberships and field values: timestamps may only have second precision.
+        $fields = $user->only(['updated_at', 'browser_session_version', 'is_active', 'is_admin',
+            'role_id', 'username', 'name', 'email', 'oidc_status']);
+        $fields['groups'] = $user->groups()->orderBy('user_groups.id')->pluck('user_groups.id');
+        $fields['devices'] = $user->deviceGroups()->orderBy('device_groups.id')->pluck('device_groups.id');
+
+        return hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR));
+    }
+
     public function save(): void
     {
         $this->authorizeConsole('user', 'rw');
@@ -182,7 +207,7 @@ class UserList extends Component
         $validated = $this->validate([
             'username' => ['required', 'string', 'max:255', Rule::unique('users', 'username')->ignore($this->editing), User::usernameFree($this->editing)],
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->editing)],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->editing), User::emailFree($this->editing)],
             'user_group_ids' => ['array'],
             'user_group_ids.*' => [Rule::exists('user_groups', 'id')],
             'is_admin' => ['boolean'],
@@ -193,7 +218,26 @@ class UserList extends Component
             'device_group_ids.*' => [Rule::exists('device_groups', 'id')],
         ]);
 
-        $actor = auth()->user();
+        DB::transaction(fn () => $this->saveLocked($validated), 3);
+        $this->closeModal();
+    }
+
+    private function saveLocked(array $validated): void
+    {
+        $locked = User::lockForAdministration(auth()->user(), $this->editing ? [$this->editing] : []);
+        $actor = $locked->get(auth()->id());
+        $target = $locked->get($this->editing);
+        if ($this->editing) {
+            if (! $target || $this->editVersion !== $this->versionFor($target)) {
+                throw ValidationException::withMessages(['username' => __('users.edit_conflict')]);
+            }
+            abort_if(! $actor->is_admin && ($target->is($actor) || $target->is_admin || $target->role_id !== null), 403);
+            if (! $validated['is_admin'] || ! $validated['is_active']) {
+                $target->ensureAdminRemains($locked);
+            }
+            abort_if($target->is($actor) && ! $validated['is_active'], 403);
+        }
+
         $groupIds = array_map('intval', $validated['device_group_ids'] ?? []);
         $userGroupIds = array_map('intval', $validated['user_group_ids'] ?? []);
         unset($validated['device_group_ids'], $validated['user_group_ids']);
@@ -213,8 +257,6 @@ class UserList extends Component
             $existingUserGroupIds = [];
 
             if ($this->editing) {
-                $target = User::findOrFail($this->editing);
-                $this->guardTarget($target);
                 $existingDeviceGroupIds = $target->deviceGroups()->pluck('device_groups.id')
                     ->map(fn ($id) => (int) $id)->all();
                 $existingUserGroupIds = $target->userGroupIds();
@@ -224,18 +266,18 @@ class UserList extends Component
             // actor can see themselves — otherwise "manage users" would be a
             // back door onto the whole fleet via Device::scopeVisibleTo.
             $groupIds = $this->mergeGrants(
-                $this->grantableDeviceGroupIds($groupIds),
+                $this->grantableDeviceGroupIds($groupIds, $actor),
                 $existingDeviceGroupIds,
-                $this->grantableDeviceGroupIds($existingDeviceGroupIds),
+                $this->grantableDeviceGroupIds($existingDeviceGroupIds, $actor),
             );
 
             // …and the same clamp on user groups, which carry folder grants of
             // their own: clamping only the direct grants would leave "add them
             // to Finance staff" as a one-click way round the line above.
             $userGroupIds = $this->mergeGrants(
-                $this->grantableUserGroupIds($userGroupIds),
+                $this->grantableUserGroupIds($userGroupIds, $actor),
                 $existingUserGroupIds,
-                $this->grantableUserGroupIds($existingUserGroupIds),
+                $this->grantableUserGroupIds($existingUserGroupIds, $actor),
             );
         }
 
@@ -256,13 +298,20 @@ class UserList extends Component
             if (($validated['password'] ?? '') === '') {
                 unset($validated['password']);
             }
-            $user = User::findOrFail($this->editing);
+            $user = $target;
             $previousRoleId = $user->role_id;
             $user->fill($validated);
             if ($user->isDirty('password') || ($user->isDirty('is_active') && ! $user->is_active)) {
                 $user->revokeAllAccess();
             } else {
-                $user->save();
+                if ($user->isDirty('email')) {
+                    $user->discardUnusedPasswordResets();
+                }
+                if ($user->isDirty(['is_admin', 'role_id'])) {
+                    $user->revokeBrowserSessions();
+                } else {
+                    $user->saveOrFail();
+                }
             }
         } else {
             $user = User::create($validated);
@@ -288,11 +337,17 @@ class UserList extends Component
             'user',
             $user->username,
         );
-
-        $this->closeModal();
     }
 
-    public function toggleActive(int $id): void
+    private static function activeVersion(User $user): string
+    {
+        // Revocation rotates the hidden session version even within the same second.
+        return hash('sha256', json_encode($user->only([
+            'id', 'is_active', 'browser_session_version', 'updated_at', 'is_admin', 'role_id', 'oidc_status',
+        ]), JSON_THROW_ON_ERROR));
+    }
+
+    public function setActive(int $id, bool $active, ?string $expectedVersion = null): void
     {
         $this->authorizeConsole('user', 'rw');
 
@@ -300,15 +355,32 @@ class UserList extends Component
             return; // never lock yourself out
         }
 
-        $user = User::findOrFail($id);
-        $this->guardTarget($user);
-        $user->update(['is_active' => ! $user->is_active]);
+        $this->resetValidation('activation');
+        $user = DB::transaction(function () use ($id, $active, $expectedVersion): ?User {
+            $locked = User::lockForAdministration(auth()->user(), [$id]);
+            $target = $locked->get($id);
+            abort_unless($target, 404);
+            $this->guardTarget($target, $locked->get(auth()->id()));
+            if ($target->is_active === $active) {
+                return null;
+            }
+            if (! hash_equals(self::activeVersion($target), $expectedVersion ?? '')) {
+                throw ValidationException::withMessages(['activation' => __('users.edit_conflict')]);
+            }
+            if (! $active) {
+                $target->ensureAdminRemains($locked);
+                $target->is_active = false;
+                $target->revokeAllAccess();
+            } else {
+                $target->update(['is_active' => true]);
+            }
 
-        // Disabling takes effect NOW, not at next login: revoke everything.
-        if (! $user->is_active) {
-            $this->revokeAllAccess($user);
+            return $target;
+        }, 3);
+
+        if ($user === null) {
+            return;
         }
-
         ConsoleAudit::record(
             $user->is_active ? 'user.enable' : 'user.disable',
             ($user->is_active ? 'Enabled' : 'Disabled').' user '.$user->username,
@@ -325,14 +397,64 @@ class UserList extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
-        $user = User::findOrFail($id);
-        $this->guardTarget($user);
-        if (! $user->isSsoPending()) {
-            return;
-        }
-        $user->forceFill(['oidc_status' => 'active'])->save();
+        DB::transaction(function () use ($id) {
+            // Assignment may target this same account during approval.
+            $users = $this->lockConsoleUsers('user', [$id]);
+            $actor = $users->get(auth()->id());
+            $user = $users->get($id);
+            abort_unless($user, 404);
+            $this->guardTarget($user, $actor);
+            if (! $user->isSsoPending()) {
+                return;
+            }
+            // Approval activates every pre-provisioned grant, including
+            // shared books and indirect device-group access.
+            if (! $actor->is_admin) {
+                $groups = $user->userGroupIds();
+                abort_if(array_diff($groups, UserGroup::grantableIds($actor, $groups)) !== []
+                    || array_diff($user->accessibleDeviceGroupIds(), $actor->accessibleDeviceGroupIds()) !== [], 403);
+                $this->checkDirectSsoGrants($actor, $user);
+            }
 
-        ConsoleAudit::record('user.approve', 'Approved SSO user '.$user->username, 'user', $user->username);
+            $user->forceFill(['oidc_status' => 'active'])->saveOrFail();
+            ConsoleAudit::record('user.approve', 'Approved SSO user '.$user->username, 'user', $user->username, $actor);
+        }, 3);
+    }
+
+    /** Check the pending user's own grants, including rows outside the approver's scope. */
+    private function checkDirectSsoGrants(User $actor, User $user): void
+    {
+        // Discover candidates without taking rule locks ahead of the books.
+        $grants = AddressBookRule::where('subject_type', 'user')->where('subject_id', $user->id);
+        $directIds = (clone $grants)->pluck('address_book_id')->all();
+        $bookIds = AddressBook::where('is_personal', false)
+            ->where(fn ($q) => $q->whereIntegerInRaw('id', $directIds)
+                ->orWhere('owner_user_id', $user->id))
+            ->pluck('id')->all();
+        $books = AddressBook::whereKey($bookIds)->where('is_personal', false)
+            ->orderBy('id')->lockForUpdate()->get(['id', 'owner_user_id', 'is_personal']);
+        $direct = $grants->orderBy('id')->lockForUpdate()->get()->groupBy('address_book_id');
+        // A new grant on an undiscovered book requires a fresh approval.
+        abort_if(array_diff($direct->keys()->all(), $directIds, $bookIds) !== [], 403);
+        if ($books->isNotEmpty()) {
+            abort_unless($actor->consoleAllows('address_book', 'rw'), 403);
+            $books->load(['rules' => fn ($rules) => $rules->orderBy('id')->lockForUpdate()]);
+            $actorGroups = $actor->userGroupIds();
+            foreach ($books as $book) {
+                abort_if((int) $book->owner_user_id === $user->id, 403);
+                $rights = $book->rightsFor($actor, $actorGroups);
+                foreach ($direct->get($book->id, []) as $rule) {
+                    abort_unless($rule->within($rights), 403);
+                }
+            }
+        }
+
+        $owned = Device::withTrashed()->where('user_id', $user->id)->orderBy('id')->lockForUpdate();
+        $ids = (clone $owned)->pluck('id')->all();
+        if ($ids !== []) {
+            abort_unless($actor->consoleAllows('device', 'rw')
+                && $owned->visibleWithTrashed($actor)->pluck('id')->all() === $ids, 403);
+        }
     }
 
     /**
@@ -367,15 +489,9 @@ class UserList extends Component
 
         $user = User::findOrFail($id);
         $this->guardTarget($user);
-        $this->revokeAllAccess($user);
+        $user->revokeAllAccess();
 
         ConsoleAudit::record('user.force-logout', 'Forced logout of '.$user->username, 'user', $user->username);
-    }
-
-    /** Delegates to the model so reset and force-logout cannot drift apart. */
-    private function revokeAllAccess(User $user): void
-    {
-        $user->revokeAllAccess();
     }
 
     public function openHandover(int $id): void
@@ -417,16 +533,17 @@ class UserList extends Component
     public function openAssign(int $userId): void
     {
         $this->authorizeConsole('user', 'rw');
+        $this->authorizeConsole('device', 'rw');
         $this->guardTarget(User::findOrFail($userId));
 
         $this->assignUserId = $userId;
-        $this->assignDeviceIds = [];
         $this->assignSearch = '';
         // Preselect the devices this user already owns — but only the ones the
         // actor can see, so the checkbox state matches what saveAssign will act
         // on and a device out of scope is never silently released.
-        $this->assignDeviceIds = $this->assignableDevices()
+        $this->assignInitialDeviceIds = $this->assignableDevices(auth()->user())
             ->where('user_id', $userId)->pluck('id')->all();
+        $this->assignDeviceIds = $this->assignInitialDeviceIds;
         $this->showAssignModal = true;
     }
 
@@ -439,47 +556,80 @@ class UserList extends Component
      * is a complete bypass of device-group access — reassign a hidden device to
      * an account you control, sign in as it, and the device is yours.
      */
-    private function assignableDevices()
+    private function assignableDevices(User $actor)
     {
-        $actor = auth()->user();
+        if ($actor->is_admin) {
+            return Device::query();
+        }
+        abort_unless($actor->consoleAllows('device', 'rw'), 403);
 
-        return $actor?->is_admin
-            ? Device::query()
-            : Device::query()->visibleTo($actor);
+        return Device::query()->visibleTo($actor)->whereDoesntHave('user',
+            fn ($owner) => $owner->where('is_admin', true)->orWhereNotNull('role_id'));
     }
 
     public function saveAssign(): void
     {
         $this->authorizeConsole('user', 'rw');
+        $this->authorizeConsole('device', 'rw');
+        abort_if($this->assignUserId === null, 404);
 
-        DB::transaction(function () {
-            $actor = auth()->user();
-            $user = User::query()->lockForUpdate()->findOrFail($this->assignUserId);
-            $this->guardTarget($user);
+        $initial = array_fill_keys($this->assignInitialDeviceIds, true);
+        $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
+        $bind = array_diff_key($wanted, $initial);
+        $release = array_diff_key($initial, $wanted);
+        $changedIds = array_keys($bind + $release);
+
+        // Discover candidate owners only. Both scope and ownership are checked again under lock.
+        $sessionUser = auth()->user();
+        $ownerIds = $sessionUser->is_admin || ! $changedIds ? [] : $this->assignableDevices($sessionUser)
+            ->whereIntegerInRaw('id', $changedIds)->whereNotNull('user_id')->distinct()->pluck('user_id')->all();
+
+        DB::transaction(function () use ($bind, $changedIds, $ownerIds) {
+            $users = $this->lockConsoleUsers('user', [$this->assignUserId, ...$ownerIds]);
+            $actor = $users->get(auth()->id());
+            abort_unless($actor->consoleAllows('device', 'rw'), 403);
+            $user = $users->get($this->assignUserId);
+            abort_unless($user, 404);
+            $this->guardTarget($user, $actor);
             abort_unless($user->is_active && ! $user->isSsoPending(), 422);
-            $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
-            $count = 0;
-            // Scope both sides of the delta before taking row locks, including deselections.
-            $this->assignableDevices()
-                ->where(fn ($q) => $q->whereIn('id', array_keys($wanted))->orWhere('user_id', $user->id))
-                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $wanted, $user, &$count) {
+            $assigned = $released = 0;
+            // Unchanged boxes say nothing about a concurrent administrator's edits.
+            // Reapply the current scope to both sides of the explicit change.
+            $this->assignableDevices($actor)
+                ->whereIntegerInRaw('id', $changedIds)
+                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $bind, $user, $users, &$assigned, &$released) {
                     foreach ($devices as $device) {
-                        $to = isset($wanted[$device->id]) ? $user->id : null;
-                        $count += (int) ($to !== null);
-                        DeviceOwnership::setLocked($device, $to, $actor, 'scoped bulk assignment');
+                        if (! $actor->is_admin && $device->user_id !== null) {
+                            // Skip a new, unlocked owner instead of taking a user lock after a device lock.
+                            $owner = $users->get($device->user_id);
+                            if (! $owner || $owner->is_admin || $owner->role_id !== null) {
+                                continue;
+                            }
+                        }
+                        $stillOwned = (int) $device->user_id === $user->id;
+                        if (isset($bind[$device->id])) {
+                            if (! $stillOwned) {
+                                DeviceOwnership::setLocked($device, $user->id, $actor, 'scoped bulk assignment');
+                                $assigned++;
+                            }
+                        } elseif ($stillOwned) {
+                            DeviceOwnership::setLocked($device, null, $actor, 'scoped bulk assignment');
+                            $released++;
+                        }
                     }
                 });
-            ConsoleAudit::record('user.assign-devices', 'Assigned '.$count.' device(s) to '.$user->username,
+            ConsoleAudit::record('user.assign-devices',
+                "Assigned {$assigned} device(s) to {$user->username}, released {$released} device(s)",
                 'user', $user->username, $actor);
         }, 3);
 
-        $this->showAssignModal = false;
+        $this->closeAssign();
     }
 
     public function closeAssign(): void
     {
         $this->showAssignModal = false;
-        $this->reset('assignUserId', 'assignDeviceIds', 'assignSearch');
+        $this->reset('assignUserId', 'assignDeviceIds', 'assignInitialDeviceIds', 'assignSearch');
     }
 
     public function closeModal(): void
@@ -490,7 +640,7 @@ class UserList extends Component
 
     private function resetForm(): void
     {
-        $this->reset('editing', 'username', 'name', 'email', 'user_group_ids', 'is_admin', 'role_id', 'is_active', 'password', 'device_group_ids');
+        $this->reset('editing', 'editVersion', 'username', 'name', 'email', 'user_group_ids', 'is_admin', 'role_id', 'is_active', 'password', 'device_group_ids');
         $this->resetValidation();
     }
 
@@ -519,7 +669,7 @@ class UserList extends Component
         // Candidate devices for the assign modal (filtered by its own search).
         $assignDevices = collect();
         if ($this->showAssignModal) {
-            $assignDevices = $this->assignableDevices()
+            $assignDevices = $this->assignableDevices(auth()->user())
                 ->when($this->assignSearch !== '', function ($q) {
                     $s = '%'.$this->assignSearch.'%';
                     $q->where(fn ($q) => $q->where('rustdesk_id', 'like', $s)
@@ -542,6 +692,9 @@ class UserList extends Component
                 ->orderBy('username')->get(['id', 'username']) : collect(),
             'rotateBooks' => $rotate ? AddressBook::whereIntegerInRaw('id', $rotate)->orderBy('name')->get(['id', 'name']) : collect(),
             'users' => $users,
+            'activeVersions' => $users->getCollection()->mapWithKeys(
+                fn (User $user) => [$user->id => self::activeVersion($user)],
+            )->all(),
             'roles' => Role::orderBy('name')->get(),
             // The pickers offer only what save() would actually accept from this
             // actor, so a delegated user-manager is never shown a grant that

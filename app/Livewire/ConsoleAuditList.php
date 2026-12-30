@@ -30,6 +30,7 @@ class ConsoleAuditList extends Component
     public const ACTIONS = [
         'account.update' => 'Profile updated',
         'account.password' => 'Password changed',
+        'account.password_reset' => 'Password reset',
         'address-book.create' => 'Address book created',
         'address-book.update' => 'Address book updated',
         'address-book.delete' => 'Address book deleted',
@@ -177,7 +178,7 @@ class ConsoleAuditList extends Component
      * /livewire/update is reachable directly, so the component guards itself
      * rather than trusting the route it happened to be rendered under.
      */
-    public function mount(): void
+    public function boot(): void
     {
         $this->authorizeConsole('audit', 'rw');
     }

@@ -9,6 +9,10 @@ export class RelayProbes {
   private running?: AbortController;
 
   update(rows: RelayCandidate[], version: number): RelaySample[] {
+    if (document.hidden) {
+      this.stop();
+      return [];
+    }
     const now = Date.now();
     const key = JSON.stringify([version, rows]);
     if (key !== this.key || now < this.started || now - this.started >= SAMPLE_TTL) {
@@ -40,6 +44,7 @@ export class RelayProbes {
     this.running = undefined;
     this.cache.clear();
     this.key = '';
+    this.started = 0;
   }
 }
 

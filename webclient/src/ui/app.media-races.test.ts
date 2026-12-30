@@ -238,6 +238,34 @@ describe('RdApp asynchronous media permission gates', () => {
     expect(app.toast).not.toHaveBeenCalled();
   });
 
+  it('removes a stale clipboard sync offer and never creates one in view-only mode', () => {
+    const app = Object.create(RdApp.prototype) as any;
+    const remove = vi.fn();
+    app.clipboardSyncPrompt = { remove };
+    app.state = 'streaming';
+    app.viewOnly = true;
+    app.clipboardEnabled = true;
+    app.permissions = { Clipboard: true };
+    app.showClipboardSyncOffer();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(app.clipboardSyncPrompt).toBeUndefined();
+  });
+
+  it('only announces a clipboard send once the worker accepted it', async () => {
+    const app = Object.create(RdApp.prototype) as any;
+    app.state = 'streaming';
+    app.clipboardEnabled = true;
+    app.permissions = { Clipboard: true };
+    app.toast = vi.fn();
+    app.post = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    readLocalClipboardText.mockResolvedValue('allowed');
+    await app.sendClipboard();
+    expect(app.toast).not.toHaveBeenCalled();
+    await app.sendClipboard();
+    expect(app.post).toHaveBeenCalledTimes(2);
+    expect(app.toast).toHaveBeenCalledOnce();
+  });
+
   it('does not send clipboard text if clipboard is disabled while the browser read is pending', async () => {
     const read = deferred<string | null>();
     readLocalClipboardText.mockReturnValueOnce(read.promise);

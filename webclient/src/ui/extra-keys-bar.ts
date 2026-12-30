@@ -37,6 +37,7 @@ export class ExtraKeysBar {
   private page = 0;
   private enabled = true;
   private row!: HTMLElement;
+  private readonly keyTimers = new Set<() => void>();
 
   constructor(private readonly deps: ExtraKeysDeps) {
     const el = document.createElement('div');
@@ -57,12 +58,25 @@ export class ExtraKeysBar {
   }
 
   show(on: boolean): void {
+    if (!on) this.stopTimers();
     this.el.hidden = !on;
+  }
+
+  destroy(): void {
+    this.stopTimers();
+    this.el.remove();
+  }
+
+  private stopTimers(): void {
+    for (const stop of this.keyTimers) stop();
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    if (!on) this.clearLatches();
+    if (!on) {
+      this.stopTimers();
+      this.clearLatches();
+    }
     for (const b of this.el.querySelectorAll<HTMLButtonElement>('button[data-xk]')) b.disabled = !on;
   }
 
@@ -82,6 +96,7 @@ export class ExtraKeysBar {
   }
 
   private render(): void {
+    this.stopTimers();
     const pages = XKEY_PAGES;
     const next = pages[(this.page + 1) % pages.length]!;
     this.el.innerHTML =
@@ -110,6 +125,7 @@ export class ExtraKeysBar {
     let repeat: ReturnType<typeof setInterval> | undefined;
     let longPressed = false;
     const stop = (): void => {
+      this.keyTimers.delete(stop);
       clearTimeout(timer);
       clearInterval(repeat);
       timer = repeat = undefined;
@@ -118,6 +134,7 @@ export class ExtraKeysBar {
       if (b.disabled) return;
       longPressed = false;
       stop();
+      this.keyTimers.add(stop);
       if ('mod' in x) {
         timer = setTimeout(() => {
           longPressed = true;

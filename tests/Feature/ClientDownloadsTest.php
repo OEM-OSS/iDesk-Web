@@ -116,8 +116,8 @@ it('detects and serves an Arch Linux package with its full extension', function 
     Storage::fake(ClientDownload::DISK);
     $name = 'idesk-1.5.5-1-x86_64.pkg.tar.zst';
 
-    Livewire::actingAs(User::factory()->admin()->create())
-        ->test(ClientDownloadManager::class)
+    $this->actingAs(User::factory()->admin()->create());
+    Livewire::test(ClientDownloadManager::class)
         ->call('create')
         ->set('file', UploadedFile::fake()->createWithContent($name, 'arch-package'))
         ->call('save')

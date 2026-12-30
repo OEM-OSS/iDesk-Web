@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\RelayNode;
 use App\Models\Setting;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -61,6 +62,15 @@ class RelayPool
         });
     }
 
+    /** Shared with upgrade-time deduplication, before picking one native WS port per domain. */
+    public function isPublishable(RelayNode $node, ?string $key): bool
+    {
+        return $node->enabled && ! $node->draining
+            && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr'))
+            && ($node->kind === 'legacy'
+                || ($node->applied_version && $key && $node->key_fingerprint === $key));
+    }
+
     /** Stable order is part of the probe bitmap protocol, including web-only nodes. */
     public function published(): array
     {
@@ -71,20 +81,23 @@ class RelayPool
             $key = RelayNodeManager::fingerprint();
             $candidates = RelayNode::query()->where('enabled', true)->where('draining', false)
                 ->orderBy('sort_order')->orderBy('id')->get();
+            $nativeDomains = [];
             foreach ($candidates as $node) {
-                if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
+                if (! $this->isPublishable($node, $key)) {
                     continue;
                 }
-                if ($node->kind !== 'legacy' && (! $node->applied_version
-                    || ! $key || $node->key_fingerprint !== $key)) {
-                    continue;
+                $nativeWs = $node->native_ws_enabled;
+                $domain = $nativeWs ? RelayNodeValidation::nativeWsDomain($node->advertise_host) : null;
+                if ($domain !== null) {
+                    $nativeWs = ! isset($nativeDomains[$domain]);
+                    $nativeDomains[$domain] = true;
                 }
                 $nodes[] = array_filter([
                     'uid' => strtolower($node->node_uid),
                     'host' => $node->advertise_host,
                     'port' => $node->advertise_port,
                     'native_enabled' => $node->native_enabled,
-                    'native_ws_enabled' => $node->native_ws_enabled,
+                    'native_ws_enabled' => $nativeWs,
                     'group' => $node->relay_group,
                     'probe_host' => $node->probe_host,
                     'probe_port' => $node->probe_port,
@@ -99,31 +112,56 @@ class RelayPool
         });
     }
 
+    /** Only a healthy published endpoint can reserve a canonical browser URL. */
+    private function webNodes(array $pool, Collection $nodes, array $probes, ?array $wss = null): array
+    {
+        $ready = $seen = [];
+        $epoch = $wss === null ? Setting::get('relay_runtime_epoch', '0') : null;
+        $probe = app(RelayWssProbe::class);
+        // published() orders by sort_order, id. Never use database retrieval order here.
+        foreach ($pool['nodes'] as $entry) {
+            $uid = $entry['uid'];
+            $node = $nodes->get($uid);
+            if (! $node || ($probes[$uid] ?? null) !== '1') {
+                continue;
+            }
+            $key = RelayNodeValidation::wssKey((string) $node->ws_url);
+            if ($key === null || isset($seen[$key]) || ($wss[$uid] ?? $probe->status($node, $epoch)) === 'down') {
+                continue;
+            }
+            $seen[$key] = true;
+            $ready[$uid] = $node;
+        }
+
+        return $ready;
+    }
+
     /** A runtime may only describe the exact ordered publication in this response. */
     public function runtime(array $pool): array
     {
         $nodes = RelayNode::with('credential')->get()->keyBy(fn ($node) => strtolower($node->node_uid));
         $context = $this->context();
+        $context['probes'] = $this->probes($pool['version'])['probes'] ?? [];
         $health = app(RelayHealth::class);
-        $rows = [];
-        $blocked = false;
+        $states = [];
         foreach ($pool['nodes'] as $entry) {
             $uid = $entry['uid'];
             $node = $nodes->get($uid);
-            $state = $node ? $health->status($node, $context) : [];
-            if ($pool['web_node_uid'] === $uid) {
-                $blocked = ! $node?->ws_url || ($state['wss'] ?? null) === 'down';
-            }
+            $states[$uid] = $node ? $health->status($node, $context) : [];
+        }
+        $ready = $this->webNodes($pool, $nodes, $context['probes'], array_map(fn ($state) => $state['wss'] ?? null, $states));
+        $rows = [];
+        foreach ($states as $uid => $state) {
             $rows[] = [
                 'uid' => $uid, 'load_band' => $state['load_band'] ?? 'unknown',
                 'weight' => $state['weight'] ?? 100,
-                'web_ready' => (bool) $node?->ws_url && ($state['wss'] ?? null) !== 'down',
+                'web_ready' => isset($ready[$uid]),
             ];
         }
 
         return [
             'schema' => 1, 'pool_version' => $pool['version'], 'ttl_seconds' => 30,
-            'web_blocked' => $blocked, 'nodes' => $rows,
+            'web_blocked' => $pool['web_node_uid'] !== null && ! isset($ready[$pool['web_node_uid']]), 'nodes' => $rows,
         ];
     }
 
@@ -175,6 +213,16 @@ class RelayPool
         }
     }
 
+    public function browserSnapshot(): array
+    {
+        return DB::transaction(function () {
+            // Establish the version lock before any non-locking snapshot read.
+            Setting::query()->whereKey(self::VERSION)->sharedLock()->value('value');
+
+            return [$this->candidates(true), $this->webRoute()];
+        }, 3);
+    }
+
     /** No service addresses, tokens or probe overrides leave the control plane. */
     public function candidates(bool $browser = false): array
     {
@@ -192,16 +240,14 @@ class RelayPool
             }
 
             $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
-            $probe = app(RelayWssProbe::class);
-            $epoch = Setting::get('relay_runtime_epoch', '0');
+            $ready = $this->webNodes($pool, $nodes, $probes);
             foreach ($pool['nodes'] as $row) {
                 $uid = $row['uid'];
                 $node = $nodes->get($uid);
                 if (($probes[$uid] ?? null) !== '1' || ! $node) {
                     continue;
                 }
-                $ws = $node->ws_url && RelayNodeValidation::validUrl($node->ws_url, 'wss')
-                    && $probe->status($node, $epoch) !== 'down' ? $node->ws_url : null;
+                $ws = $ready[$uid]->ws_url ?? null;
                 if ($browser && ! $ws) {
                     continue;
                 }
@@ -228,7 +274,7 @@ class RelayPool
         $ack = $this->managed() && ! $legacy && ! $this->pendingRestore()
             ? $this->probes($pool['version']) : null;
         $probes = $ack['probes'] ?? null;
-        $nodes = RelayNode::with('credential')->get();
+        $nodes = RelayNode::with('credential')->get()->keyBy(fn ($node) => strtolower($node->node_uid));
         $configured = $nodes->count();
         $enabledNodes = $nodes->filter(fn ($node) => $node->enabled
             && ($node->kind !== 'embedded' || config('idesk.embedded_hbbr')));
@@ -253,14 +299,13 @@ class RelayPool
             'sampled_nodes' => 0, 'active_pairs' => null, 'waiting_pairs' => null, 'throughput_bps' => null,
         ];
         $health = app(RelayHealth::class);
-        foreach ($nodes as $node) {
+        $wss = [];
+        foreach ($nodes as $uid => $node) {
             if ($node->kind === 'embedded' && ! config('idesk.embedded_hbbr')) {
                 continue;
             }
             $state = $health->status($node, $summary);
-            if ($state['tcp'] === '1' && strtolower($node->node_uid) === $pool['web_node_uid']) {
-                $summary['web_available'] = (bool) $node->ws_url && $state['wss'] !== 'down';
-            }
+            $wss[$uid] = $state['wss'];
             $summary['draining'] += (int) $node->draining;
             if ($node->enabled && ! $node->draining) {
                 $summary['heartbeat_timeout'] += (int) ($state['heartbeat'] === 'timeout');
@@ -276,6 +321,9 @@ class RelayPool
                 }
             }
         }
+
+        $ready = $this->webNodes($pool, $nodes, $summary['probes'], $wss);
+        $summary['web_available'] = $pool['web_node_uid'] !== null && isset($ready[$pool['web_node_uid']]);
 
         return $summary;
     }
@@ -298,10 +346,12 @@ class RelayPool
             $pool = $this->published();
             $uid = $pool['web_node_uid'];
             $probes = $this->probes($pool['version'])['probes'] ?? [];
-            $node = $uid && ! $this->pendingRestore() && ! ServerLink::status()['legacy_hbbs']
-                && ($probes[$uid] ?? null) === '1'
-                ? RelayNode::whereRaw('LOWER(node_uid) = ?', [$uid])->first() : null;
-            if (! $node?->ws_url || app(RelayWssProbe::class)->status($node) === 'down') {
+            if (! $uid || $this->pendingRestore() || ServerLink::status()['legacy_hbbs'] || ($probes[$uid] ?? null) !== '1') {
+                return $unavailable;
+            }
+            $nodes = RelayNode::all()->keyBy(fn ($node) => strtolower($node->node_uid));
+            $node = $this->webNodes($pool, $nodes, $probes)[$uid] ?? null;
+            if (! $node) {
                 return $unavailable;
             }
 

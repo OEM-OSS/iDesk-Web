@@ -9,9 +9,11 @@ use App\Models\AddressBookRule;
 use App\Models\ConsoleAudit;
 use App\Models\Tag;
 use App\Services\BookGrants;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -125,7 +127,7 @@ class AddressBooksController extends AdminApiController
     {
         $addOnly = (bool) $request->attributes->get('api_token_add_only');
         abort_unless($addressBook->canAttach($this->token($request)->user), 403);
-        $data = $this->validatePeer($request);
+        $data = $this->validatePeer($request, $addressBook);
         $password = $this->passwordUpdate($request, $addressBook, $data);
         $data['address_book_id'] = $addressBook->id;
 
@@ -133,7 +135,11 @@ class AddressBooksController extends AdminApiController
             return response()->json(['code' => 409, 'data' => null, 'message' => 'Peer already in this address book.'], 409);
         }
 
-        $peer = AddressBookEntry::create($data + $password);
+        try {
+            $peer = DB::transaction(fn () => AddressBookEntry::create($data + $password));
+        } catch (UniqueConstraintViolationException) {
+            return $this->fail('Peer already in this address book.', 409, 409);
+        }
 
         ConsoleAudit::record('address-book.peer-add', 'Added peer '.$peer->rustdesk_id.' to '.$addressBook->name.(! empty($password['password_enc']) ? ', password set' : '').' (API'.($addOnly ? ', add-only token' : '').')', 'address_book', $addressBook->guid);
 
@@ -144,7 +150,7 @@ class AddressBooksController extends AdminApiController
     {
         abort_unless($peer->address_book_id === $addressBook->id, 404);
 
-        $data = $this->validatePeer($request, true);
+        $data = $this->validatePeer($request, $addressBook, true);
         $password = $this->passwordUpdate($request, $addressBook, $data);
         if (isset($data['rustdesk_id']) && trim($data['rustdesk_id']) !== $peer->rustdesk_id) {
             abort_unless($addressBook->canAttach($this->token($request)->user), 403);
@@ -153,7 +159,11 @@ class AddressBooksController extends AdminApiController
             }
         }
         $had = $peer->password_enc !== null;
-        $peer->update($data + $password);
+        try {
+            DB::transaction(fn () => $peer->update($data + $password));
+        } catch (UniqueConstraintViolationException) {
+            return $this->fail('Peer already in this address book.', 409, 409);
+        }
 
         $note = match (true) {
             $password === [] => '',
@@ -169,9 +179,9 @@ class AddressBooksController extends AdminApiController
     {
         abort_unless($peer->address_book_id === $addressBook->id, 404);
         $rid = $peer->rustdesk_id;
-        $addressBook->removeEntries($this->token(request())->user, [$peer->id]);
-
-        ConsoleAudit::record('address-book.peer-delete', 'Deleted peer '.$rid.' (API)', 'address_book', $addressBook->guid);
+        if ($addressBook->removeEntries($this->token(request())->user, [$peer->id]) > 0) {
+            ConsoleAudit::record('address-book.peer-delete', 'Deleted peer '.$rid.' (API)', 'address_book', $addressBook->guid);
+        }
 
         return $this->ok(null, 'Peer deleted.');
     }
@@ -241,8 +251,26 @@ class AddressBooksController extends AdminApiController
     public function destroyTag(AddressBook $addressBook, Tag $tag): JsonResponse
     {
         abort_unless($tag->address_book_id === $addressBook->id, 404);
-        $name = $tag->name;
-        $tag->delete();
+        $name = DB::transaction(function () use ($addressBook, $tag) {
+            $locked = $addressBook->tags()->lockForUpdate()->findOrFail($tag->id);
+            $addressBook->entries()->whereNotNull('tag_ids')->lockForUpdate()
+                ->eachById(function (AddressBookEntry $entry) use ($locked) {
+                    $ids = $entry->tag_ids;
+                    if (! is_array($ids)) {
+                        return;
+                    }
+                    // Older clients also stored numeric strings and repeated IDs.
+                    $kept = array_values(array_filter($ids, static fn ($id) =>
+                        ! ((is_int($id) || is_string($id)) && (string) $id === (string) $locked->id)
+                    ));
+                    if ($kept !== $ids) {
+                        $entry->update(['tag_ids' => $kept]);
+                    }
+                });
+            $locked->delete();
+
+            return $locked->name;
+        }, 3);
 
         ConsoleAudit::record('address-book.tag-delete', 'Deleted tag '.$name.' (API)', 'address_book', $addressBook->guid);
 
@@ -329,13 +357,13 @@ class AddressBooksController extends AdminApiController
         return ['password_enc' => $password === '' ? null : Crypt::encryptString($password)];
     }
 
-    private function validatePeer(Request $request, bool $partial = false): array
+    private function validatePeer(Request $request, AddressBook $book, bool $partial = false): array
     {
         $req = $partial ? 'sometimes' : 'required';
 
         return $request->validate([
             'password' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'rustdesk_id' => [$req, 'string', 'max:255'],
+            'rustdesk_id' => [$req, 'string', 'max:255', 'not_regex:/[\x00-\x1F\x7F\x{2028}\x{2029}]/u'],
             'alias' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:'.AddressBookEntry::NOTE_MAX],
             'hostname' => ['nullable', 'string', 'max:255'],
@@ -345,7 +373,8 @@ class AddressBooksController extends AdminApiController
             'force_always_relay' => ['boolean'],
             'rdp_port' => ['nullable', 'integer'],
             'rdp_username' => ['nullable', 'string', 'max:255'],
-            'tag_ids' => ['nullable', 'array'],
+            'tag_ids' => ['nullable', 'array', 'list'],
+            'tag_ids.*' => ['bail', 'integer:strict', Rule::exists(Tag::class, 'id')->where('address_book_id', $book->id)],
         ]);
     }
 

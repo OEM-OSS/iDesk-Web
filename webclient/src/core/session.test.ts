@@ -1133,6 +1133,11 @@ describe('file-transfer connections', () => {
 
   it('encodes outbound file actions and file responses', async () => {
     const h = await establish();
+    h.session.sendFileAction({ $case: 'cancel', cancel: { id: 2 } });
+    expect(h.peer.open(h.nextRelay()).union).toEqual({
+      $case: 'file_action',
+      file_action: { union: { $case: 'cancel', cancel: { id: 2 } } },
+    });
     h.session.sendFileAction({ $case: 'read_dir', read_dir: { path: 'C:\\Users', include_hidden: true } });
     const fa = h.peer.open(h.nextRelay());
     expect(fa.union?.$case).toBe('file_action');

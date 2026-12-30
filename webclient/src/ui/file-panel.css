@@ -473,6 +473,34 @@ tr .rd-ft-ic:has(svg) {
 .rd-ft-job-error .rd-ft-job-status {
   color: var(--rd-danger);
 }
+.rd-ft-job-partial .rd-ft-job-status,
+.rd-ft-job-partial .rd-ft-job-dir {
+  color: var(--rd-warn);
+}
+.rd-ft-job-partial .rd-ft-bar-fill {
+  background: var(--rd-warn);
+}
+.rd-ft-job-error .rd-ft-job-top,
+.rd-ft-job-partial .rd-ft-job-top {
+  flex-wrap: wrap;
+}
+.rd-ft-job-error .rd-ft-job-status,
+.rd-ft-job-partial .rd-ft-job-status,
+.rd-ft-skips {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rd-ft-skips {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.rd-ft-skips summary {
+  cursor: pointer;
+}
+.rd-ft-skips ul {
+  margin: 4px 0;
+  padding-inline-start: 18px;
+}
 .rd-ft-bar {
   height: 4px;
   border-radius: 3px;
@@ -546,6 +574,10 @@ tr .rd-ft-ic:has(svg) {
   overflow-wrap: anywhere;
 }
 .rd-ft-dlg-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow-y: auto;
   margin: 0 0 14px;
   color: var(--rd-muted);
   font-size: 12.5px;

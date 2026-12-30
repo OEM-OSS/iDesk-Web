@@ -3,6 +3,7 @@
 namespace App\Livewire\Concerns;
 
 use App\Models\DeviceGroup;
+use App\Models\User;
 use App\Models\UserGroup;
 use Illuminate\Support\Collection;
 
@@ -11,14 +12,51 @@ use Illuminate\Support\Collection;
  *
  * Route middleware only gates the initial page load; /livewire/update is
  * reachable directly, and a single screen commonly mixes read and write, so the
- * component is the authoritative surface. Mount checks the read level, every
+ * component is the authoritative surface. Boot checks the read level on every request, each
  * mutator re-checks the write level.
  */
 trait AuthorizesConsole
 {
     protected function authorizeConsole(string $resource, string $level = 'r'): void
     {
-        abort_unless(auth()->user()?->consoleAllows($resource, $level), 403);
+        $actor = auth()->user();
+        abort_unless($actor?->is_active && $actor->consoleAllows($resource, $level), 403);
+    }
+
+    /** Inside the issuance transaction, serialize with logout, password changes and offboarding. */
+    protected function lockConsoleIssuer(string $resource): User
+    {
+        return $this->lockConsoleUsers($resource, [])->get(auth()->id());
+    }
+
+    /**
+     * Lock the issuer together with any affected users in a single primary-key order.
+     *
+     * @param  array<int,int>  $ids
+     * @return Collection<int,User>
+     */
+    protected function lockConsoleUsers(string $resource, array $ids): Collection
+    {
+        $sessionUser = auth()->user();
+        abort_unless($sessionUser, 403);
+        $users = User::query()->whereIntegerInRaw('id', [$sessionUser->id, ...$ids])
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $actor = $users->get($sessionUser->id);
+        if (request()->hasSession()) {
+            $version = request()->session()->get(User::BROWSER_SESSION);
+            abort_unless(is_string($version) && $version !== '', 403);
+        } else {
+            // Livewire's component tests can dispatch without the session middleware.
+            abort_unless(app()->runningUnitTests(), 403);
+            $version = $sessionUser->browser_session_version;
+        }
+
+        abort_unless($actor?->is_active && ! $actor->isSsoPending()
+            && $actor->browser_session_version === $version
+            && $actor->browser_session_version === $sessionUser->browser_session_version
+            && $actor->consoleAllows($resource, 'rw'), 403);
+
+        return $users;
     }
 
     /** Convenience for views/components that need the answer without aborting. */
@@ -38,11 +76,11 @@ trait AuthorizesConsole
      * @param  array<int,mixed>  $ids
      * @return array<int,int>
      */
-    protected function grantableDeviceGroupIds(array $ids): array
+    protected function grantableDeviceGroupIds(array $ids, ?User $actor = null): array
     {
         $ids = array_values(array_unique(array_map('intval', $ids)));
 
-        $actor = auth()->user();
+        $actor ??= auth()->user();
         if ($actor?->is_admin) {
             return $ids;
         }
@@ -56,9 +94,9 @@ trait AuthorizesConsole
      * @param  array<int,mixed>  $ids
      * @return array<int,int>
      */
-    protected function grantableUserGroupIds(array $ids): array
+    protected function grantableUserGroupIds(array $ids, ?User $actor = null): array
     {
-        $actor = auth()->user();
+        $actor ??= auth()->user();
 
         return $actor ? UserGroup::grantableIds($actor, $ids) : [];
     }

@@ -59,7 +59,7 @@ export const OVERLAY_VERSION = 'dev';
 export function overlayVersion(cfg?: { version?: string } | null): string {
   const v = cfg?.version?.trim();
   if (!v) return OVERLAY_VERSION;
-  return /^\d/.test(v) ? `v${v}` : v;
+  return escapeHtml(/^\d/.test(v) ? `v${v}` : v);
 }
 
 export const STATE_LABEL: Record<SessionState, string> = {
@@ -147,7 +147,7 @@ export function cursorCss(pngDataUrl: string, hotx: number, hoty: number): strin
   return `url("${pngDataUrl}") ${x} ${y}, auto`;
 }
 
-type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share' | 'accountUid' | 'ticketRefresh'>;
+export type StorageIdentity = Pick<RdGlobalConfig, 'myId' | 'serverKeyB64' | 'share' | 'accountUid' | 'ticketRefresh'>;
 
 // A saved login hash or persistent terminal belongs to one signed-in viewer on
 // one server. Old device-only keys have no owner, so never fall back to them.

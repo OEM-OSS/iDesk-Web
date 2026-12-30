@@ -11,7 +11,7 @@ class SocketTcpProbe implements TcpProbe
         $started = microtime(true);
         $errno = 0;
         $error = '';
-        $socket = @stream_socket_client("tcp://{$host}:{$port}", $errno, $error, $timeout);
+        $socket = @stream_socket_client('tcp://'.RelayAddress::format($host, $port), $errno, $error, $timeout);
         $latency = (int) round((microtime(true) - $started) * 1000);
 
         if (is_resource($socket)) {

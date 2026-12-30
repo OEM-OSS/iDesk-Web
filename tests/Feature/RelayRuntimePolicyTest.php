@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\ConsoleAudit;
+use App\Models\RelaySession;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
@@ -270,3 +271,89 @@ it('restricts paged node events to auditors and omits private audit columns', fu
     $this->getJson($url.'?before_id='.$page->json('next_before_id'))->assertOk()
         ->assertJsonCount(1, 'events')->assertJsonPath('events.0.summary', 'Event 1')->assertJsonPath('next_before_id', null);
 });
+
+function relayHealthSession(?int $nodeId, int $days = 0): RelaySession
+{
+    return RelaySession::create([
+        'uuid' => (string) Str::uuid(), 'rustdesk_id' => '123456789',
+        'relay_node_id' => $nodeId, 'started_at' => now()->subDays($days),
+    ]);
+}
+
+it('closes only open sessions for the node on administrative removal', function (string $action) {
+    $open = relayHealthSession($this->node->id);
+    $closed = relayHealthSession($this->node->id, 2);
+    $closed->update(['ended_at' => now()->subDay()]);
+    $oldEnd = $closed->fresh()->ended_at->timestamp;
+    $other = relayHealthSession(null);
+
+    $this->manager->{$action}($this->node);
+
+    expect($open->fresh()->ended_at)->not->toBeNull()
+        ->and($closed->fresh()->ended_at->timestamp)->toBe($oldEnd)
+        ->and($other->fresh()->ended_at)->toBeNull();
+})->with(['delete', 'revoke', 'issue']);
+
+it('ages only old managed sessions without a boot identifier and leaves drains open', function (bool $draining) {
+    $this->node->update(['wss_probe_enabled' => false, 'draining' => $draining]);
+    $this->node->credential()->update(['boot_id' => null]);
+    $recent = relayHealthSession($this->node->id, 6);
+    $old = relayHealthSession($this->node->id, 8);
+    $undated = relayHealthSession($this->node->id);
+    $undated->forceFill(['started_at' => null, 'created_at' => now()->subDays(8)])->save();
+    $this->artisan('idesk:check-relay-health')->assertSuccessful();
+    expect($recent->fresh()->ended_at)->toBeNull()
+        ->and($old->fresh()->ended_at !== null)->toBe(! $draining)
+        ->and($undated->fresh()->ended_at !== null)->toBe(! $draining);
+})->with([true, false]);
+
+it('recovers orphaned sessions after node loss and respects the seven day legacy grace', function (string $reason) {
+    $this->node->update(['wss_probe_enabled' => false]);
+    $open = relayHealthSession($this->node->id);
+    $recent = relayHealthSession(null, 6);
+    $abandoned = relayHealthSession(null, 8);
+
+    match ($reason) {
+        'deleted' => $this->node->delete(),
+        'missing' => $this->node->credential()->delete(),
+        'revoked' => $this->node->credential()->update(['revoked_at' => now()]),
+    };
+
+    $this->artisan('idesk:check-relay-health')->assertSuccessful();
+    expect($open->fresh()->ended_at)->not->toBeNull()
+        ->and($recent->fresh()->ended_at)->toBeNull()
+        ->and($abandoned->fresh()->ended_at)->not->toBeNull();
+})->with(['deleted', 'missing', 'revoked']);
+
+it('requires prolonged loss and offline evidence before expiring a registered node session', function (
+    string $probe, string $condition, bool $expired
+) {
+    $this->node->update(['wss_probe_enabled' => false]);
+    $open = relayHealthSession($this->node->id, 8);
+    if ($condition !== 'recent') {
+        $this->travel(25)->hours();
+    }
+    if ($condition === 'heartbeat') {
+        ($this->sample)(1, 1);
+    }
+    if ($condition === 'draining' || $condition === 'disabled') {
+        $this->node->update(['enabled' => false, 'draining' => $condition === 'draining']);
+    } else {
+        $version = (string) $this->pool->published()['version'];
+        $this->getJson($this->url, $this->hbbs + [
+            'X-IDesk-Relay-Applied-Version' => $version, 'X-IDesk-Relay-Probe-Version' => $version,
+            'X-IDesk-Relay-Probe-Result' => $probe,
+        ])->assertOk();
+    }
+
+    $this->artisan('idesk:check-relay-health')->assertSuccessful();
+    expect($open->fresh()->ended_at !== null)->toBe($expired);
+})->with([
+    'offline' => ['0', 'stale', true],
+    'reachable' => ['1', 'stale', false],
+    'unknown' => ['?', 'stale', false],
+    'healthy heartbeat' => ['0', 'heartbeat', false],
+    'recent sync' => ['0', 'recent', false],
+    'disabled' => ['?', 'disabled', true],
+    'draining' => ['?', 'draining', false],
+]);

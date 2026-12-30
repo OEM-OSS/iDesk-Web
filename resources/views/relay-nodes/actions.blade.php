@@ -52,7 +52,7 @@
                             </button></li>
                         @endif
                         <li><button type="button" class="dropdown-item" wire:click="$parent.issue({{ $node->id }})" wire:loading.attr="disabled"
-                                    wire:confirm="{{ $legacy ? __('relays.confirm_upgrade') : __('relays.confirm_rotate') }}">
+                                    wire:confirm="{{ $legacy ? __('relays.confirm_upgrade') : __('relays.confirm_rotate').' '.__('relays.key_conflict') }}">
                             <i class="ri-key-2-line me-2"></i>{{ $legacy ? __('relays.upgrade') : __('relays.rotate') }}
                         </button></li>
                         <li><hr class="dropdown-divider"></li>

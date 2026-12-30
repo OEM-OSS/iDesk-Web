@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ClipboardFormat } from '../gen/message';
 import type { Clipboard, CursorData } from '../gen/message';
-import { cursorToDataUrl, decodeClipboardText, initZstd, readLocalClipboardText } from './clipboard-cursor';
+import { cursorToDataUrl, decodeClipboardText, initZstd, readLocalClipboardText, zstdDecode } from './clipboard-cursor';
 
 function clip(over: Partial<Clipboard>): Clipboard {
   return {
@@ -50,7 +50,21 @@ describe('decodeClipboardText', () => {
   });
 });
 
+it('bounds zstd before and after decoding remote data', async () => {
+  await initZstd();
+  for (const limit of [0, -1, NaN, 8 * 1024 * 1024 + 1]) {
+    expect(() => zstdDecode(ZSTD_HELLO, limit)).toThrow(/limit/);
+  }
+  expect(() => zstdDecode(ZSTD_HELLO, 8)).toThrow();
+  expect(zstdDecode(ZSTD_HELLO, 16)).toHaveLength(16);
+  expect(decodeClipboardText(clip({ content: new Uint8Array(8 * 1024 * 1024 + 1) }))).toBeNull();
+});
+
 describe('cursorToDataUrl', () => {
+  it.each([[0, 1], [1, -1], [513, 512], [512, 513], [2.5, 1]])('rejects invalid %dx%d before allocation', async (width, height) => {
+    await expect(cursorToDataUrl({ id: 1n, hotx: 0, hoty: 0, width, height, colors: ZSTD_HELLO }))
+      .rejects.toThrowError(/dimensions/);
+  });
   it('throws a clear error where OffscreenCanvas is absent', async () => {
     const cursor: CursorData = { id: 1n, hotx: 0, hoty: 0, width: 2, height: 2, colors: new Uint8Array(0) };
     if (typeof OffscreenCanvas !== 'undefined') return; // browser-only path exercised elsewhere

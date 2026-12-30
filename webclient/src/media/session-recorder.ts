@@ -170,9 +170,12 @@ export const browserRecordingEnvironment: RecordingEnvironment = {
     link.download = `idesk-session-${stamp}.${extension}`;
     link.style.display = 'none';
     document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
   },
   now: () => Date.now(),
 };

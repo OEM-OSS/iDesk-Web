@@ -16,6 +16,7 @@ const streaming = { t: 'state', state: 'streaming' };
 function rig(): any {
   const app = Object.create(RdApp.prototype) as any;
   app.el = { root: { dataset: {} }, reconnectCancel: { hidden: true } };
+  app.relayAttempt = { connected: vi.fn() };
   app.state = 'login';
   app.reconnectConfig = { sessionId: '123', password: '', peerId: 'test' };
   app.sessionHashHex = 'a'.repeat(64);

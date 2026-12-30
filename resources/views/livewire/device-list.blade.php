@@ -1,4 +1,4 @@
-<div wire:poll.15s>
+<div @if (! $columnsOpen && ! $abPickerOpen && ! $groupPickerOpen && $editingId === null && $deleteIds === null) wire:poll.15s @endif>
 
     {{-- Summary chips. Buttons, not badges (issue #26): each one filters the
          list underneath, and the active one is marked. Pending only appears
@@ -215,10 +215,10 @@
                             @php $pageIds = $devices->pluck('id')->map(fn ($i) => (string) $i); @endphp
                             @if ($pageIds->isNotEmpty() && $pageIds->diff($selected)->isEmpty())
                                 <input type="checkbox" class="form-check-input" checked
-                                       wire:click="clearSelection" title="{{ __('devices.clear_selection') }}">
+                                       wire:key="devices-clearSelection" wire:click="clearSelection" title="{{ __('devices.clear_selection') }}">
                             @else
                                 <input type="checkbox" class="form-check-input"
-                                       wire:click="selectPage" title="{{ __('devices.select_every_row_on_this') }}">
+                                       wire:key="devices-selectPage" wire:click="selectPage" title="{{ __('devices.select_every_row_on_this') }}">
                             @endif
                         @endunless
                     </th>
@@ -371,12 +371,12 @@
                                 @if (! $device->canBeControlled())
                                     {{-- Nothing to connect to: "Outgoing only" shows in the status column. --}}
                                 @elseif (config('idesk.native_webclient'))
-                                    <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}"
+                                    <a href="{{ route('webclient') }}?id={{ urlencode($device->rustdesk_id) }}"
                                        target="idesk-webclient" rel="noopener" class="rd-iconbtn"
                                        title="{{ __('devices.connect_in_browser_native_client') }}"><i class="ri-remote-control-line"></i></a>
                                     {{-- The terminal is desktop only (RustDesk 1.4.1+). --}}
                                     @unless (in_array($device->platform(), ['android', 'ios'], true))
-                                        <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}&amp;mode=terminal"
+                                        <a href="{{ route('webclient') }}?id={{ urlencode($device->rustdesk_id) }}&amp;mode=terminal"
                                            target="idesk-terminal" rel="noopener" class="rd-iconbtn"
                                            title="{{ __('devices.open_terminal_in_browser') }}"><i class="ri-terminal-box-line"></i></a>
                                     @endunless
@@ -386,7 +386,7 @@
                                        title="{{ __('shares.share_button') }}"><i class="ri-share-forward-line"></i></a>
                                 @endif
                                 @if (config('idesk.webclient_url') && $device->canBeControlled())
-                                    <a href="{{ config('idesk.webclient_url') }}?id={{ $device->rustdesk_id }}"
+                                    <a href="{{ config('idesk.webclient_url') }}?id={{ urlencode($device->rustdesk_id) }}"
                                        target="idesk-webclient" rel="noopener" class="rd-iconbtn"
                                        title="{{ __('devices.connect_in_browser') }}"><i class="ri-global-line"></i></a>
                                 @endif
@@ -493,11 +493,11 @@
                                 @endif
                             @else
                                 @if (config('idesk.native_webclient') && $device->canBeControlled())
-                                    <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}"
+                                    <a href="{{ route('webclient') }}?id={{ urlencode($device->rustdesk_id) }}"
                                        target="idesk-webclient" rel="noopener" class="rd-iconbtn"
                                        title="{{ __('devices.connect_in_browser_native_client') }}"><i class="ri-remote-control-line"></i></a>
                                     @unless (in_array($device->platform(), ['android', 'ios'], true))
-                                        <a href="{{ route('webclient') }}?id={{ $device->rustdesk_id }}&amp;mode=terminal"
+                                        <a href="{{ route('webclient') }}?id={{ urlencode($device->rustdesk_id) }}&amp;mode=terminal"
                                            target="idesk-terminal" rel="noopener" class="rd-iconbtn"
                                            title="{{ __('devices.open_terminal_in_browser') }}"><i class="ri-terminal-box-line"></i></a>
                                     @endunless
@@ -507,7 +507,7 @@
                                        title="{{ __('shares.share_button') }}"><i class="ri-share-forward-line"></i></a>
                                 @endif
                                 @if (config('idesk.webclient_url') && $device->canBeControlled())
-                                    <a href="{{ config('idesk.webclient_url') }}?id={{ $device->rustdesk_id }}"
+                                    <a href="{{ config('idesk.webclient_url') }}?id={{ urlencode($device->rustdesk_id) }}"
                                        target="idesk-webclient" rel="noopener" class="rd-iconbtn"
                                        title="{{ __('devices.connect_in_browser') }}"><i class="ri-global-line"></i></a>
                                 @endif

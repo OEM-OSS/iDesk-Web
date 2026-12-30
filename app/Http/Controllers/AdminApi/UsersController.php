@@ -8,6 +8,7 @@ use App\Services\DeviceOwnership;
 use App\Services\StaffHandover;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class UsersController extends AdminApiController
@@ -49,7 +50,7 @@ class UsersController extends AdminApiController
         $data = $request->validate([
             'username' => ['required', 'string', 'max:255', Rule::unique('users', 'username'), User::usernameFree()],
             'name' => ['nullable', 'string', 'max:255'],
-            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')],
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email'), User::emailFree()],
             'password' => ['required', 'string', 'min:8'],
             'is_active' => ['boolean'],
             'note' => ['nullable', 'string'],
@@ -87,8 +88,18 @@ class UsersController extends AdminApiController
             return $this->fail('You cannot disable the token owner account.', 422);
         }
 
-        $user->is_active = false;
-        $user->revokeAllAccess();
+        $user = DB::transaction(function () use ($request, $user) {
+            $actor = $this->token($request)->user;
+            $locked = User::lockForAdministration($actor, [$user->id]);
+            $target = $locked->get($user->id);
+            abort_unless($target, 404);
+            abort_if(! $locked->get($actor->id)->is_admin && ($target->is_admin || $target->role_id !== null), 403);
+            $target->ensureAdminRemains($locked);
+            $target->is_active = false;
+            $target->revokeAllAccess();
+
+            return $target;
+        }, 3);
 
         ConsoleAudit::record('user.disable', 'Disabled user '.$user->username.' (API)', 'user', $user->username);
 

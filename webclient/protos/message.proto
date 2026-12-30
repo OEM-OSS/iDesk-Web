@@ -447,6 +447,7 @@ message FileTransferDigest {
                                // `is_resume` can let the controlled side know whether to check the `.digest` file.
                                // When `is_resume` is false, `.digest` exists, the same file does not exist,
                                // the controlled side should not check `.digest`, it should confirm with a new transfer request.
+  bytes content_sha256 = 9;    // SHA-256 of the entire file, empty when unavailable.
 }
 
 message FileTransferBlock {

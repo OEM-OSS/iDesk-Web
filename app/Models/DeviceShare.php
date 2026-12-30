@@ -111,7 +111,7 @@ class DeviceShare extends Model
         }
         $device = $this->device;
         $owner = $this->user;
-        if (! $device || $device->trashed() || ! $owner || ! $owner->is_active) {
+        if (! $device || $device->trashed() || ! $owner || ! $owner->is_active || $owner->isSsoPending()) {
             return false;
         }
         if (! $owner->consoleAllows('device', 'rw')) {

@@ -5,6 +5,7 @@
  * Oracle: docs/client-api.md §25 "Cross-cutting quirks checklist".
  */
 
+use App\Http\Controllers\Api\AddressBookController;
 use App\Models\AddressBook;
 use App\Models\AddressBookRule;
 use App\Models\AuditConnection;
@@ -14,7 +15,9 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use App\Models\User;
 use App\Models\UserGroup;
+use App\Support\DeviceId;
 use App\Support\DeviceUuid;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 
 function apiUser(array $attrs = []): User
@@ -312,6 +315,36 @@ it('signals mutation success with an EMPTY 200 body (spec §25.3)', function () 
         'id' => '123456789', 'alias' => 'office', 'tags' => ['work'], 'hash' => 'h1',
     ], $headers);
     expect($peer->getContent())->toBe('');
+});
+
+it('rejects a nonempty peer id containing malformed UTF-8 before inserting it', function () {
+    $user = apiUser();
+    $book = AddressBook::personalFor($user);
+    $id = "peer\xC3\x28";
+
+    // Preserve the raw form bytes. JSON encoding would reject them before peerAdd.
+    $request = Request::create("/api/ab/peer/add/{$book->guid}", 'POST', ['id' => $id]);
+    $request->setUserResolver(fn () => $user);
+    expect(trim(DeviceId::fromInput($request->input('id'))))->toBe($id);
+
+    $response = app(AddressBookController::class)->peerAdd($request, $book->guid);
+    expect($response->getStatusCode())->toBe(200)
+        ->and($response->getData(true))->toBe(['error' => 'id is required'])
+        ->and($book->entries()->count())->toBe(0);
+});
+
+it('returns a client conflict when the same peer is inserted twice without overwriting its credentials', function () {
+    $user = apiUser();
+    $headers = bearerFor($user);
+    $book = AddressBook::personalFor($user);
+    $url = "/api/ab/peer/add/{$book->guid}";
+    $this->postJson($url, ['id' => "bad\nid"], $headers)->assertOk()->assertJsonStructure(['error']);
+    $this->postJson($url, ['id' => '123456789', 'alias' => 'original', 'hash' => 'one'], $headers)
+        ->assertOk()->assertContent('');
+    $this->postJson($url, ['id' => '123456789', 'alias' => 'changed', 'hash' => 'two'], $headers)
+        ->assertStatus(409)->assertJsonPath('error', 'Peer already exists');
+    $entry = $book->entries()->sole();
+    expect($entry->alias)->toBe('original')->and($entry->hash)->toBe('one');
 });
 
 it('lists tags as a bare array with color always an int (spec §25.14)', function () {

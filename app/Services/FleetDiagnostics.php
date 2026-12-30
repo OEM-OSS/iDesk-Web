@@ -57,9 +57,9 @@ class FleetDiagnostics
         $database = $this->databaseIsAvailable();
 
         $versions = Device::query()->approved()
-            ->selectRaw("COALESCE(NULLIF(version, ''), 'unknown') as version, COUNT(*) as count")
-            ->groupBy('version')->orderByDesc('count')->get()
-            ->map(fn ($row) => ['version' => (string) $row->version, 'count' => (int) $row->count])->all();
+            ->selectRaw("COALESCE(NULLIF(version, ''), 'unknown') as v, COUNT(*) as count")
+            ->groupBy('v')->orderByDesc('count')->get()
+            ->map(fn ($row) => ['version' => (string) $row->v, 'count' => (int) $row->count])->all();
         $known = array_values(array_filter(array_column($versions, 'version'), fn ($version) => $version !== 'unknown'));
         usort($known, 'version_compare');
         $newest = $known === [] ? null : end($known);
@@ -245,7 +245,7 @@ class FleetDiagnostics
             // Keep a single saved NAT mapping (#114). With multiple ports on
             // one host only the declared endpoint can represent this listener.
             $valid = $host !== '' && $port > 0 && $port <= 65535;
-            $bundled = $valid && config('idesk.embedded_server') && $host === $localHost
+            $bundled = $valid && config($id ? 'idesk.embedded_hbbs' : 'idesk.embedded_hbbr') && $host === $localHost
                 && ($port === $localPort || ($localPort === $listener && count($localPorts) === 1));
             $probePort = $bundled ? $listener : $port;
             $result = $valid
@@ -290,9 +290,15 @@ class FleetDiagnostics
         if ($value === '') {
             return ['', $defaultPort];
         }
-        $parts = parse_url(str_contains($value, '://') ? $value : 'tcp://'.$value);
-
-        return [(string) ($parts['host'] ?? ''), (int) ($parts['port'] ?? $defaultPort)];
+        if (str_contains($value, '://')) {
+            $parts = parse_url($value);
+            $value = ($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+        }
+        try {
+            return RelayAddress::parse($value, $defaultPort);
+        } catch (\InvalidArgumentException) {
+            return ['', $defaultPort];
+        }
     }
 
     private function hostLabel(string $host): string

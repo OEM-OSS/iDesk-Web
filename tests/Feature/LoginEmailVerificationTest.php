@@ -122,9 +122,11 @@ it('completes the sign-in with the right code and trusts the browser', function 
 
     passwordLogin();
     $code = capturedCode();
+    expect(LoginLog::where('successful', true)->count())->toBe(0);
 
     $response = test()->post(route('login.email.attempt'), ['code' => $code]);
     $response->assertRedirect(route('overview'))->assertCookie(TrustedDevice::COOKIE);
+    expect(LoginLog::where('successful', true)->sole()->user_id)->toBe($user->id);
 
     test()->assertAuthenticatedAs($user);
     expect($user->trustedDevices()->count())->toBe(1);
@@ -292,22 +294,33 @@ it('drops trusted browsers when access is revoked or the password changes', func
         'expires_at' => now()->addDays(30),
     ]);
 
-    Livewire::actingAs($admin)->test(UserList::class)->call('forceLogout', $user->id);
-    expect($user->trustedDevices()->count())->toBe(0);
+    $oldPasswordHash = $user->password;
+    Livewire::actingAs($admin)->test(UserList::class)->call('forceLogout', $user->id)->assertStatus(200);
+    expect($user->trustedDevices()->count())->toBe(0)
+        ->and($user->fresh()->browser_session_version)->not->toBe($user->browser_session_version);
 
-    $user->trustedDevices()->create([
+    $second = $user->trustedDevices()->create([
         'token_hash' => hash('sha256', 'b'),
         'expires_at' => now()->addDays(30),
     ]);
 
-    Livewire::actingAs($user)->test(AccountProfile::class)
+    $changePassword = static fn (User $actor) => Livewire::actingAs($actor)->test(AccountProfile::class)
         ->set('currentPassword', 'secret-password')
         ->set('password', 'a-new-password')
         ->set('passwordConfirmation', 'a-new-password')
-        ->call('updatePassword')
-        ->assertHasNoErrors();
+        ->call('updatePassword');
 
-    expect($user->trustedDevices()->count())->toBe(0);
+    // A browser signed in before forceLogout cannot change the new session's trust.
+    $changePassword($user)->assertForbidden();
+    $remaining = $user->trustedDevices()->sole();
+    expect($remaining->id)->toBe($second->id)
+        ->and($remaining->token_hash)->toBe(hash('sha256', 'b'))
+        ->and($user->fresh()->password)->toBe($oldPasswordHash);
+
+    // A new sign-in uses the rotated session version.
+    $changePassword($user->refresh())->assertStatus(200)->assertHasNoErrors()->assertSet('passwordSaved', true);
+    expect(Hash::check('a-new-password', $user->fresh()->password))->toBeTrue()
+        ->and($user->trustedDevices()->count())->toBe(0);
 });
 
 // --- Composition with 2FA and SSO ------------------------------------------
@@ -357,7 +370,8 @@ it('keeps an ordinary user out when the relay refuses the message', function () 
     passwordLogin()->assertSessionHasErrors('username');
 
     test()->assertGuest();
-    expect(LoginLog::where('note', 'email-verification send failed')->exists())->toBeTrue();
+    expect(LoginLog::where('note', 'email-verification send failed')->exists())->toBeTrue()
+        ->and(LoginLog::where('successful', true)->count())->toBe(0);
 });
 
 it('lets someone who can fix the relay in, and marks them for repair', function () {
@@ -370,4 +384,26 @@ it('lets someone who can fix the relay in, and marks them for repair', function 
 
     test()->assertAuthenticatedAs($admin);
     expect(session('mail_repair'))->toBeTrue();
+});
+
+it('serializes email codes and invalidates an already loaded copy of the challenge', function () {
+    Mail::fake();
+    enableEmailVerification();
+    $user = verifiableUser();
+    passwordLogin();
+    $pending = session('email_verify');
+    $code = capturedCode();
+    $lock = \Illuminate\Support\Facades\Cache::lock('check:code-user:'.$user->id, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->post(route('login.email.attempt'), ['code' => $code])->assertSessionHasErrors('code');
+        $this->assertGuest();
+    } finally {
+        $lock->release();
+    }
+    $this->post(route('login.email.attempt'), ['code' => $code])->assertRedirect(route('overview'));
+    $this->post('/logout');
+    $this->withSession(['email_verify' => $pending])->post(route('login.email.attempt'), ['code' => $code])
+        ->assertRedirect(route('login'));
+    $this->assertGuest();
 });
