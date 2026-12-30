@@ -1111,8 +1111,9 @@ export class FilePanel {
         this.cancelJob(job);
         return;
       }
-      this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip: decision === 'skip', offsetBlk: 0 });
-      job.confirmWaiter?.(decision === 'skip' ? { skip: true, offsetBytes: 0 } : { skip: false, offsetBytes: 0 });
+      const skip = decision === 'skip';
+      job.confirmWaiter?.({ skip, offsetBytes: 0 });
+      this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip, offsetBlk: 0 });
       return;
     }
     this.queueDownload(job, async () => {
@@ -1393,7 +1394,8 @@ export class FilePanel {
       this.onFtDone(id, fileNum);
       return;
     }
-    if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1) {
+    if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1
+      && (job.skippedCount === 1 || (!!job.confirmWaiter && !job.resolvingConflict && job.doneBytes === 0 && !job.resumedBytes))) {
       this.abortTransfer(job);
       // Some peers acknowledge the skip with an error instead of Done.
       job.skippedCount = 1;
@@ -1521,7 +1523,16 @@ export class FilePanel {
         // absent) or our own decision after its digest (handled in onFtDigest,
         // which resolves this same waiter).
         const confirm = await new Promise<{ skip: boolean; offsetBytes: number } | 'cancelled'>((resolve) => {
-          job.confirmWaiter = resolve;
+          job.confirmWaiter = (answer) => {
+            // A peer error can arrive before the await resumes. Close the
+            // decision window and record a confirmed skip in the same turn.
+            job.confirmWaiter = undefined;
+            if (answer !== 'cancelled' && answer.skip) {
+              job.skippedBytes += file.size;
+              job.skippedCount += 1;
+            }
+            resolve(answer);
+          };
           this.post({
             c: 'ftDigest',
             id,
@@ -1530,11 +1541,8 @@ export class FilePanel {
             lastModifiedSec: Math.floor(file.lastModified / 1000),
           });
         });
-        job.confirmWaiter = undefined;
         if (confirm === 'cancelled' || this.jobStopped(job)) return;
         if (confirm.skip) {
-          job.skippedBytes += file.size;
-          job.skippedCount += 1;
           this.log(tl('skipped_exists_remote', { name: rel }));
           continue;
         }

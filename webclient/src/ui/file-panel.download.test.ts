@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { FT_BLOCK_SIZE } from '../core/file-transfer';
 import { FilePanel } from './file-panel';
 
 function setup(label = 'one.txt', directory = false) {
@@ -440,6 +441,97 @@ it.each([1, 2])('unblocks a skipped upload but only completes single-file jobs (
   expect(job.status).toBe(count === 1 ? 'done' : 'error');
   expect(job.confirmWaiter).toBeUndefined();
   expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftDone' }));
+});
+
+function singleUpload(size = 4) {
+  const { panel } = browsing();
+  const file = {
+    size, lastModified: 1000,
+    slice: (start: number, end: number) => ({ arrayBuffer: async () => new ArrayBuffer(end - start) }),
+  };
+  const upload = panel.uploadFiles([{ rel: 'one.txt', file }]);
+  const job = panel.jobs[0];
+  const target = { id: job.id, fileNum: 0 };
+  const skipped = { ...target, t: 'ftError', error: 'skipped' };
+  return { panel, job, upload, target, skipped };
+}
+
+it.each(['direct error', 'peer skip', 'user skip', 'user skip after Done'])(
+  'accepts a single-file skip acknowledgement exactly once for %s', async phase => {
+    const { panel, job, upload, target, skipped } = singleUpload();
+    if (phase === 'peer skip') {
+      panel.onEvent({ ...target, t: 'ftSendConfirm', skip: true, offsetBytes: 0 });
+    } else if (phase.startsWith('user')) {
+      panel.resolveConflict = async () => 'skip';
+      panel.onEvent({ ...target, t: 'ftDigest' });
+      await Promise.resolve();
+      expect(panel.post).toHaveBeenCalledWith({ ...target, c: 'ftConfirm', skip: true, offsetBlk: 0 });
+      if (phase === 'user skip after Done') await upload;
+    }
+    panel.onEvent(skipped);
+    await upload;
+    panel.onEvent(skipped);
+    panel.onEvent({ ...target, t: 'ftDone', fileNum: 1 });
+    expect(job).toMatchObject({ status: 'done', doneBytes: 0, skippedCount: 1, skippedBytes: 4 });
+    expect(job.confirmWaiter).toBeUndefined();
+    expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftBlock' }));
+    expect(panel.opts.toast).toHaveBeenCalledOnce();
+    expect(panel.opts.toast).toHaveBeenCalledWith('Skipped 1 file (4 B)');
+  },
+);
+
+it.each(['open conflict', 'peer confirmation', 'overwrite confirmation', 'first block', 'resumed block', 'second block'])(
+  'treats a skipped error as failure during %s', async phase => {
+    const { panel, job, upload, target, skipped } = singleUpload(FT_BLOCK_SIZE + 4);
+    if (phase === 'open conflict') {
+      panel.el.dialog = { hidden: true, querySelector: () => null, querySelectorAll: () => [] };
+      panel.onEvent({ ...target, t: 'ftDigest' });
+      expect(panel.el.dialog.hidden).toBe(false);
+      expect(job.resolvingConflict).toBe(true);
+    } else if (phase === 'overwrite confirmation') {
+      panel.resolveConflict = async () => 'overwrite';
+      panel.onEvent({ ...target, t: 'ftDigest' });
+      await Promise.resolve();
+      expect(panel.post).toHaveBeenCalledWith({ ...target, c: 'ftConfirm', skip: false, offsetBlk: 0 });
+    } else {
+      const offsetBytes = phase === 'resumed block' ? 1 : 0;
+      panel.onEvent({ ...target, t: 'ftSendConfirm', skip: false, offsetBytes });
+      if (phase !== 'peer confirmation') {
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(job.sentWaiter).toBeTypeOf('function');
+        if (offsetBytes) expect(job.resumedBytes).toBe(1);
+        if (phase === 'second block') {
+          panel.onEvent({ ...target, t: 'ftSent', buffered: 0 });
+          await Promise.resolve();
+          await Promise.resolve();
+          expect(job.doneBytes).toBe(FT_BLOCK_SIZE);
+          expect(job.sentWaiter).toBeTypeOf('function');
+        }
+      }
+    }
+    // For either confirmation the upload continuation has not run yet.
+    panel.onEvent(skipped);
+    await upload;
+    panel.onEvent({ ...target, t: 'ftDone', fileNum: 1 });
+    expect(job).toMatchObject({ status: 'error', error: 'skipped', skippedCount: 0, skippedBytes: 0 });
+    expect(job.confirmWaiter).toBeUndefined();
+    expect(job.sentWaiter).toBeUndefined();
+    expect(job.activeFileNum).toBeUndefined();
+    if (phase === 'open conflict') expect(panel.el.dialog.hidden).toBe(true);
+    expect(panel.opts.toast).not.toHaveBeenCalled();
+    expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftDone' }));
+  },
+);
+
+it.each(['doneBytes', 'resumedBytes'])('rejects a skipped error if a stale waiter survives nonzero %s', async field => {
+  const { panel, job, upload, skipped } = singleUpload();
+  expect(job.confirmWaiter).toBeTypeOf('function');
+  job[field] = 1;
+  panel.onEvent(skipped);
+  await upload;
+  expect(job).toMatchObject({ status: 'error', error: 'skipped', skippedCount: 0, skippedBytes: 0 });
+  expect(panel.opts.toast).not.toHaveBeenCalled();
 });
 
 function directoryUpload(readable: boolean) {
