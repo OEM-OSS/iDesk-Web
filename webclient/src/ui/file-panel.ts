@@ -82,6 +82,9 @@ type Job = {
   error?: string;
   totalSize: number;
   doneBytes: number;
+  skippedBytes: number;
+  skippedCount: number;
+  resumedBytes?: number;
   fileCount: number;
   currentFile: string;
   policy: ConflictPolicy | null; // sticky per-job override from "apply to all"
@@ -96,8 +99,6 @@ type Job = {
   targets?: Set<string>;
   nextFile?: number;
   fileBytes?: number;
-  skippedBytes?: number;
-  skippedCount?: number;
   destDir?: FileSystemDirectoryHandle | null; // null = memory/anchor fallback
   curFileNum?: number;
   writable?: FileSystemWritableFileStream;
@@ -1355,8 +1356,8 @@ export class FilePanel {
   }
 
   private finishUpload(job: Job): void {
-    if (job.unreadable?.length) {
-      job.status = 'partial';
+    if (job.unreadable?.length || job.skippedCount) {
+      job.status = job.unreadable?.length || job.skippedCount < job.fileCount ? 'partial' : 'done';
       const summary = this.completionText(job);
       this.log(summary);
       this.opts.toast(summary);
@@ -1365,7 +1366,7 @@ export class FilePanel {
       this.log(tl('sent_file', { label: job.label, size: formatBytes(job.doneBytes) }));
       this.opts.toast(tl('sent_label', { label: job.label }));
     }
-    if (!this.remoteLoading) this.readRemote(this.remotePathValue);
+    if (job.skippedCount < job.fileCount && !this.remoteLoading) this.readRemote(this.remotePathValue);
     this.renderJobs();
   }
 
@@ -1394,12 +1395,10 @@ export class FilePanel {
     }
     if (/^skipped$/i.test(error) && job.kind === 'upload' && job.fileCount === 1) {
       this.abortTransfer(job);
-      if (job.unreadable?.length) {
-        this.finishUpload(job);
-        return;
-      }
-      job.status = 'done';
-      this.renderJobs();
+      // Some peers acknowledge the skip with an error instead of Done.
+      job.skippedCount = 1;
+      job.skippedBytes = job.totalSize;
+      this.finishUpload(job);
       return;
     }
     job.status = 'error';
@@ -1472,6 +1471,8 @@ export class FilePanel {
       status: 'running',
       totalSize,
       doneBytes: 0,
+      skippedBytes: 0,
+      skippedCount: 0,
       fileCount: files.length,
       currentFile: files[0]?.rel ?? '',
       policy: null,
@@ -1532,12 +1533,14 @@ export class FilePanel {
         job.confirmWaiter = undefined;
         if (confirm === 'cancelled' || this.jobStopped(job)) return;
         if (confirm.skip) {
-          job.doneBytes += file.size;
+          job.skippedBytes += file.size;
+          job.skippedCount += 1;
           this.log(tl('skipped_exists_remote', { name: rel }));
           continue;
         }
         let offset = confirm.offsetBytes;
-        job.doneBytes += Math.min(offset, file.size);
+        // The prefix already on the peer counts toward progress, never send speed or sent bytes.
+        if (offset) job.resumedBytes = (job.resumedBytes ?? 0) + Math.min(offset, file.size);
         while (offset < file.size) {
           if (this.jobStopped(job)) return;
           const end = Math.min(offset + FT_BLOCK_SIZE, file.size);
@@ -1712,11 +1715,18 @@ export class FilePanel {
   }
 
   private completionText(job: Job): string {
-    if (job.unreadable?.length) return tl('upload_partial', { count: job.unreadable.length });
     const size = formatBytes(job.doneBytes);
-    return job.skippedCount
-      ? tl('completed_skipped', { size, count: job.skippedCount, skipped: formatBytes(job.skippedBytes ?? 0) })
-      : tl('completed_size', { size });
+    const count = job.skippedCount;
+    const skipped = formatBytes(job.skippedBytes);
+    if (count && job.kind === 'upload') {
+      const summary = count === job.fileCount
+        ? tn('upload_skipped_all', count, { skipped })
+        : tl('upload_skipped_some', { size, count, skipped });
+      const unreadable = job.unreadable?.length;
+      return unreadable ? tl('upload_with_unreadable', { summary, count: unreadable }) : summary;
+    }
+    if (job.unreadable?.length) return tl('upload_partial', { count: job.unreadable.length });
+    return count ? tl('completed_skipped', { size, count, skipped }) : tl('completed_size', { size });
   }
 
   private cancelJob(job: Job): void {
@@ -1754,7 +1764,8 @@ export class FilePanel {
     wrap.innerHTML = this.jobs
       .map((j) => {
         const finished = j.status === 'done' || j.status === 'partial';
-        const pct = j.totalSize > 0 ? Math.min(100, Math.round(((j.doneBytes + (j.skippedBytes ?? 0)) / j.totalSize) * 100)) : finished ? 100 : 0;
+        const processed = j.doneBytes + j.skippedBytes + (j.resumedBytes ?? 0);
+        const pct = j.totalSize > 0 ? Math.min(100, Math.round((processed / j.totalSize) * 100)) : finished ? 100 : 0;
         const dirIcon = j.kind === 'download' ? iconHtml('sendLeft') : iconHtml('sendRight');
         const status =
           j.status === 'running' || j.status === 'starting'

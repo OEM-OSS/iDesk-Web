@@ -498,3 +498,76 @@ it('only reports partial completion after remote acknowledgement and retains unr
   expect(panel.el.jobsWrap.innerHTML).toContain('docs/sub/&lt;private&gt;.txt');
   expect(panel.el.jobsWrap.innerHTML).not.toContain('.hidden');
 });
+
+it.each([
+  { scenario: 'all sent', skippedCount: 0, skippedBytes: 0, doneBytes: 6, unreadable: false, resumed: 0,
+    status: 'done', summary: 'Completed · 6 B' },
+  { scenario: 'one skipped', skippedCount: 1, skippedBytes: 4, doneBytes: 2, unreadable: false, resumed: 0,
+    status: 'partial', summary: 'Sent 2 B · skipped 1 (4 B)' },
+  { scenario: 'all skipped', skippedCount: 2, skippedBytes: 6, doneBytes: 0, unreadable: false, resumed: 0,
+    status: 'done', summary: 'Skipped all 2 files (6 B)' },
+  { scenario: 'skipped and unreadable', skippedCount: 1, skippedBytes: 4, doneBytes: 2, unreadable: true, resumed: 0,
+    status: 'partial', summary: 'Sent 2 B · skipped 1 (4 B) · unreadable 1' },
+  { scenario: 'first resumed, second skipped', skippedCount: 1, skippedBytes: 2, doneBytes: 3, unreadable: false, resumed: 1,
+    status: 'partial', summary: 'Sent 3 B · skipped 1 (2 B)' },
+])('reports directory upload only after acknowledgement: $scenario', async ({
+  skippedCount, skippedBytes, doneBytes, unreadable, resumed, status, summary,
+}) => {
+  const { panel } = browsing();
+  const handle = {
+    async *values() {
+      for (const size of [4, 2]) {
+        const file = {
+          size, lastModified: 1000,
+          slice: (start: number, end: number) => ({ arrayBuffer: async () => new ArrayBuffer(end - start) }),
+        };
+        yield { kind: 'file', name: `${size}.txt`, getFile: async () => file };
+      }
+      if (unreadable) yield { kind: 'file', name: 'locked.txt', getFile: async () => { throw new Error('denied'); } };
+    },
+  };
+  panel.localEntries = [{ name: 'docs', kind: 'dir', handle }];
+  panel.jobs = [];
+  panel.readRemote = vi.fn();
+  panel.el.jobsWrap = { innerHTML: '', querySelectorAll: () => [] };
+  delete panel.renderJobs;
+  const blocks: number[] = [];
+  panel.post.mockImplementation(({ c, id, fileNum, data }: { c: string; id: number; fileNum: number; data?: Uint8Array }) => {
+    if (c === 'ftDigest') {
+      const skip = resumed ? fileNum === 1 : fileNum < skippedCount;
+      const confirm = { t: 'ftSendConfirm', id, fileNum, skip, offsetBytes: skip ? 0 : resumed };
+      queueMicrotask(() => {
+        panel.onEvent(confirm);
+        panel.onEvent(confirm);
+      });
+    } else if (c === 'ftBlock' && data?.length) {
+      blocks.push(data.length);
+      queueMicrotask(() => panel.onEvent({ t: 'ftSent', id, fileNum, buffered: 0 }));
+    }
+  });
+
+  await panel.startUpload();
+  const job = panel.jobs[0];
+  expect(blocks).toEqual(resumed ? [3] : [4, 2].slice(skippedCount));
+  expect(job).toMatchObject({ status: 'running', totalSize: 6, doneBytes, skippedBytes, skippedCount, uploadDoneSent: true });
+  expect(job.resumedBytes ?? 0).toBe(resumed);
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftDone', id: job.id, fileNum: 2 });
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+  expect(panel.readRemote).not.toHaveBeenCalled();
+  const log = skippedCount ? summary : 'Sent "2 files" (6 B).';
+  expect(panel.log).not.toHaveBeenCalledWith(log);
+  const logsBeforeAck = panel.log.mock.calls.length;
+
+  const ack = { t: 'ftDone', id: job.id, fileNum: 2 };
+  panel.onEvent(ack);
+  panel.onEvent(ack);
+  expect(job).toMatchObject({ status, doneBytes, skippedBytes, skippedCount });
+  expect(panel.log).toHaveBeenCalledTimes(logsBeforeAck + 1);
+  expect(panel.log).toHaveBeenLastCalledWith(log);
+  expect(panel.opts.toast).toHaveBeenCalledOnce();
+  expect(panel.opts.toast).toHaveBeenCalledWith(skippedCount ? summary : 'Sent 2 files');
+  expect(panel.readRemote).toHaveBeenCalledTimes(skippedCount === 2 ? 0 : 1);
+  expect(panel.el.jobsWrap.innerHTML).toContain(summary);
+  expect(panel.el.jobsWrap.innerHTML).toContain('style="width:100%"');
+  if (unreadable) expect(panel.el.jobsWrap.innerHTML).toContain('docs/locked.txt');
+});
