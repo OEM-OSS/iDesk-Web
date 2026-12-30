@@ -158,23 +158,23 @@ it('keeps the invitation screen away from non-admins', function () {
 
 // --- Resend / revoke --------------------------------------------------------
 
-it('prevents a stale issuer from creating or rotating an invitation after logout', function (string $action) {
+it('prevents a stale issuer from creating, rotating or revoking an invitation after logout', function (string $action) {
     Mail::fake();
     $admin = invitingAdmin();
     [$invitation, $plain] = seedInvitation($admin);
     $component = Livewire::test(InvitationManager::class)
         ->set('email', 'next@example.com')->set('username', 'next');
     $admin->fresh()->revokeBrowserSessions();
-    if ($action === 'resend') {
-        $component->call('resend', $invitation->id)->assertForbidden();
-    } else {
+    if ($action === 'save') {
         $component->call('save')->assertForbidden();
+    } else {
+        $component->call($action, $invitation->id)->assertForbidden();
     }
     expect(Invitation::count())->toBe(1)
         ->and(Invitation::findValid($plain)?->id)->toBe($invitation->id)
-        ->and(ConsoleAudit::whereIn('action', ['user.invite', 'user.invite-resend'])->exists())->toBeFalse();
+        ->and(ConsoleAudit::whereIn('action', ['user.invite', 'user.invite-resend', 'user.invite-revoke'])->exists())->toBeFalse();
     Mail::assertNothingSent();
-})->with(['save', 'resend']);
+})->with(['save', 'resend', 'revoke']);
 
 it('uses locked delegated grants when an administrator was demoted after opening the invitation form', function () {
     Mail::fake();
@@ -205,6 +205,34 @@ it('rotates the token on resend so the old link stops working', function () {
     expect(ConsoleAudit::where('action', 'user.invite-resend')->exists())->toBeTrue();
 });
 
+it('binds a resent invitation to the authorised sender when its original issuer loses authority', function (string $reason) {
+    Mail::fake();
+    $sender = invitingAdmin();
+    $original = User::factory()->admin()->create();
+    [$invitation, $old] = seedInvitation($original, ['is_admin' => true]);
+    match ($reason) {
+        'disabled' => $original->update(['is_active' => false]),
+        'demoted' => $original->update(['is_admin' => false]),
+        'deleted' => $original->delete(),
+    };
+
+    Livewire::test(InvitationManager::class)
+        ->call('resend', $invitation->id)->assertHasNoErrors();
+
+    $link = Mail::sent(UserInvitation::class)->sole()->acceptUrl;
+    expect(Invitation::findValid($old))->toBeNull()
+        ->and((int) $invitation->fresh()->invited_by)->toBe($sender->id)
+        ->and((int) ConsoleAudit::where('action', 'user.invite-resend')->sole()->user_id)->toBe($sender->id);
+
+    auth()->logout();
+    $this->get($link)->assertOk();
+    $this->post(route('invite.accept', basename($link)), [
+        'password' => 'a-good-password',
+        'password_confirmation' => 'a-good-password',
+    ])->assertRedirect(route('overview'));
+    expect(User::where('username', 'newbie')->sole()->is_admin)->toBeTrue();
+})->with(['disabled', 'demoted', 'deleted']);
+
 it('rejects a pending invitation username in any letter case', function () {
     Mail::fake();
     $admin = invitingAdmin();
@@ -233,18 +261,36 @@ it('does not revive an expired username now held by a user or another invitation
         ->and(ConsoleAudit::where('action', 'user.invite-resend')->exists())->toBeFalse();
     Mail::assertNothingSent();
 })->with(['user', 'invitation']);
+
+it('leaves the accepted row and link alone if acceptance wins before the revoke write', function () {
+    $admin = invitingAdmin();
+    [$invitation] = seedInvitation($admin);
+    $component = Livewire::test(InvitationManager::class)->set('inviteFor', $invitation->email);
+    Invitation::retrieved(function (Invitation $row) use ($invitation) {
+        if ($row->id === $invitation->id && ! $row->accepted_at) {
+            Invitation::whereKey($row->id)->update(['accepted_at' => now()]);
+        }
+    });
+
+    $component->call('revoke', $invitation->id)->assertSet('inviteFor', $invitation->email);
+    expect($invitation->fresh()?->accepted_at)->not->toBeNull()
+        ->and(ConsoleAudit::where('action', 'user.invite-revoke')->exists())->toBeFalse();
+});
+
 it('revokes an invitation', function () {
     Mail::fake();
     $admin = invitingAdmin();
     [$invitation, $plain] = seedInvitation($admin);
 
-    Livewire::test(InvitationManager::class)->call('revoke', $invitation->id);
+    Livewire::test(InvitationManager::class)->set('inviteFor', $invitation->email)
+        ->call('revoke', $invitation->id)->assertSet('inviteFor', '')
+        ->call('revoke', $invitation->id);
 
     expect(Invitation::count())->toBe(0);
 
     auth()->logout(); // the accept routes are guest-only
     test()->get(route('invite.show', $plain))->assertNotFound();
-    expect(ConsoleAudit::where('action', 'user.invite-revoke')->exists())->toBeTrue();
+    expect((int) ConsoleAudit::where('action', 'user.invite-revoke')->sole()->user_id)->toBe($admin->id);
 });
 
 // --- Accepting --------------------------------------------------------------
@@ -374,6 +420,19 @@ it('refuses an expired invitation', function () {
 
 it('refuses an unknown token', function () {
     test()->get(route('invite.show', 'inv_nonsense'))->assertNotFound();
+});
+
+it('denies both the invitation form and acceptance while its inviter awaits SSO approval', function () {
+    $admin = invitingAdmin();
+    [$invitation, $plain] = seedInvitation($admin);
+    auth()->logout();
+    $admin->forceFill(['oidc_status' => 'pending'])->save();
+
+    $this->get(route('invite.show', $plain))->assertForbidden();
+    $this->post(route('invite.accept', $plain), [
+        'password' => 'a-good-password', 'password_confirmation' => 'a-good-password',
+    ])->assertForbidden();
+    expect($invitation->fresh()->accepted_at)->toBeNull();
 });
 
 it('refuses an invitation whose inviter is no longer an active admin', function () {

@@ -26,9 +26,22 @@ trait AuthorizesConsole
     /** Inside the issuance transaction, serialize with logout, password changes and offboarding. */
     protected function lockConsoleIssuer(string $resource): User
     {
+        return $this->lockConsoleUsers($resource, [])->get(auth()->id());
+    }
+
+    /**
+     * Lock the issuer together with any affected users in a single primary-key order.
+     *
+     * @param  array<int,int>  $ids
+     * @return Collection<int,User>
+     */
+    protected function lockConsoleUsers(string $resource, array $ids): Collection
+    {
         $sessionUser = auth()->user();
         abort_unless($sessionUser, 403);
-        $actor = User::query()->lockForUpdate()->find($sessionUser->id);
+        $users = User::query()->whereIntegerInRaw('id', [$sessionUser->id, ...$ids])
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $actor = $users->get($sessionUser->id);
         if (request()->hasSession()) {
             $version = request()->session()->get(User::BROWSER_SESSION);
             abort_unless(is_string($version) && $version !== '', 403);
@@ -43,7 +56,7 @@ trait AuthorizesConsole
             && $actor->browser_session_version === $sessionUser->browser_session_version
             && $actor->consoleAllows($resource, 'rw'), 403);
 
-        return $actor;
+        return $users;
     }
 
     /** Convenience for views/components that need the answer without aborting. */
@@ -63,11 +76,11 @@ trait AuthorizesConsole
      * @param  array<int,mixed>  $ids
      * @return array<int,int>
      */
-    protected function grantableDeviceGroupIds(array $ids): array
+    protected function grantableDeviceGroupIds(array $ids, ?User $actor = null): array
     {
         $ids = array_values(array_unique(array_map('intval', $ids)));
 
-        $actor = auth()->user();
+        $actor ??= auth()->user();
         if ($actor?->is_admin) {
             return $ids;
         }
@@ -81,9 +94,9 @@ trait AuthorizesConsole
      * @param  array<int,mixed>  $ids
      * @return array<int,int>
      */
-    protected function grantableUserGroupIds(array $ids): array
+    protected function grantableUserGroupIds(array $ids, ?User $actor = null): array
     {
-        $actor = auth()->user();
+        $actor ??= auth()->user();
 
         return $actor ? UserGroup::grantableIds($actor, $ids) : [];
     }

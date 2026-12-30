@@ -266,18 +266,18 @@ class UserList extends Component
             // actor can see themselves — otherwise "manage users" would be a
             // back door onto the whole fleet via Device::scopeVisibleTo.
             $groupIds = $this->mergeGrants(
-                $this->grantableDeviceGroupIds($groupIds),
+                $this->grantableDeviceGroupIds($groupIds, $actor),
                 $existingDeviceGroupIds,
-                $this->grantableDeviceGroupIds($existingDeviceGroupIds),
+                $this->grantableDeviceGroupIds($existingDeviceGroupIds, $actor),
             );
 
             // …and the same clamp on user groups, which carry folder grants of
             // their own: clamping only the direct grants would leave "add them
             // to Finance staff" as a one-click way round the line above.
             $userGroupIds = $this->mergeGrants(
-                $this->grantableUserGroupIds($userGroupIds),
+                $this->grantableUserGroupIds($userGroupIds, $actor),
                 $existingUserGroupIds,
-                $this->grantableUserGroupIds($existingUserGroupIds),
+                $this->grantableUserGroupIds($existingUserGroupIds, $actor),
             );
         }
 
@@ -360,7 +360,7 @@ class UserList extends Component
             $locked = User::lockForAdministration(auth()->user(), [$id]);
             $target = $locked->get($id);
             abort_unless($target, 404);
-            $this->guardTarget($target);
+            $this->guardTarget($target, $locked->get(auth()->id()));
             if ($target->is_active === $active) {
                 return null;
             }
@@ -398,8 +398,11 @@ class UserList extends Component
         $this->authorizeConsole('user', 'rw');
 
         DB::transaction(function () use ($id) {
-            $actor = $this->lockConsoleIssuer('user');
-            $user = User::query()->lockForUpdate()->findOrFail($id);
+            // Assignment may target this same account during approval.
+            $users = $this->lockConsoleUsers('user', [$id]);
+            $actor = $users->get(auth()->id());
+            $user = $users->get($id);
+            abort_unless($user, 404);
             $this->guardTarget($user, $actor);
             if (! $user->isSsoPending()) {
                 return;
@@ -421,32 +424,36 @@ class UserList extends Component
     /** Check the pending user's own grants, including rows outside the approver's scope. */
     private function checkDirectSsoGrants(User $actor, User $user): void
     {
-        $direct = AddressBookRule::where('subject_type', 'user')->where('subject_id', $user->id)
-            ->orderBy('id')->lockForUpdate()->get()->groupBy('address_book_id');
-        // Include ownership even without a rule. Load every rule on each affected
-        // book so rightsFor() can combine the approver's group and personal grants.
-        $books = AddressBook::where('is_personal', false)
-            ->where(fn ($q) => $q->whereIntegerInRaw('id', $direct->keys()->all())
+        // Discover candidates without taking rule locks ahead of the books.
+        $grants = AddressBookRule::where('subject_type', 'user')->where('subject_id', $user->id);
+        $directIds = (clone $grants)->pluck('address_book_id')->all();
+        $bookIds = AddressBook::where('is_personal', false)
+            ->where(fn ($q) => $q->whereIntegerInRaw('id', $directIds)
                 ->orWhere('owner_user_id', $user->id))
-            ->with(['rules' => fn ($rules) => $rules->orderBy('id')->lockForUpdate()])
+            ->pluck('id')->all();
+        $books = AddressBook::whereKey($bookIds)->where('is_personal', false)
             ->orderBy('id')->lockForUpdate()->get(['id', 'owner_user_id', 'is_personal']);
+        $direct = $grants->orderBy('id')->lockForUpdate()->get()->groupBy('address_book_id');
+        // A new grant on an undiscovered book requires a fresh approval.
+        abort_if(array_diff($direct->keys()->all(), $directIds, $bookIds) !== [], 403);
         if ($books->isNotEmpty()) {
             abort_unless($actor->consoleAllows('address_book', 'rw'), 403);
+            $books->load(['rules' => fn ($rules) => $rules->orderBy('id')->lockForUpdate()]);
             $actorGroups = $actor->userGroupIds();
             foreach ($books as $book) {
                 abort_if((int) $book->owner_user_id === $user->id, 403);
                 $rights = $book->rightsFor($actor, $actorGroups);
-                foreach ($direct->get($book->id) as $rule) {
+                foreach ($direct->get($book->id, []) as $rule) {
                     abort_unless($rule->within($rights), 403);
                 }
             }
         }
 
-        $owned = Device::where('user_id', $user->id)->orderBy('id')->lockForUpdate();
+        $owned = Device::withTrashed()->where('user_id', $user->id)->orderBy('id')->lockForUpdate();
         $ids = (clone $owned)->pluck('id')->all();
         if ($ids !== []) {
             abort_unless($actor->consoleAllows('device', 'rw')
-                && $owned->visibleTo($actor)->pluck('id')->all() === $ids, 403);
+                && $owned->visibleWithTrashed($actor)->pluck('id')->all() === $ids, 403);
         }
     }
 
@@ -563,31 +570,38 @@ class UserList extends Component
     public function saveAssign(): void
     {
         $this->authorizeConsole('user', 'rw');
+        $this->authorizeConsole('device', 'rw');
+        abort_if($this->assignUserId === null, 404);
 
-        DB::transaction(function () {
-            $actor = $this->lockConsoleIssuer('user');
+        $initial = array_fill_keys($this->assignInitialDeviceIds, true);
+        $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
+        $bind = array_diff_key($wanted, $initial);
+        $release = array_diff_key($initial, $wanted);
+        $changedIds = array_keys($bind + $release);
+
+        // Discover candidate owners only. Both scope and ownership are checked again under lock.
+        $sessionUser = auth()->user();
+        $ownerIds = $sessionUser->is_admin || ! $changedIds ? [] : $this->assignableDevices($sessionUser)
+            ->whereIntegerInRaw('id', $changedIds)->whereNotNull('user_id')->distinct()->pluck('user_id')->all();
+
+        DB::transaction(function () use ($bind, $changedIds, $ownerIds) {
+            $users = $this->lockConsoleUsers('user', [$this->assignUserId, ...$ownerIds]);
+            $actor = $users->get(auth()->id());
             abort_unless($actor->consoleAllows('device', 'rw'), 403);
-            $user = User::query()->lockForUpdate()->findOrFail($this->assignUserId);
+            $user = $users->get($this->assignUserId);
+            abort_unless($user, 404);
             $this->guardTarget($user, $actor);
             abort_unless($user->is_active && ! $user->isSsoPending(), 422);
-            $initial = array_fill_keys($this->assignInitialDeviceIds, true);
-            $wanted = array_fill_keys(array_map('intval', $this->assignDeviceIds), true);
-            $bind = array_diff_key($wanted, $initial);
-            $release = array_diff_key($initial, $wanted);
             $assigned = $released = 0;
             // Unchanged boxes say nothing about a concurrent administrator's edits.
             // Reapply the current scope to both sides of the explicit change.
             $this->assignableDevices($actor)
-                ->whereIntegerInRaw('id', array_keys($bind + $release))
-                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $bind, $user, &$assigned, &$released) {
-                    // The visibility query cannot lock owners inside its subquery.
-                    // Recheck their current privileges under locks before transfer.
-                    $owners = $actor->is_admin ? null : User::query()
-                        ->whereKey($devices->pluck('user_id')->filter()->unique()->all())
-                        ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                ->whereIntegerInRaw('id', $changedIds)
+                ->lockForUpdate()->chunkById(100, function ($devices) use ($actor, $bind, $user, $users, &$assigned, &$released) {
                     foreach ($devices as $device) {
-                        if ($owners !== null && $device->user_id !== null) {
-                            $owner = $owners->get($device->user_id);
+                        if (! $actor->is_admin && $device->user_id !== null) {
+                            // Skip a new, unlocked owner instead of taking a user lock after a device lock.
+                            $owner = $users->get($device->user_id);
                             if (! $owner || $owner->is_admin || $owner->role_id !== null) {
                                 continue;
                             }

@@ -154,7 +154,7 @@ class InvitationManager extends Component
                 throw ValidationException::withMessages(['username' => __('messages.invite_username_taken')]);
             }
             $this->checkPendingUsername($invitation->username, $invitation->id);
-            $plain = $invitation->rotate();
+            $plain = $invitation->rotate($actor);
             ConsoleAudit::record(
                 'user.invite-resend',
                 'Re-sent the invitation for '.$invitation->email,
@@ -191,23 +191,27 @@ class InvitationManager extends Component
     {
         $this->authorizeConsole('user', 'rw');
 
-        $invitation = Invitation::whereKey($id)->whereNull('accepted_at')->first();
+        $revoked = DB::transaction(function () use ($id) {
+            $actor = $this->lockConsoleIssuer('user');
+            $invitation = Invitation::whereKey($id)->whereNull('accepted_at')->lockForUpdate()->first();
+            if (! $invitation) {
+                return null;
+            }
 
-        if (! $invitation) {
-            return;
+            $this->guardInvitation($invitation, $actor);
+            if (Invitation::whereKey($invitation->id)->whereNull('accepted_at')->delete() !== 1) {
+                return null;
+            }
+
+            ConsoleAudit::record('user.invite-revoke', 'Revoked the invitation for '.$invitation->email,
+                'invitation', (string) $invitation->id, $actor);
+
+            return $invitation->email;
+        }, 3);
+
+        if ($this->inviteFor === $revoked) {
+            $this->dismissLink();
         }
-
-        $this->guardInvitation($invitation, auth()->user());
-
-        $email = $invitation->email;
-        $invitation->delete();
-
-        if ($this->inviteFor === $email) {
-            $this->inviteUrl = null;
-            $this->inviteFor = '';
-        }
-
-        ConsoleAudit::record('user.invite-revoke', 'Revoked the invitation for '.$email, 'invitation', (string) $id);
     }
 
     public function dismissLink(): void

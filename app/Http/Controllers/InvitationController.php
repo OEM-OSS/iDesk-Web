@@ -148,6 +148,7 @@ class InvitationController extends Controller
 
         $stillAuthorised = $inviter
             && $inviter->is_active
+            && ! $inviter->isSsoPending()
             && $inviter->consoleAllows('user', 'rw')
             && (! $invitation->is_admin || $inviter->is_admin);
 

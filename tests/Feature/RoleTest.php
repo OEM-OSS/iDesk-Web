@@ -359,6 +359,36 @@ it('never lets a delegated user-manager touch another role holder', function () 
         ->assertForbidden();
 });
 
+it('uses the locked actor to clamp both added and removed grants after demotion', function () {
+    $actor = roleAdmin();
+    $target = rolelessUser();
+    $existing = DeviceGroup::create(['name' => 'Existing']);
+    $extra = DeviceGroup::create(['name' => 'Extra']);
+    $staff = UserGroup::create(['name' => 'Existing staff']);
+    $staff->deviceGroups()->attach($existing);
+    $other = UserGroup::create(['name' => 'Extra staff']);
+    $other->deviceGroups()->attach($extra);
+    $target->deviceGroups()->attach($existing);
+    $target->groups()->attach($staff);
+    $editor = Livewire::actingAs($actor)->test(UserList::class)->call('edit', $target->id)
+        ->set('device_group_ids', [$extra->id])->set('user_group_ids', [$other->id]);
+
+    User::whereKey($actor->id)->update(['is_admin' => false, 'role_id' => makeRole(['user' => 'rw'])->id]);
+    $editor->call('save')->assertHasNoErrors();
+    expect($target->deviceGroups()->pluck('device_groups.id')->all())->toBe([$existing->id])
+        ->and($target->userGroupIds())->toBe([$staff->id]);
+});
+
+it('checks the locked actor before disabling a role holder after demotion', function () {
+    $actor = roleAdmin();
+    $peer = userWithRole(['user' => 'r'], 'Reader');
+    $list = Livewire::actingAs($actor)->test(UserList::class);
+    User::whereKey($actor->id)->update(['is_admin' => false, 'role_id' => makeRole(['user' => 'rw'])->id]);
+    $list->call('setActive', $peer->id, false, $list->viewData('activeVersions')[$peer->id])->assertForbidden();
+    expect($peer->fresh()->is_active)->toBeTrue()
+        ->and(ConsoleAudit::where('action', 'user.disable')->exists())->toBeFalse();
+});
+
 it('clamps device-group grants to what the delegated user-manager can see', function () {
     $mine = DeviceGroup::create(['name' => 'Mine']);
     $theirs = DeviceGroup::create(['name' => 'Theirs']);
@@ -532,6 +562,35 @@ it('filters privileged owners from both the picker and forged assignments even i
         ->and($b->fresh()->user_id)->toBe($operator->id)
         ->and($c->fresh()->user_id)->toBe($target->id)
         ->and($d->fresh()->user_id)->toBe($admin->id);
+});
+
+it('skips a concurrent transfer to an unlocked owner without losing other assignments', function () {
+    $original = rolelessUser();
+    $target = rolelessUser();
+    $manager = userWithRole(['user' => 'rw', 'device' => 'rw']);
+    $other = rolelessUser();
+    $group = DeviceGroup::create(['name' => 'Visible']);
+    $manager->deviceGroups()->attach($group);
+    $moved = roleDevice($group, $original);
+    $stable = roleDevice($group, $original);
+    $component = Livewire::actingAs($manager)->test(UserList::class)
+        ->call('openAssign', $target->id)
+        ->set('assignDeviceIds', [$moved->id, $stable->id]);
+
+    // Simulate another writer committing between owner discovery and the device locks.
+    $changed = false;
+    User::retrieved(function (User $user) use (&$changed, $target, $moved, $other) {
+        if (! $changed && $user->is($target)) {
+            $changed = true;
+            Device::whereKey($moved->id)->update(['user_id' => $other->id]);
+        }
+    });
+
+    $component->call('saveAssign')->assertHasNoErrors();
+    expect($changed)->toBeTrue()
+        ->and($moved->fresh()->user_id)->toBe($other->id)
+        ->and($stable->fresh()->user_id)->toBe($target->id)
+        ->and(ConsoleAudit::where('action', 'user.assign-devices')->sole()->summary)->toContain('Assigned 1 device(s)');
 });
 
 it('never shows a delegated user-manager a device outside their scope in the assign modal', function () {
@@ -723,6 +782,30 @@ it('rejects direct SSO book grants the approver cannot delegate', function (stri
         ->and(ConsoleAudit::where('action', 'user.approve')->exists())->toBeFalse();
 })->with(['read only', 'hidden', 'no delegation', 'credential']);
 
+it('rechecks the direct SSO grant after locking the candidate book', function () {
+    $actor = userWithRole(['user' => 'rw', 'address_book' => 'rw']);
+    $target = rolelessUser();
+    $target->forceFill(['oidc_status' => 'pending'])->save();
+    $book = AddressBook::create(['name' => 'Local', 'owner_user_id' => $actor->id]);
+    $hidden = AddressBook::create(['name' => 'Hidden', 'owner_user_id' => roleAdmin()->id]);
+    $rule = $book->rules()->create([
+        'subject_type' => 'user', 'subject_id' => $target->id, 'permission' => AddressBookRule::PERM_READ,
+    ]);
+    $component = Livewire::actingAs($actor)->test(UserList::class);
+    $moved = false;
+    AddressBook::retrieved(function (AddressBook $candidate) use (&$moved, $book, $rule, $hidden) {
+        if (! $moved && $candidate->is($book)) {
+            $moved = true;
+            AddressBookRule::whereKey($rule->id)->update(['address_book_id' => $hidden->id]);
+        }
+    });
+
+    $component->call('approveSso', $target->id)->assertForbidden();
+    expect($moved)->toBeTrue()
+        ->and($target->fresh()->isSsoPending())->toBeTrue()
+        ->and(ConsoleAudit::where('action', 'user.approve')->exists())->toBeFalse();
+});
+
 it('combines personal and group rights when a delegate approves a direct SSO book grant', function () {
     $actor = userWithRole(['user' => 'rw', 'address_book' => 'rw']);
     $target = rolelessUser();
@@ -776,10 +859,16 @@ it('requires device management and visibility of every directly owned device at 
         roleDevice(null, $target);
     } elseif ($scope === 'quarantined') {
         roleDevice($group, $target)->update(['status' => Device::STATUS_PENDING]);
+    } elseif ($scope === 'hidden trashed') {
+        roleDevice(null, $target)->delete();
+    } elseif ($scope === 'visible trashed') {
+        $rejected = roleDevice($group, $target);
+        $rejected->update(['status' => Device::STATUS_PENDING]);
+        $rejected->delete();
     }
 
     $component->call('approveSso', $target->id);
-    if ($scope === 'visible') {
+    if ($scope === 'visible' || $scope === 'visible trashed') {
         $component->assertHasNoErrors();
         expect($target->fresh()->oidc_status)->toBe('active')
             ->and(ConsoleAudit::where('action', 'user.approve')->sole()->user_id)->toBe($actor->id);
@@ -788,7 +877,7 @@ it('requires device management and visibility of every directly owned device at 
         expect($target->fresh()->isSsoPending())->toBeTrue()
             ->and(ConsoleAudit::where('action', 'user.approve')->exists())->toBeFalse();
     }
-})->with(['visible', 'read only', 'hidden', 'quarantined']);
+})->with(['visible', 'read only', 'hidden', 'quarantined', 'hidden trashed', 'visible trashed']);
 
 it('lets a delegate approve an SSO account in their own grant scope once', function () {
     $actor = userWithRole(['user' => 'rw']);

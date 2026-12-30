@@ -83,13 +83,14 @@ class Invitation extends Model
         return [$invitation, $plain];
     }
 
-    /** Mint a new token for this invitation and push the expiry out again. */
-    public function rotate(): string
+    /** The new token depends on the authority of the user who reissued it. */
+    public function rotate(User $inviter): string
     {
         $plain = 'inv_'.Str::random(48);
 
         $this->forceFill([
             'token_hash' => hash('sha256', $plain),
+            'invited_by' => $inviter->id,
             'expires_at' => now()->addHours(static::expiryHours()),
         ])->save();
 
