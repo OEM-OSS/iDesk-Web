@@ -70,6 +70,8 @@ return [
     'incomplete_upload' => '上传未完成。文件已变化或接收端过早结束了传输。',
     'remote_folder_changed' => '远程目录或连接已更改，请重新选择文件。',
     'download_target_busy' => '下载目标路径冲突，请检查文件名和正在进行的任务。',
+    'download_target_changed' => '下载目标文件已变化，请检查后重试。',
+    'download_conflict_limit' => '等待覆盖确认时收到的数据过多，请处理同名文件后重试。',
     'invalid_file_list' => '文件名或传输顺序无效。',
     'connect' => '连接',
     'connect_device_before_opening_terminal' => '请先连接设备，再打开终端',

@@ -48,9 +48,12 @@ type PermissionedHandle = FileSystemDirectoryHandle & {
 };
 
 const MEM_DOWNLOAD_WARN = 512 * 1024 * 1024; // fallback downloads buffer in RAM
+const MAX_CONFLICT_BACKLOG = 128 * FT_BLOCK_SIZE;
 
 type ConflictDecision = { action: 'overwrite' | 'skip' | 'cancel'; applyAll: boolean };
 type ConflictPolicy = 'ask' | 'overwrite' | 'skip';
+type ConflictInfo = { fileSize: number; lastModifiedSec: number };
+type LocalTarget = { handle: FileSystemFileHandle; size: number; lastModified: number };
 
 type LocalEntry = {
   kind: 'dir' | 'file';
@@ -88,6 +91,7 @@ type Job = {
   fileCount: number;
   currentFile: string;
   policy: ConflictPolicy | null; // sticky per-job override from "apply to all"
+  resolvingConflict?: boolean;
   startMs: number;
   lastBytes: number; // for speed sampling
   lastSampleMs: number;
@@ -101,6 +105,8 @@ type Job = {
   fileBytes?: number;
   destDir?: FileSystemDirectoryHandle | null; // null = memory/anchor fallback
   curFileNum?: number;
+  localTarget?: LocalTarget; // the entry approved for overwrite or created for this file
+  queuedBytes?: number;
   writable?: FileSystemWritableFileStream;
   memBuf?: Uint8Array[];
   writeChain?: Promise<void>;
@@ -108,7 +114,6 @@ type Job = {
   files?: UploadFile[];
   unreadable?: string[];
   activeFileNum?: number;
-  resolvingConflict?: boolean;
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
   uploadDoneSent?: boolean;
@@ -663,9 +668,18 @@ export class FilePanel {
       case 'ftDone':
         this.onFtDone(ev.id, ev.fileNum);
         break;
-      case 'ftError':
-        this.onFtError(ev.id, ev.fileNum, ev.error);
+      case 'ftError': {
+        if (ev.source !== 'local-decompression') {
+          this.onFtError(ev.id, ev.fileNum, ev.error);
+          break;
+        }
+        const job = this.jobById(ev.id);
+        if (job?.kind === 'download' && !this.jobStopped(job)) {
+          this.failTransfer(job, ev.fileNum, ev.error);
+          this.post({ c: 'ftCancel', id: job.id });
+        }
         break;
+      }
       default:
         break;
     }
@@ -1118,23 +1132,11 @@ export class FilePanel {
     }
     this.queueDownload(job, async () => {
       const file = this.expectedFile(job, ev.fileNum);
+      if (job.curFileNum === ev.fileNum || job.localTarget) throw new Error(tl('invalid_file_list'));
       job.currentFile = file.name;
-      let decision: 'overwrite' | 'skip' | 'cancel' = 'overwrite';
-      if (job.destDir && (await this.localTargetExists(job.destDir, file.name))) {
-        if (this.jobStopped(job)) return;
-        decision = await this.resolveConflict(job, file.name, ev);
-      }
+      const decision = await this.resolveDownloadConflict(job, ev);
       if (this.jobStopped(job)) return;
-      if (decision === 'cancel') {
-        this.cancelJob(job);
-        return;
-      }
-      if (decision === 'skip') {
-        job.skippedBytes = (job.skippedBytes ?? 0) + file.size;
-        job.skippedCount = (job.skippedCount ?? 0) + 1;
-        job.nextFile = ev.fileNum + 1;
-        this.log(tl('skipped_exists', { name: file.name }));
-      }
+      if (decision === 'skip') this.skipDownload(job, file, ev.fileNum);
       this.post({ c: 'ftConfirm', id: job.id, fileNum: ev.fileNum, skip: decision === 'skip', offsetBlk: 0 });
       this.renderJobs();
     });
@@ -1176,17 +1178,62 @@ export class FilePanel {
     return true;
   }
 
-  private async localTargetExists(dir: FileSystemDirectoryHandle, rel: string): Promise<boolean> {
+  private async localTarget(job: Job, create = false): Promise<LocalTarget | undefined> {
+    let dir = job.destDir;
+    if (!dir) return;
+    const parts = job.currentFile.split('/');
+    let handle: FileSystemFileHandle;
     try {
-      const parts = rel.split('/').filter(Boolean);
-      let d = dir;
-      for (const part of parts.slice(0, -1)) d = await d.getDirectoryHandle(part);
-      await d.getFileHandle(parts[parts.length - 1]!);
-      return true;
+      for (const part of parts.slice(0, -1)) {
+        dir = await dir.getDirectoryHandle(part, { create });
+        if (this.jobStopped(job)) throw new Error(tl('cancelled'));
+      }
+      handle = await dir.getFileHandle(parts[parts.length - 1]!, { create });
     } catch (e) {
-      if ((e as Error).name === 'NotFoundError') return false;
+      if (!create && (e as Error).name === 'NotFoundError') return;
       throw e;
     }
+    const { size, lastModified } = await handle.getFile();
+    return { handle, size, lastModified };
+  }
+
+  private async resolveDownloadConflict(job: Job, info: ConflictInfo): Promise<ConflictDecision['action']> {
+    const target = await this.localTarget(job);
+    if (this.jobStopped(job)) return 'cancel';
+    if (!target) return 'overwrite';
+    // A peer may already be streaming while we wait for the user's decision.
+    if (!job.policy || job.policy === 'ask') {
+      if (this.conflictBacklogExceeded(job)) return 'cancel';
+      job.resolvingConflict = true;
+    }
+    const decision = await this.resolveConflict(job, job.currentFile, info);
+    job.resolvingConflict = false;
+    if (decision === 'cancel') this.cancelJob(job);
+    if (decision === 'overwrite') job.localTarget = target;
+    return decision;
+  }
+
+  private conflictBacklogExceeded(job: Job): boolean {
+    if ((job.queuedBytes ?? 0) <= MAX_CONFLICT_BACKLOG) return false;
+    this.failDownload(job, new Error(tl('download_conflict_limit')));
+    return true;
+  }
+
+  private async checkLocalTarget(job: Job): Promise<void> {
+    const expected = job.localTarget;
+    const current = await this.localTarget(job);
+    if (!expected || !current || current.size !== expected.size || current.lastModified !== expected.lastModified
+      || (typeof expected.handle.isSameEntry === 'function' && !await expected.handle.isSameEntry(current.handle))) {
+      throw new Error(tl('download_target_changed'));
+    }
+  }
+
+  private skipDownload(job: Job, file: FtEntry, fileNum: number): void {
+    job.skippedBytes = (job.skippedBytes ?? 0) + file.size;
+    job.skippedCount = (job.skippedCount ?? 0) + 1;
+    job.nextFile = fileNum + 1;
+    job.curFileNum = -1;
+    this.log(tl('skipped_exists', { name: file.name }));
   }
 
   private expectedFile(job: Job, num: number): FtEntry {
@@ -1229,13 +1276,22 @@ export class FilePanel {
     if (job.kind === 'download') {
       job.writeChain = (job.writeChain ?? Promise.resolve())
         .then(() => this.closeJobFile(job, false))
-        .finally(() => { job.targets = undefined; });
+        .finally(() => {
+          job.queuedBytes = 0;
+          job.targets = undefined;
+        });
     }
   }
 
   private onFtBlock(ev: Extract<SessionEvent, { t: 'ftBlock' }>): void {
     const job = this.jobById(ev.id);
-    if (!job || job.kind !== 'download') return;
+    if (!job || job.kind !== 'download' || this.jobStopped(job)) return;
+    // Charge at least one standard block to bound tiny queued messages too.
+    const charge = job.destDir ? Math.max(FT_BLOCK_SIZE, ev.data.buffer.byteLength) : 0;
+    if (charge) {
+      job.queuedBytes = (job.queuedBytes ?? 0) + charge;
+      if (job.resolvingConflict && this.conflictBacklogExceeded(job)) return;
+    }
     this.queueDownload(job, async () => {
       const file = this.expectedFile(job, ev.fileNum);
       if (job.curFileNum !== ev.fileNum) {
@@ -1243,11 +1299,18 @@ export class FilePanel {
         job.currentFile = file.name;
         job.fileBytes = 0;
         if (job.destDir) {
-          job.writable = await this.createLocalWritable(job, job.destDir, file.name);
+          job.writable = await this.createLocalWritable(job, file);
           if (this.jobStopped(job)) return;
         } else {
           job.memBuf = [];
         }
+      }
+      if (charge) job.queuedBytes! -= charge;
+      // A conflict discovered after confirmation (or without a digest) must
+      // drain through EOF locally. A second wire confirmation would be stale.
+      if (job.destDir && !job.writable) {
+        if (!ev.data.length) this.skipDownload(job, file, ev.fileNum);
+        return;
       }
       const size = (job.fileBytes ?? 0) + ev.data.length;
       if (ev.data.length === 0) {
@@ -1271,28 +1334,32 @@ export class FilePanel {
     });
   }
 
-  private async createLocalWritable(
-    job: Job,
-    dir: FileSystemDirectoryHandle,
-    rel: string,
-  ): Promise<FileSystemWritableFileStream> {
-    const parts = rel.split('/').filter(Boolean);
-    let d = dir;
-    for (const part of parts.slice(0, -1)) {
-      d = await d.getDirectoryHandle(part, { create: true });
-      if (this.jobStopped(job)) throw new Error(tl('cancelled'));
+  private async createLocalWritable(job: Job, file: FtEntry): Promise<FileSystemWritableFileStream | undefined> {
+    if (!job.localTarget) {
+      const decision = await this.resolveDownloadConflict(job, { fileSize: file.size, lastModifiedSec: file.modifiedSec });
+      if (decision !== 'overwrite' || this.jobStopped(job)) return;
     }
-    const fh = await d.getFileHandle(parts[parts.length - 1]!, { create: true });
-    if (this.jobStopped(job)) throw new Error(tl('cancelled'));
-    return fh.createWritable(); // data commits atomically on close()
+    if (!job.localTarget) {
+      // create:true may also return a file that appeared since the lookup.
+      const created = await this.localTarget(job, true);
+      if (!created || created.size !== 0) throw new Error(tl('download_target_changed'));
+      job.localTarget = created;
+    }
+    await this.checkLocalTarget(job);
+    if (this.jobStopped(job)) return;
+    const options = { keepExistingData: false, mode: 'exclusive' as const };
+    return job.localTarget.handle.createWritable(options);
   }
 
   // Finalize the file currently streaming into `job` (if any).
   private async closeJobFile(job: Job, commit: boolean): Promise<void> {
     const w = job.writable;
     if (w) {
-      if (commit) await w.close();
-      else {
+      if (commit) {
+        await this.checkLocalTarget(job);
+        if (this.jobStopped(job)) return;
+        await w.close();
+      } else {
         try {
           await w.abort();
         } catch (e) {
@@ -1301,6 +1368,7 @@ export class FilePanel {
       }
       job.writable = undefined;
     }
+    job.localTarget = undefined;
     if (!job.destDir && commit && job.memBuf && job.curFileNum !== undefined && job.curFileNum >= 0) {
       const file = this.expectedFile(job, job.curFileNum);
       this.saveBlobToDownloads(file.name.split('/').join('_'), job.memBuf);
@@ -1318,7 +1386,7 @@ export class FilePanel {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  private onFtDone(id: number, fileNum: number): void {
+  private onFtDone(id: number, _fileNum: number): void {
     const opInfo = this.ops.get(id);
     if (opInfo) {
       this.ops.delete(id);
@@ -1348,7 +1416,7 @@ export class FilePanel {
       });
     } else if (!this.jobStopped(job)) {
       if (!job.uploadDoneSent || job.activeFileNum !== undefined) {
-        this.onFtError(id, fileNum, tl('incomplete_upload'));
+        this.onFtError(id, this.activeUploadIndex(job), tl('incomplete_upload'));
         this.post({ c: 'ftCancel', id });
         return;
       }
@@ -1403,6 +1471,10 @@ export class FilePanel {
       this.finishUpload(job);
       return;
     }
+    this.failTransfer(job, fileNum, error);
+  }
+
+  private failTransfer(job: Job, fileNum: number, error: string): void {
     job.status = 'error';
     job.error = error;
     this.abortTransfer(job);
@@ -1575,14 +1647,17 @@ export class FilePanel {
       // Completion is reported when the peer echoes done (onFtDone).
     } catch (e) {
       if (!this.jobStopped(job)) {
-        job.status = 'error';
-        job.error = (e as Error).message;
-        this.abortTransfer(job);
-        this.post({ c: 'ftError', id, fileNum: -1, error: job.error ?? 'read failed' });
-        this.log(tl('send_failed', { label: job.label, error: job.error }));
-        this.renderJobs();
+        const fileNum = this.activeUploadIndex(job);
+        const error = (e as Error | null)?.message ?? 'read failed';
+        this.failTransfer(job, fileNum, error);
+        this.post({ c: 'ftError', id, fileNum, error });
       }
     }
+  }
+
+  private activeUploadIndex(job: Job): number {
+    const index = job.activeFileNum ?? -1;
+    return Number.isInteger(index) && index >= 0 && index < job.fileCount ? index : -1;
   }
 
   private uploadFileName(job: Job, fileNum: number): string {
@@ -1598,7 +1673,7 @@ export class FilePanel {
   private async resolveConflict(
     job: Job,
     name: string,
-    ev: Extract<SessionEvent, { t: 'ftDigest' }>,
+    ev: ConflictInfo,
   ): Promise<'overwrite' | 'skip' | 'cancel'> {
     if (job.policy === 'overwrite') return 'overwrite';
     if (job.policy === 'skip') return 'skip';

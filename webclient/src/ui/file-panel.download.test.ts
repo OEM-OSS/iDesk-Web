@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { FT_BLOCK_SIZE } from '../core/file-transfer';
+import { fileResponseToEvents, FT_BLOCK_SIZE } from '../core/file-transfer';
 import { FilePanel } from './file-panel';
 
 function setup(label = 'one.txt', directory = false) {
@@ -8,19 +8,40 @@ function setup(label = 'one.txt', directory = false) {
     nextFile: 0, curFileNum: -1, destDir: {}, writeChain: Promise.resolve(),
   } as any;
   const stream = { write: vi.fn(), close: vi.fn(), abort: vi.fn() };
+  const makeFile = (size = 0) => {
+    const entry = {};
+    const handle = {
+      entry, size, lastModified: 1000,
+      getFile: vi.fn(async (): Promise<{ size: number; lastModified: number }> =>
+        ({ size: handle.size, lastModified: handle.lastModified })),
+      isSameEntry: vi.fn(async (other: { entry: object }) => entry === other.entry),
+      createWritable: vi.fn().mockResolvedValue(stream),
+    };
+    return handle;
+  };
+  const files = new Map<string, ReturnType<typeof makeFile>>();
+  job.destDir.getDirectoryHandle = vi.fn(async () => job.destDir);
+  job.destDir.getFileHandle = vi.fn(async (name: string, { create = false } = {}) => {
+    if (!files.has(name) && create) files.set(name, makeFile());
+    if (!files.has(name)) throw Object.assign(new Error(name), { name: 'NotFoundError' });
+    return files.get(name)!;
+  });
   const panel = Object.assign(Object.create(FilePanel.prototype), {
     jobs: [job], opts: { toast: vi.fn() }, ops: new Map(), conflicts: [], state: 'streaming',
     sep: '\\', log: vi.fn(), post: vi.fn(), renderJobs: vi.fn(), saveBlobToDownloads: vi.fn(),
-    createLocalWritable: vi.fn().mockResolvedValue(stream),
   });
   const list = (name = '', size = 1) => panel.onFtDir({ id: 1, entries: [{ name, size }] });
+  const digest = async (fileNum = 0) => {
+    await panel.onFtDigest({ id: 1, fileNum });
+    await job.writeChain;
+  };
   const block = (length: number, fileNum = 0) => panel.onFtBlock({ id: 1, fileNum, data: new Uint8Array(length) });
   const finish = async () => {
     panel.onFtDone(1, 0);
     await job.writeChain;
     await job.writeChain; // abort may have been queued by a failed operation
   };
-  return { job, stream, panel, list, block, finish };
+  return { job, stream, panel, list, block, finish, files, makeFile, digest };
 }
 
 it.each(['one.txt', 'two.txt'])('saves the native empty-name entry as %s including zero bytes', async (label) => {
@@ -62,7 +83,7 @@ it.each(['close', 'short', 'missing EOF'])('never reports success on %s failure'
 it('cancels a pending open and ignores queued blocks, a late manifest and completion', async () => {
   const { panel, job, list, block, stream, finish } = setup();
   let opened!: () => void;
-  panel.createLocalWritable.mockImplementation(() => new Promise((resolve) => { opened = () => resolve(stream); }));
+  panel.createLocalWritable = vi.fn(() => new Promise((resolve) => { opened = () => resolve(stream); }));
   list();
   block(1);
   block(0);
@@ -77,10 +98,66 @@ it('cancels a pending open and ignores queued blocks, a late manifest and comple
   expect(job.status).toBe('cancelled');
 });
 
+it('cancels a directory download once on local decompression failure and releases its target for the next job', async () => {
+  const { panel, job, stream, digest, block, finish } = setup('dir', true);
+  const next = { ...job, id: 2, policy: 'overwrite' };
+  panel.jobs.push(next);
+  panel.onFtDir({ id: 1, entries: [{ name: 'first', size: 3 }, { name: 'second', size: 1 }] });
+  await digest();
+  block(1);
+  await job.writeChain;
+  block(1);
+  const [failure] = fileResponseToEvents({
+    union: { $case: 'block', block: { id: 1, file_num: 0, data: new Uint8Array([1]), compressed: true, blk_id: 0 } },
+  }, () => { throw new Error('bad frame'); });
+  panel.onEvent(failure);
+  panel.onEvent(failure);
+  block(0);
+  panel.onEvent({ t: 'ftDigest', id: 1, fileNum: 1 });
+  expect(job.targets).toBeDefined();
+  expect(stream.abort).not.toHaveBeenCalled();
+  await finish();
+  expect(job).toMatchObject({ status: 'error', error: 'failed to decompress block', doneBytes: 1, queuedBytes: 0 });
+  expect(job.targets).toBeUndefined();
+  expect(stream.write).toHaveBeenCalledOnce();
+  expect(stream.abort).toHaveBeenCalledOnce();
+  expect(stream.close).not.toHaveBeenCalled();
+  expect(panel.log).toHaveBeenCalledOnce();
+  expect(panel.log).toHaveBeenCalledWith('Transfer "dir" failed (file 1): failed to decompress block');
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+  expect(panel.post.mock.calls).toEqual([
+    [{ c: 'ftConfirm', id: 1, fileNum: 0, skip: false, offsetBlk: 0 }],
+    [{ c: 'ftCancel', id: 1 }],
+  ]);
+
+  panel.onFtDir({ id: 2, entries: [{ name: 'first', size: 1 }] });
+  await panel.onFtDigest({ id: 2, fileNum: 0 });
+  await next.writeChain;
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftConfirm', id: 2, fileNum: 0, skip: false, offsetBlk: 0 });
+  for (const length of [1, 0]) panel.onFtBlock({ id: 2, fileNum: 0, data: new Uint8Array(length) });
+  panel.onFtDone(2, 1);
+  await next.writeChain;
+  expect(next.status).toBe('done');
+  expect(stream.close).toHaveBeenCalledOnce();
+});
+
+it('does not cancel back when the sender reports the same decompression message', async () => {
+  const { panel, job, list } = setup();
+  list();
+  const error = 'failed to decompress block';
+  const [failure] = fileResponseToEvents({
+    union: { $case: 'error', error: { id: 1, file_num: 0, error } },
+  }, vi.fn());
+  panel.onEvent(failure);
+  await job.writeChain;
+  expect(job).toMatchObject({ status: 'error', error });
+  expect(panel.post).not.toHaveBeenCalled();
+});
+
 it('counts a skipped file separately from committed data', async () => {
-  const { panel, job, block, finish } = setup('dir', true);
+  const { panel, job, block, finish, files, makeFile } = setup('dir', true);
   panel.onFtDir({ id: 1, entries: [{ name: 'skip', size: 4 }, { name: 'save', size: 2 }] });
-  panel.localTargetExists = vi.fn().mockResolvedValue(true);
+  files.set('skip', makeFile());
   panel.resolveConflict = vi.fn().mockResolvedValue('skip');
   await panel.onFtDigest({ id: 1, fileNum: 0 });
   block(2, 1);
@@ -90,9 +167,9 @@ it('counts a skipped file separately from committed data', async () => {
 });
 
 it('ignores a late conflict decision after cancellation', async () => {
-  const { panel, job, list, finish } = setup();
+  const { panel, job, list, finish, files, makeFile } = setup();
   list();
-  panel.localTargetExists = vi.fn().mockResolvedValue(true);
+  files.set(job.label, makeFile());
   panel.resolveConflict = vi.fn(async () => {
     panel.cancelJob(job);
     return 'overwrite';
@@ -101,6 +178,171 @@ it('ignores a late conflict decision after cancellation', async () => {
   await finish();
   expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftConfirm' }));
   expect(job.status).toBe('cancelled');
+});
+
+it.each(['digest', 'late', 'no digest'])('asks once before overwriting an unchanged file (%s)', async phase => {
+  const { job, panel, stream, files, makeFile, list, digest, block, finish } = setup();
+  const target = makeFile(5);
+  panel.resolveConflict = vi.fn().mockResolvedValue('overwrite');
+  list('', 0);
+  if (phase === 'digest') files.set(job.label, target);
+  if (phase !== 'no digest') await digest();
+  files.set(job.label, { ...target });
+  block(0);
+  await finish();
+  expect(job.status).toBe('done');
+  expect(panel.resolveConflict).toHaveBeenCalledOnce();
+  expect(target.createWritable).toHaveBeenCalledWith(expect.objectContaining({ mode: 'exclusive' }));
+  expect(stream.close).toHaveBeenCalledOnce();
+  expect(panel.post).toHaveBeenCalledTimes(phase === 'no digest' ? 0 : 1);
+});
+
+it.each(['digest', 'no digest'])('drains a late skip to EOF without a stale confirmation (%s)', async mode => {
+  const { job, panel, files, makeFile, digest, block, finish } = setup('dir', true);
+  panel.onFtDir({ id: 1, entries: [{ name: 'skip', size: 4 }, { name: 'save', size: 2 }] });
+  if (mode === 'digest') await digest();
+  const late = makeFile(9);
+  files.set('skip', late);
+  panel.resolveConflict = vi.fn().mockResolvedValue('skip');
+  block(2);
+  block(2);
+  block(0);
+  if (mode === 'digest') await digest(1);
+  block(2, 1);
+  block(0, 1);
+  await finish();
+  expect(job).toMatchObject({ status: 'done', doneBytes: 2, skippedCount: 1, skippedBytes: 4 });
+  expect(panel.post).toHaveBeenCalledTimes(mode === 'digest' ? 2 : 0);
+  if (mode === 'digest') {
+    for (const fileNum of [0, 1]) {
+      expect(panel.post).toHaveBeenCalledWith({ c: 'ftConfirm', id: 1, fileNum, skip: false, offsetBlk: 0 });
+    }
+  }
+  expect(late.createWritable).not.toHaveBeenCalled();
+  expect(files.get('save')?.createWritable).toHaveBeenCalledOnce();
+  expect(panel.log).toHaveBeenCalledWith('Skipped "dir/skip" (already exists).');
+  expect(panel.opts.toast).toHaveBeenCalledWith('Received 2 B · skipped 1 (4 B)');
+});
+
+it.each(['before prompt', 'open prompt', 'queued prompt', 'digest prompt'])('bounds the conflict backlog (%s)', async phase => {
+  const { job, panel, files, makeFile, list, block, finish } = setup();
+  list();
+  const target = makeFile(5);
+  files.set(job.label, target);
+  const other = { jobId: 2, cancel: vi.fn() };
+  if (phase === 'queued prompt') {
+    panel.conflictOpen = true;
+    panel.openConflict = other;
+  }
+  panel.el = { dialog: { hidden: phase !== 'queued prompt', querySelector: () => null, querySelectorAll: () => [] } };
+  const pending = new Promise<void>(resolve => {
+    const pump = panel.pumpConflicts.bind(panel);
+    panel.pumpConflicts = () => { pump(); resolve(); };
+  });
+  if (phase === 'digest prompt') {
+    await panel.onFtDigest({ id: 1, fileNum: 0 });
+    await pending;
+  }
+  block(1);
+  if (phase !== 'before prompt') await pending;
+  for (let i = 0; i < 128; i++) block(1);
+  await finish();
+  expect(job.status).toBe('error');
+  expect(job.error).toContain('Too much data');
+  expect(job.targets).toBeUndefined();
+  expect(job.queuedBytes).toBe(0);
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftCancel', id: 1 });
+  expect(target.createWritable).not.toHaveBeenCalled();
+  expect(panel.conflicts).toHaveLength(0);
+  expect(panel.el.dialog.hidden).toBe(phase !== 'queued prompt');
+  expect(panel.openConflict).toBe(phase === 'queued prompt' ? other : undefined);
+  expect(other.cancel).not.toHaveBeenCalled();
+});
+
+it('does not limit a queued download with an explicit overwrite-all policy', async () => {
+  const { job, files, makeFile, list, block, finish } = setup();
+  job.policy = 'overwrite';
+  files.set(job.label, makeFile(5));
+  list('', 129);
+  for (let i = 0; i < 129; i++) block(1);
+  block(0);
+  await finish();
+  expect(job).toMatchObject({ status: 'done', doneBytes: 129, queuedBytes: 0 });
+});
+
+it('never reuses a one-file overwrite or completes a local skip without EOF', async () => {
+  const { job, panel, files, makeFile, block, finish } = setup('dir', true);
+  panel.onFtDir({ id: 1, entries: [{ name: 'first', size: 1 }, { name: 'next', size: 1 }] });
+  files.set('first', makeFile());
+  files.set('next', makeFile());
+  panel.resolveConflict = vi.fn().mockResolvedValueOnce('overwrite').mockResolvedValueOnce('skip');
+  block(1);
+  block(0);
+  block(1, 1);
+  await finish();
+  expect(panel.resolveConflict).toHaveBeenCalledTimes(2);
+  expect(files.get('first')?.createWritable).toHaveBeenCalledOnce();
+  expect(files.get('next')?.createWritable).not.toHaveBeenCalled();
+  expect(job).toMatchObject({ status: 'error', doneBytes: 1, nextFile: 1 });
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+});
+
+it.each(['open', 'commit'])('rejects a different entry with identical metadata before %s', async phase => {
+  const { job, panel, files, makeFile, list, digest, block, finish, stream } = setup();
+  list();
+  const approved = makeFile(5);
+  files.set(job.label, approved);
+  panel.resolveConflict = vi.fn().mockResolvedValue('overwrite');
+  await digest();
+  if (phase === 'commit') {
+    block(1);
+    await job.writeChain;
+  }
+  const other = makeFile(5);
+  files.set(job.label, other);
+  if (phase === 'open') block(1);
+  block(0);
+  await finish();
+  expect(job.status).toBe('error');
+  expect(panel.resolveConflict).toHaveBeenCalledOnce();
+  expect(approved.createWritable).toHaveBeenCalledTimes(phase === 'open' ? 0 : 1);
+  expect(other.createWritable).not.toHaveBeenCalled();
+  expect(stream.close).not.toHaveBeenCalled();
+  expect(stream.abort).toHaveBeenCalledTimes(phase === 'open' ? 0 : 1);
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftCancel', id: 1 });
+});
+
+it.each(['size', 'mtime', 'deleted', 'cancelled'])('does not commit after a local change (%s)', async change => {
+  const { job, panel, files, list, block, finish, stream } = setup();
+  list();
+  block(1);
+  await job.writeChain;
+  const target = files.get(job.label)!;
+  if (change === 'size') target.size++;
+  if (change === 'mtime') target.lastModified++;
+  if (change === 'deleted') files.delete(job.label);
+  if (change === 'cancelled') target.getFile.mockImplementationOnce(async () => {
+    panel.cancelJob(job);
+    return { size: target.size, lastModified: target.lastModified };
+  });
+  block(0);
+  await finish();
+  expect(job.status).toBe(change === 'cancelled' ? 'cancelled' : 'error');
+  expect(stream.close).not.toHaveBeenCalled();
+  expect(stream.abort).toHaveBeenCalledOnce();
+  expect(panel.opts.toast).not.toHaveBeenCalled();
+});
+
+it('rejects a nonempty file returned by create after the last missing lookup', async () => {
+  const { job, makeFile, list, block, finish } = setup();
+  const other = makeFile(5);
+  job.destDir.getFileHandle.mockRejectedValueOnce({ name: 'NotFoundError' }).mockResolvedValue(other);
+  list();
+  block(1);
+  block(0);
+  await finish();
+  expect(job.status).toBe('error');
+  expect(other.createWritable).not.toHaveBeenCalled();
 });
 
 function browsing() {
@@ -250,6 +492,7 @@ it('preserves both selected roots and reserves equivalent local paths until writ
 
 it('detects overlapping destinations when the user opens a child directory as a separate handle', async () => {
   const { panel, job, list } = setup('Parent', true);
+  panel.createLocalWritable = vi.fn();
   job.destDir.resolve = vi.fn().mockResolvedValue(['Parent']);
   list('nested/same.txt');
   const child = { ...job, id: 2, destDir: {}, label: 'nested', remoteFiles: undefined, targets: undefined };
@@ -351,9 +594,27 @@ it.each([0, 1, 3])('fails an upload when a two-byte slice returns %i bytes witho
   expect(job).toMatchObject({ status: 'error', doneBytes: 0, uploadDoneSent: false });
   expect(job.activeFileNum).toBeUndefined();
   expect(panel.post.mock.calls.map(([cmd]: [{ c: string }]) => cmd.c)).toEqual(['ftReceive', 'ftDigest', 'ftError']);
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftError', id: job.id, fileNum: 0, error: job.error });
+  expect(panel.log).toHaveBeenLastCalledWith(`Transfer "changed" failed (file 1): ${job.error}`);
 });
 
-it.each(['confirm', 'block', 'no active file', 'active after done'])('rejects a premature upload completion during %s', async phase => {
+it('reports the second file when its local upload read rejects', async () => {
+  const { panel } = browsing();
+  const file = { size: 1, lastModified: 1000, slice: () => ({ arrayBuffer: async () => { throw new Error('lost access'); } }) };
+  const upload = panel.uploadFiles([{ rel: 'one', file: { size: 0, lastModified: 1000 } }, { rel: 'two', file }]);
+  const job = panel.jobs[0];
+  job.confirmWaiter({ skip: false, offsetBytes: 0 });
+  await Promise.resolve();
+  job.confirmWaiter({ skip: false, offsetBytes: 0 });
+  await upload;
+  expect(job.status).toBe('error');
+  expect(job.activeFileNum).toBeUndefined();
+  expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftError', id: job.id, fileNum: 1, error: 'lost access' });
+  expect(panel.log).toHaveBeenLastCalledWith('Transfer "2 files" failed (file 2): lost access');
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftDone' }));
+});
+
+it.each(['confirm', 'block', 'no active file', 'out of range', 'active after done'])('rejects a premature upload completion during %s', async phase => {
   const { panel } = browsing();
   const file = { size: 2, lastModified: 1000, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(2) }) };
   const upload = panel.uploadFiles([{ rel: 'one', file }]);
@@ -364,7 +625,9 @@ it.each(['confirm', 'block', 'no active file', 'active after done'])('rejects a 
     await Promise.resolve();
     expect(job.sentWaiter).toBeTypeOf('function');
   } else if (phase === 'no active file') job.activeFileNum = undefined;
+  else if (phase === 'out of range') job.activeFileNum = job.fileCount;
   else if (phase === 'active after done') job.uploadDoneSent = true;
+  const logsBeforeDone = panel.log.mock.calls.length;
   panel.onEvent({ t: 'ftDone', id: job.id, fileNum: 1 });
   await upload;
   panel.onFtDone(job.id, 1);
@@ -372,6 +635,11 @@ it.each(['confirm', 'block', 'no active file', 'active after done'])('rejects a 
   expect(job.activeFileNum).toBeUndefined();
   expect(job.confirmWaiter).toBeUndefined();
   expect(job.sentWaiter).toBeUndefined();
+  const suffix = phase === 'no active file' || phase === 'out of range' ? '' : ' (file 1)';
+  expect(panel.log).toHaveBeenCalledTimes(logsBeforeDone + 1);
+  expect(panel.log).toHaveBeenLastCalledWith(
+    `Transfer "one" failed${suffix}: Upload incomplete. The file changed or the receiver finished too early.`,
+  );
   expect(panel.opts.toast).not.toHaveBeenCalled();
   expect(panel.post).toHaveBeenLastCalledWith({ c: 'ftCancel', id: job.id });
 });

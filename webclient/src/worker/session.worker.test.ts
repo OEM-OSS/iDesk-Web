@@ -691,7 +691,11 @@ describe('cursor and clipboard plumbing', () => {
         union: { $case: 'block', block: { id: 2, file_num: 0, data, compressed: true, blk_id: 0 } },
       });
       expect(decode).toHaveBeenCalledWith(data, 4 * 1024 * 1024);
-      expect(rig.posts.at(-1)).toMatchObject({ t: 'ftError', id: 2 });
+      expect(rig.posts.at(-1)).toMatchObject({ t: 'ftError', id: 2, fileNum: 0, source: 'local-decompression' });
+      rig.host.handle({ c: 'ftCancel', id: 2 });
+      expect(rig.session().calls.filter(([name]) => name === 'sendFileAction')).toEqual([
+        ['sendFileAction', { $case: 'cancel', cancel: { id: 2 } }],
+      ]);
     } finally {
       decode.mockRestore();
     }

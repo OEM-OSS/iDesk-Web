@@ -98,7 +98,9 @@ describe('fileResponseToEvents', () => {
     const ok = fileResponseToEvents(fr, () => new Uint8Array([5, 5]));
     expect(ok[0]).toMatchObject({ t: 'ftBlock', id: 2, data: new Uint8Array([5, 5]) });
     const bad = fileResponseToEvents(fr, noZstd);
-    expect(bad[0]).toMatchObject({ t: 'ftError', id: 2, fileNum: 1 });
+    expect(bad[0]).toMatchObject({
+      t: 'ftError', id: 2, fileNum: 1, source: 'local-decompression', error: 'failed to decompress block',
+    });
   });
 
   it('converts digest, done and error', () => {

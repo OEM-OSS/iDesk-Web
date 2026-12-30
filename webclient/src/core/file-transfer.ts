@@ -52,7 +52,10 @@ export function fileResponseToEvents(
         try {
           data = decompress(b.data);
         } catch {
-          return [{ t: 'ftError', id: b.id, fileNum: b.file_num, error: 'failed to decompress block' }];
+          return [{
+            t: 'ftError', id: b.id, fileNum: b.file_num,
+            source: 'local-decompression', error: 'failed to decompress block',
+          }];
         }
       }
       return [{ t: 'ftBlock', id: b.id, fileNum: b.file_num, data, blkId: b.blk_id }];

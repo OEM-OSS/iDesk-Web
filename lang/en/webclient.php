@@ -70,6 +70,8 @@ return [
     'incomplete_upload' => 'Upload incomplete. The file changed or the receiver finished too early.',
     'remote_folder_changed' => 'The remote folder or connection changed. Select the files again.',
     'download_target_busy' => 'Another download uses the same destination path.',
+    'download_target_changed' => 'The destination file changed. Check it and try again.',
+    'download_conflict_limit' => 'Too much data arrived while waiting for overwrite confirmation. Resolve the file conflict and try again.',
     'invalid_file_list' => 'Invalid file name or transfer order.',
     'connect' => 'Connect',
     'connect_device_before_opening_terminal' => 'Connect to the device before opening a terminal',
