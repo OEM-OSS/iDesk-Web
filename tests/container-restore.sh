@@ -271,6 +271,22 @@ if ($peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
 echo "Restore staged and verified.\n";
 PHP
 docker stop "$container" >/dev/null
+# Exercise the image's ownership checks on disposable paths only.
+docker run --rm --network none -u root --entrypoint /bin/sh idesk-local:restore-test -ec '
+    . /app/docker/installation.sh
+    cd /tmp
+    touch protected
+    mkdir -p server/.idesk-restore-check
+    ln -s /tmp/protected console.sqlite-wal
+    if (idesk_own_private_file console.sqlite-wal); then exit 1; fi
+    ln -s /tmp server/.idesk-restore-link
+    if (idesk_prepare_server_storage server); then exit 1; fi
+    rm server/.idesk-restore-link
+    ln protected server/.idesk-restore-check/db_v2.sqlite3
+    if (idesk_prepare_server_storage server); then exit 1; fi
+    test "$(stat -c %u protected)" = 0
+    echo "Rejected linked SQLite sidecar, restore directory and hard-linked peer file."
+'
 # A committed, complete restore is allowed to replace a missing live file.
 fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
 # Simulate a copied volume. The unprivileged restore must be able to
@@ -278,6 +294,16 @@ fixture_files 'mv db_v2.sqlite3 db_v2.sqlite3.before-restore'
 docker run --rm --network none --volumes-from "$container" -u root \
     --entrypoint /bin/sh idesk-local:restore-test -ec '
         chown root:root /data/idesk.sqlite
+        chmod 600 /data/idesk.sqlite
+        chown -R root:root /data/idesk-server
+        set -- /data/idesk-server/.idesk-restore-*
+        test "$#" = 1
+        test -d "$1"
+        test -s "$1/db_v2.sqlite3"
+        test "$(stat -c %u:%a /data/idesk.sqlite)" = 0:600
+        test "$(stat -c %u:%a "$1")" = 0:700
+        test "$(stat -c %u:%a "$1/db_v2.sqlite3")" = 0:600
+        echo "Copied root-owned SQLite (0600) and committed restore directory (0700)."
         cd /data/relay-local
         chown root:root . .bootstrap.lock node_token instance_uid node_snapshot.json
         chmod 700 .
@@ -285,6 +311,11 @@ docker run --rm --network none --volumes-from "$container" -u root \
 docker start "$container" >/dev/null
 wait_ready
 check_sqlite_owner
+docker exec -u www-data "$container" sh -ec '
+    test "$(stat -c %a /data/idesk.sqlite)" = 600
+    test "$(stat -c %u /data/idesk-server)" = "$(id -u)"
+    test -w /data/idesk-server/db_v2.sqlite3
+'
 wait_registered embedded
 check_local_relay
 [[ "$instance_before" != "$(docker exec "$container" cat /data/relay-local/instance_uid)" ]]

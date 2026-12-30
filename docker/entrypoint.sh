@@ -95,16 +95,6 @@ rm -f /etc/supervisor.d/idesk-server.conf /etc/supervisor.d/idesk-hbbs.conf /etc
 export IDESK_RELAY_SERVER_DERIVED=0
 idesk_check_database
 idesk_select_storage /data
-# Verify the selected SQLite files before writing the installation marker.
-if [ "$_external_db" = 0 ]; then
-    for _f in "$DB_DATABASE" "$DB_DATABASE-journal" "$DB_DATABASE-wal" "$DB_DATABASE-shm"; do
-        [ ! -L "$_f" ] || idesk_error 'Unexpected SQLite file symlink.'
-        [ -e "$_f" ] || continue
-        [ -f "$_f" ] && [ "$(stat -c %h "$_f")" = 1 ] || idesk_error 'Expected a private SQLite file.'
-        chown www-data:www-data "$_f"
-    done
-fi
-
 idesk_begin_install /data
 if [ -z "${APP_KEY:-}" ] && [ -s /data/.app_key ]; then
     APP_KEY="$(cat /data/.app_key)"
@@ -222,9 +212,11 @@ if [ "$EMBEDDED" = 1 ]; then
         idesk_error 'Invalid server identity. Restore the original key before starting.'
     fi
 
-    # Adopting a data directory from a separate hbbs/hbbr install: the files
-    # arrive owned by root, and these processes do not run as root.
-    chown -R www-data:www-data "$RD_DIR"
+    # Storage selection already prepared existing files and restore batches.
+    # The directory and key pair may just have been created by root.
+    chown -h www-data:www-data "$RD_DIR"
+    idesk_own_private_file "$RD_DIR/id_ed25519"
+    idesk_own_private_file "$RD_DIR/id_ed25519.pub"
 
     # The link between hbbs and the console: hbbs pulls
     # the device policy with this secret and the console signs web client
