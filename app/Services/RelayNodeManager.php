@@ -186,7 +186,8 @@ class RelayNodeManager
             $credential->fill([
                 'token_hash' => hash('sha256', $token), 'token_prefix' => substr($token, 0, 12),
                 'generation' => (int) $credential->generation + 1, 'issued_at' => now(),
-                'instance_uid' => null, 'boot_id' => null, 'last_used_at' => null, 'revoked_at' => null,
+                'instance_uid' => null, 'boot_id' => null, 'registration_revision' => null,
+                'last_used_at' => null, 'revoked_at' => null,
             ]);
             $row->credential()->save($credential);
             // The previous generation can no longer authenticate its final reports.

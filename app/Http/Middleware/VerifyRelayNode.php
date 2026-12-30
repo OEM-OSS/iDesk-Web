@@ -62,8 +62,11 @@ class VerifyRelayNode
                 app(RelayPool::class)->lock();
             }
             $credential = $this->authenticate($request, $id, $digest, true)->credential;
-            $credential->last_used_at = now();
-            $credential->save();
+            // Only a committed registration or a verified config ACK records use.
+            if (! $request->is('api/relay-node/config', 'api/relay-node/register')) {
+                $credential->last_used_at = now();
+                $credential->save();
+            }
 
             return $next($request);
         }, 3);

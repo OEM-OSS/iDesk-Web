@@ -59,6 +59,54 @@ it('binds once, checks both identities and invalidates a lost token before rebin
     $this->getJson('/api/relay-node/config', $newHeaders)->assertForbidden();
 });
 
+it('rejects a delayed registration before it can replace a newer boot or end its sessions', function () {
+    $url = '/api/relay-node/register';
+    $revision = 'X-IDesk-Registration-Revision';
+    $body = ['registration_protocol' => 1] + $this->registration;
+    $old = ['X-IDesk-Boot-Id' => (string) Str::uuid()] + $this->authHeaders;
+    $new = ['X-IDesk-Boot-Id' => (string) Str::uuid(), 'X-IDesk-Session-Boot-Capability' => '1'] + $this->authHeaders;
+    $credential = RelayNodeCredential::sole();
+
+    // A sent its commit, but timed out and released the volume before Web ran it.
+    foreach ([$old, $new] as $headers) {
+        $this->postJson($url, $body, $headers)->assertStatus(428)->assertHeader($revision, '0');
+    }
+    expect($credential->refresh()->instance_uid)->toBeNull()
+        ->and($credential->last_used_at)->toBeNull()
+        ->and($this->node->refresh()->registered_at)->toBeNull();
+    $this->postJson($url, $body, [$revision => '0'] + $new)->assertOk();
+    $this->getJson('/api/relay-node/config', $new + $this->ackHeaders)->assertStatus(304);
+    $session = ['uuid' => (string) Str::uuid(), 'id' => '123456', 'bytes' => 42];
+    $this->postJson('/api/relay-node/relay-sessions', ['sessions' => [$session]], $new)->assertOk();
+    $current = $credential->refresh()->registration_revision;
+    $used = $credential->getRawOriginal('last_used_at');
+    expect(Str::isUuid($current))->toBeTrue()->and(RelaySession::sole()->ended_at)->toBeNull();
+    $this->travel(2)->seconds();
+
+    $this->postJson($url, ['version' => 'stale'] + $body, [$revision => '0'] + $old)->assertStatus(412);
+    $this->postJson($url, $this->registration, $old)->assertStatus(428);
+    $this->postJson($url, $body, $old)->assertStatus(428)->assertHeader($revision, $current);
+    expect($credential->refresh()->boot_id)->toBe($new['X-IDesk-Boot-Id'])
+        ->and($credential->registration_revision)->toBe($current)
+        ->and($credential->reports_boot_id)->toBeTrue()
+        ->and($credential->getRawOriginal('last_used_at'))->toBe($used)
+        ->and($this->node->refresh()->server_version)->toBe($body['version'])
+        ->and(RelaySession::sole()->ended_at)->toBeNull();
+    $this->getJson('/api/relay-node/config', $new + $this->ackHeaders)->assertStatus(304);
+
+    // Even a re-registration by B itself invalidates every outstanding commit.
+    $this->postJson($url, $body, [$revision => $current] + $new)->assertOk();
+    $this->postJson($url, $body, [$revision => $current] + $old)->assertStatus(412);
+    expect($credential->refresh()->registration_revision)->not->toBe($current)
+        ->and($credential->boot_id)->toBe($new['X-IDesk-Boot-Id'])
+        ->and(RelaySession::sole()->ended_at)->toBeNull();
+
+    $token = $this->manager->issue($this->node);
+    $this->postJson($url, $body, [$revision => $current] + $old)->assertUnauthorized();
+    $this->postJson($url, $body, ['Authorization' => 'Bearer '.$token] + $new)
+        ->assertStatus(428)->assertHeader($revision, '0');
+});
+
 it('consumes confirmations on 304 and keeps error reports scoped to previously offered versions', function () {
     $pool = app(RelayPool::class);
     $url = '/api/relay-node/config';
@@ -90,6 +138,50 @@ it('consumes confirmations on 304 and keeps error reports scoped to previously o
     $this->manager->enable($node, true);
     $this->getJson($url, $next)->assertOk()->assertJsonPath('enabled', true);
     expect($pool->published()['nodes'])->toBe([]);
+});
+
+it('rejects a late config ACK from the previous boot before updating sync state or returning 304', function () {
+    $url = '/api/relay-node/config';
+    $old = ['X-IDesk-Boot-Id' => (string) Str::uuid()];
+    $new = ['X-IDesk-Boot-Id' => (string) Str::uuid()];
+    $this->postJson('/api/relay-node/register', $this->registration, $old + $this->authHeaders)->assertOk();
+    $this->getJson($url, $old + $this->ackHeaders)->assertStatus(304);
+    $this->manager->update($this->node, ['limits' => ['total' => 300]]);
+    $this->postJson('/api/relay-node/register', $this->registration, $new + $this->authHeaders)->assertOk();
+    $v2 = ['X-IDesk-Applied-Version' => '2', 'If-None-Match' => '"node-2"'] + $this->ackHeaders;
+    $this->getJson($url, $new + $v2)->assertStatus(304);
+    $node = $this->node->refresh();
+    expect($node->applied_version)->toBe(2);
+    $synced = $node->last_sync_at;
+    $used = RelayNodeCredential::sole()->getRawOriginal('last_used_at');
+    $this->travel(2)->seconds();
+
+    foreach ([$this->ackHeaders, $v2] as $headers) {
+        $this->getJson($url, $old + ['X-IDesk-Node-Error' => 'storage-failure'] + $headers)
+            ->assertConflict()->assertHeader('X-IDesk-Boot-Superseded', '1');
+        expect($node->refresh()->applied_version)->toBe(2)
+            ->and($node->last_sync_at->eq($synced))->toBeTrue()
+            ->and($node->last_error)->toBeNull()
+            ->and(RelayNodeCredential::sole()->getRawOriginal('last_used_at'))->toBe($used);
+    }
+    $this->getJson($url, ['X-IDesk-Key-Fingerprint' => str_repeat('b', 64)] + $old + $v2)
+        ->assertConflict()->assertHeaderMissing('X-IDesk-Boot-Superseded');
+    $this->getJson($url, ['X-IDesk-Boot-Id' => 'invalid'] + $v2)
+        ->assertUnprocessable()->assertHeaderMissing('X-IDesk-Boot-Superseded');
+    $this->getJson($url, $new + $v2)->assertStatus(304);
+    expect($node->refresh()->last_sync_at->gt($synced))->toBeTrue()
+        ->and(RelayNodeCredential::sole()->last_used_at->eq($node->last_sync_at))->toBeTrue();
+});
+
+it('keeps untagged config GETs and the first GET after a console upgrade compatible', function () {
+    $url = '/api/relay-node/config';
+    $boot = ['X-IDesk-Boot-Id' => (string) Str::uuid()];
+    $this->postJson('/api/relay-node/register', $this->registration, $this->authHeaders)->assertOk();
+    $this->getJson($url, $boot + $this->ackHeaders)->assertStatus(304)->assertHeader('X-IDesk-Heartbeat', '1');
+    expect(RelayNodeCredential::sole()->boot_id)->toBeNull();
+    $this->postJson('/api/relay-node/register', $this->registration, $boot + $this->authHeaders)->assertOk();
+    $this->getJson($url, $this->ackHeaders)->assertStatus(304);
+    expect(RelayNodeCredential::sole()->boot_id)->toBe($boot['X-IDesk-Boot-Id']);
 });
 
 it('attributes reports from authentication, keeps old reports nullable and rejects ownership changes', function () {

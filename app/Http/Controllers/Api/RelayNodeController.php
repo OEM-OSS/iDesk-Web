@@ -14,6 +14,17 @@ use Symfony\Component\HttpFoundation\Response;
 
 class RelayNodeController extends Controller
 {
+    private function bootId(Request $request, bool $required = false): ?string
+    {
+        $boot = $request->header('X-IDesk-Boot-Id');
+        if ($boot !== null || $required) {
+            abort_unless(is_string($boot) && Str::isUuid($boot)
+                && $boot !== '00000000-0000-0000-0000-000000000000', 422);
+        }
+
+        return $boot;
+    }
+
     public function register(Request $request, RelayNodeManager $manager): Response
     {
         $data = $request->validate([
@@ -26,6 +37,7 @@ class RelayNodeController extends Controller
             'ws_listen_port' => ['required', 'integer', 'between:3,65535'],
             'key_fingerprint' => ['nullable', 'regex:/^[a-f0-9]{64}$/D'],
             'applied_version' => ['nullable', 'integer', 'min:0'],
+            'registration_protocol' => ['sometimes', 'integer', 'in:1'],
         ]);
         /** @var RelayNode $node */
         $node = $request->attributes->get('authenticated_relay');
@@ -46,10 +58,24 @@ class RelayNodeController extends Controller
             || (int) $data['ws_listen_port'] !== $node->listen_port + 2
             || ($node->listen_host && inet_pton($data['listen_host']) !== inet_pton($node->listen_host)), 422);
 
-        $boot = $request->header('X-IDesk-Boot-Id');
-        if ($boot !== null || $request->header('X-IDesk-Heartbeat-Capability') === '1') {
-            abort_unless(is_string($boot) && Str::isUuid($boot)
-                && $boot !== '00000000-0000-0000-0000-000000000000', 422);
+        $ordered = isset($data['registration_protocol']);
+        $boot = $this->bootId($request, $ordered || $request->header('X-IDesk-Heartbeat-Capability') === '1');
+        // A timed-out POST can reach this lock after a replacement has registered.
+        // Never let an unversioned request take back an upgraded credential.
+        $revision = $credential->registration_revision;
+        if ($ordered || $revision !== null) {
+            $expected = $request->header('X-IDesk-Registration-Revision');
+            if (! $ordered || $expected === null) {
+                return response()->noContent(428, [
+                    'Cache-Control' => 'private, no-store',
+                    'X-IDesk-Registration-Revision' => $revision ?? '0',
+                ]);
+            }
+            if ($expected !== ($revision ?? '0')) {
+                return response()->noContent(412, ['Cache-Control' => 'private, no-store']);
+            }
+            // Advance even on a retry of the same boot. The boot ID can repeat.
+            $credential->registration_revision = (string) Str::uuid();
         }
         // Registration and reports serialize on this node. All still-open
         // rows predate the new boot. A retry of the same boot leaves them alone.
@@ -59,6 +85,7 @@ class RelayNodeController extends Controller
         }
         $credential->instance_uid = $instance;
         $credential->boot_id = $boot;
+        $credential->last_used_at = now();
         if ($boot !== null) {
             $credential->reports_boot_id = $request->header('X-IDesk-Session-Boot-Capability') === '1';
         }
@@ -86,10 +113,19 @@ class RelayNodeController extends Controller
         abort_unless(($node->key_fingerprint === null || hash_equals($node->key_fingerprint, $fingerprint))
             && hash_equals($fingerprint, (string) $request->header('X-IDesk-Key-Fingerprint')),
             409, __('relays.key_conflict'));
+        // VerifyRelayNode holds the same credential lock as registration. Older
+        // relays omit the GET header, and a live console upgrade may lack a binding.
+        $boot = $this->bootId($request);
+        $bound = $node->credential->boot_id;
+        if ($boot !== null && $bound !== null && ! hash_equals($bound, $boot)) {
+            return response()->json(['error' => 'boot-superseded'], 409, ['X-IDesk-Boot-Superseded' => '1']);
+        }
         $version = filter_var($request->header('X-IDesk-Applied-Version'), FILTER_VALIDATE_INT);
         abort_if($version === false || $version < 0 || $version > $node->config_version, 422);
         $wasConfirmed = $node->applied_version && $node->key_fingerprint === $fingerprint;
-        $node->last_sync_at = now();
+        $node->credential->last_used_at = now();
+        $node->credential->save();
+        $node->last_sync_at = $node->credential->last_used_at;
         $current = $version === $node->config_version;
         // Re-admission requires confirmation of the new version even with a retained pin.
         $node->applied_version = $current || $wasConfirmed ? $version : null;

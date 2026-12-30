@@ -11,7 +11,7 @@ class RelayNodeCredential extends Model
 
     protected $guarded = ['id'];
 
-    protected $hidden = ['token_hash', 'instance_uid', 'boot_id', 'reports_boot_id'];
+    protected $hidden = ['token_hash', 'instance_uid', 'boot_id', 'reports_boot_id', 'registration_revision'];
 
     protected function casts(): array
     {
