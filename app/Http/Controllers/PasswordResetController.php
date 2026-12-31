@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendPasswordResetLink;
 use App\Mail\PasswordResetLink;
 use App\Models\ConsoleAudit;
 use App\Models\PasswordReset;
@@ -10,6 +11,7 @@ use App\Services\MailSettings;
 use App\Services\OidcService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -49,9 +51,7 @@ class PasswordResetController extends Controller
 
         // Defer lookup and issuance as well as SMTP for every valid request.
         // Keep the HTTP request, credentials and reset token out of the job.
-        dispatch(static function (PasswordResetController $controller) use ($login, $ip): void {
-            $controller->sendRequestedLink($login, $ip);
-        })->afterResponse();
+        Bus::dispatchAfterResponse(new SendPasswordResetLink($login, $ip));
 
         return back()->with('status', __('messages.reset_neutral'));
     }

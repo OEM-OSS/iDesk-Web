@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\SendPasswordResetLink;
 use App\Livewire\AccountProfile;
 use App\Livewire\UserList;
 use App\Mail\PasswordResetLink;
@@ -11,7 +12,6 @@ use App\Models\PasswordReset;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\OidcUserResolver;
-use Illuminate\Queue\CallQueuedClosure;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -200,7 +200,7 @@ it('defers lookup, token issuance and mail until after the neutral response', fu
     Bus::fake();
     $this->post(route('password.email'), ['login' => $login])
         ->assertSessionHas('status', __('messages.reset_neutral'));
-    Bus::assertDispatchedAfterResponse(CallQueuedClosure::class);
+    Bus::assertDispatchedAfterResponse(SendPasswordResetLink::class);
     expect(PasswordReset::count())->toBe(0);
     Mail::assertNothingSent();
 })->with(['known', 'missing']);
@@ -258,11 +258,12 @@ it('resets the password through the link', function () {
     $token = requestReset('marc');
 
     $this->get(route('password.reset', ['token' => $token]))->assertOk();
+    Mail::assertSentCount(1);
 
     $this->post(route('password.update', ['token' => $token]), [
         'password' => 'brand-new-password',
         'password_confirmation' => 'brand-new-password',
-    ])->assertRedirect(route('login'));
+    ])->assertRedirect(route('login'))->assertSessionHas('status', __('messages.password_reset_done'));
 
     $audit = ConsoleAudit::where('action', 'account.password_reset')->sole();
     expect(Hash::check('brand-new-password', $user->fresh()->password))->toBeTrue()

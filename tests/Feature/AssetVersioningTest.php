@@ -66,7 +66,7 @@ it('omits deployment identity from public, authenticated and read-only pages', f
     ]);
     $this->get('/api/version')->assertContent('1.24.4');
     $this->get('/s')->assertOk()->assertDontSee('test-abcdef123456');
-    $role = Role::create(['name' => 'Observer', 'permissions' => Role::normalizePermissions(['setting' => 'r'])]);
+    $role = Role::create(['name' => 'Observer', 'permissions' => Role::normalizePermissions(['setting' => 'r', 'device' => 'r'])]);
     $viewer = User::factory()->create(['role_id' => $role->id]);
     ServerLink::recordPull('private-agent/8.7.6');
     foreach (['/', '/diagnostics', '/webclient'] as $page) {
