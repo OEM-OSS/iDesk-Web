@@ -26,7 +26,9 @@ COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
 COPY . .
 COPY --from=webclient /work/public/assets/ /app/public/assets/
+# Retain the language command's JSON target without shipping client sources.
 RUN rm -rf /app/webclient
+COPY --from=webclient /work/webclient/src/i18n-en.json /app/webclient/src/i18n-en.json
 # The storage/cache skeleton must exist for artisan package:discover (git
 # doesn't track empty directories, so don't trust the checkout).
 RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/testing \
