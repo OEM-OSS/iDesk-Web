@@ -1,6 +1,7 @@
 <?php
 
 use App\Contracts\TcpProbe;
+use App\Services\FleetDiagnostics;
 use Illuminate\Support\Facades\Cache;
 
 /*
@@ -80,6 +81,40 @@ it('rate limits and keeps the body boolean-only at 429', function () {
         ->assertStatus(429)
         ->assertHeader('Retry-After');
 });
+
+it('reserves a separate health budget for direct container probes', function (string $endpoint) {
+    config(['health.probe_limits.'.$endpoint => 1]);
+    fakeProbe(true);
+    $path = '/health/'.$endpoint;
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->getJson($path, ['X-Forwarded-For' => '127.0.0.1'])->assertOk();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.6'])
+        ->getJson($path)->assertStatus(429);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+    $this->getJson($path, ['X-Forwarded-For' => '127.0.0.1'])->assertStatus(429);
+    $this->getJson($path, ['Forwarded' => 'for=127.0.0.1'])->assertStatus(429);
+    $this->getJson($path, ['X-Forwarded-Proto' => 'https'])->assertStatus(429);
+    $this->getJson($path)->assertOk();
+    $this->getJson($path)->assertStatus(429);
+})->with(['live', 'ready']);
+
+it('restricts pool and control-plane details to direct loopback readiness', function (bool $ready) {
+    $public = ['ready' => $ready, 'database' => $ready, 'id_server' => $ready, 'relay_server' => false];
+    $internal = $public + ['control_plane' => ['ready' => $ready], 'relay_pool' => ['enabled' => 2, 'draining' => 1]];
+    $this->mock(FleetDiagnostics::class)->shouldReceive('readiness')->andReturn($internal);
+    $status = $ready ? 200 : 503;
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->getJson('/health/ready')->assertStatus($status)->assertExactJson($public);
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+    $this->getJson('/health/ready', ['X-Real-IP' => '127.0.0.1'])->assertStatus($status)->assertExactJson($public);
+    $this->getJson('/health/ready', ['X-Forwarded-For' => '127.0.0.1'])->assertStatus($status)->assertExactJson($public);
+    $this->getJson('/health/ready')->assertStatus($status)->assertExactJson($internal);
+    $this->withServerVariables(['REMOTE_ADDR' => '::1'])
+        ->getJson('/health/ready')->assertStatus($status)->assertExactJson($internal);
+    $this->getJson('http://console.example.test/health/ready')->assertStatus($status)->assertExactJson($public);
+})->with([true, false]);
 
 it('resets the probe window instead of sliding it (issue #74)', function () {
     // A container healthcheck every 30 s must never exhaust a per-minute
