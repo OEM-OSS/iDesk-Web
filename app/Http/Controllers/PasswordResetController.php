@@ -45,7 +45,19 @@ class PasswordResetController extends Controller
 
         $request->validate(['login' => ['required', 'string', 'max:255']]);
         $login = trim((string) $request->input('login'));
+        $ip = $request->ip();
 
+        // Defer lookup and issuance as well as SMTP for every valid request.
+        // Keep the HTTP request, credentials and reset token out of the job.
+        dispatch(static function (PasswordResetController $controller) use ($login, $ip): void {
+            $controller->sendRequestedLink($login, $ip);
+        })->afterResponse();
+
+        return back()->with('status', __('messages.reset_neutral'));
+    }
+
+    public function sendRequestedLink(string $login, ?string $ip): void
+    {
         $user = User::forLogin($login);
         if (! $user) {
             $matches = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$login])->limit(2)->get();
@@ -55,17 +67,11 @@ class PasswordResetController extends Controller
             $user = null;
         }
 
-        // Everything below returns the SAME message. Whether an account exists,
-        // is disabled, has no address or signs in through SSO must not be
-        // distinguishable from the outside — the form would otherwise be an
-        // account oracle for anyone who can reach the login page.
         if ($user && $this->mayReset($user)) {
-            $this->dispatchLink($user, $request);
+            $this->dispatchLink($user, $ip);
         } elseif ($user) {
-            Log::info('Password reset refused', ['user' => $user->username, 'reason' => $this->refusal($user)]);
+            Log::info('Password reset refused', ['reason' => $this->refusal($user)]);
         }
-
-        return back()->with('status', __('messages.reset_neutral'));
     }
 
     public function showReset(Request $request, string $token): View|RedirectResponse
@@ -115,11 +121,11 @@ class PasswordResetController extends Controller
     }
 
     /** Send the link. Failures are logged, never surfaced (see NEUTRAL). */
-    private function dispatchLink(User $user, Request $request): void
+    private function dispatchLink(User $user, ?string $ip): void
     {
         // Serialize issuance with email changes and revocation. A lookup that
         // saw the old mailbox must never mint a link after that mailbox changed.
-        $issued = DB::transaction(function () use ($user, $request) {
+        $issued = DB::transaction(function () use ($user, $ip) {
             $current = User::query()->lockForUpdate()->find($user->id);
             if (! $current || ! $this->mayReset($current) || $current->email !== $user->email
                 || $current->browser_session_version !== $user->browser_session_version
@@ -127,7 +133,7 @@ class PasswordResetController extends Controller
                 return null;
             }
 
-            return PasswordReset::issue($current, $request->ip());
+            return PasswordReset::issue($current, $ip);
         }, 3);
         if (! $issued) {
             return;
@@ -140,13 +146,13 @@ class PasswordResetController extends Controller
                 $user,
                 $this->resetUrl($plain),
                 PasswordReset::TTL_MINUTES,
-                $request->ip(),
+                $ip,
             ));
         } catch (\Throwable $e) {
             // Retire the token we just minted — a link nobody received should
             // not sit valid for an hour.
             $reset->claim();
-            Log::warning('Password reset email failed', ['user' => $user->username, 'error' => $e->getMessage()]);
+            Log::warning('Password reset email failed', ['exception' => $e::class]);
         }
     }
 

@@ -11,6 +11,8 @@ use App\Models\PasswordReset;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\OidcUserResolver;
+use Illuminate\Queue\CallQueuedClosure;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Livewire\Livewire;
@@ -192,6 +194,16 @@ it('is withdrawn when password sign-in is disabled', function () {
 });
 
 // --- Account enumeration ---------------------------------------------------
+
+it('defers lookup, token issuance and mail until after the neutral response', function (string $login) {
+    User::factory()->create(['username' => 'known', 'email' => 'known@example.com']);
+    Bus::fake();
+    $this->post(route('password.email'), ['login' => $login])
+        ->assertSessionHas('status', __('messages.reset_neutral'));
+    Bus::assertDispatchedAfterResponse(CallQueuedClosure::class);
+    expect(PasswordReset::count())->toBe(0);
+    Mail::assertNothingSent();
+})->with(['known', 'missing']);
 
 it('answers identically for a real and an unknown account', function () {
     User::factory()->create(['username' => 'real', 'email' => 'real@example.com']);

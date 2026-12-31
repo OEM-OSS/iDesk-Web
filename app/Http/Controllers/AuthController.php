@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -89,7 +90,7 @@ class AuthController extends Controller
         }
 
         $credentials = $request->validate([
-            'username' => ['required', 'string'],
+            'username' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
@@ -112,16 +113,37 @@ class AuthController extends Controller
 
         $remember = $request->boolean('remember');
 
-        // Validate WITHOUT logging in — a 2FA-enabled user must clear the
-        // challenge before a real session is written.
-        // Sign in with the stored spelling, so Admin finds admin on every database (#222).
-        $account = User::forLogin($credentials['username']);
-        $ok = Auth::validate([
-            'username' => $account?->username ?? $credentials['username'],
-            'password' => $credentials['password'],
-            'is_active' => true,
-        ]);
-        $user = $ok ? Auth::getLastAttempted() : null;
+        // Share the password budget across addresses and spellings. Serialize
+        // verification and accounting even on the container's file cache.
+        $user = User::forLogin($credentials['username']);
+        $passwordKey = 'web-password:'.($user ? 'id:'.$user->id : 'name:'.hash('sha256', mb_strtolower($credentials['username'])));
+        $lock = Cache::lock('check:'.$passwordKey, 10);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'username' => __('messages.too_many_attempts', ['seconds' => 1]),
+            ]);
+        }
+        try {
+            $this->ensureNotRateLimited($passwordKey, 'username', self::MAX_PER_ACCOUNT, fn () => AlarmLog::console(
+                AlarmLog::TYP_BRUTE_FORCE,
+                ['ip' => $ip, 'username' => $credentials['username'], 'step' => 'web-password', 'attempts' => self::MAX_PER_ACCOUNT, 'window' => self::DECAY.'s'],
+            ));
+
+            if ($user && $user->is_active) {
+                $ok = Hash::check($credentials['password'], $user->password);
+            } else {
+                Hash::make(Str::random(32));
+                $ok = false;
+            }
+
+            if ($ok) {
+                RateLimiter::clear($passwordKey);
+            } else {
+                RateLimiter::hit($passwordKey, self::DECAY);
+            }
+        } finally {
+            $lock->release();
+        }
 
         if (! $ok || ! $user) {
             LoginLog::create([
@@ -372,7 +394,7 @@ class AuthController extends Controller
         );
 
         if (! $sent) {
-            Log::warning('Sign-in verification email could not be sent for '.$user->username.'.');
+            Log::warning('Sign-in verification email could not be sent.');
 
             LoginLog::create([
                 'user_id' => $user->id,

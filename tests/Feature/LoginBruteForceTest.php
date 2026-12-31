@@ -2,15 +2,16 @@
 
 use App\Models\AlarmLog;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 
 /*
 |--------------------------------------------------------------------------
 | Console sign-in brute-force protections
 |--------------------------------------------------------------------------
-| Two limiters: per account (5/min) and per address across all accounts
-| (20/min). The second is what stops password spraying, which the per-account
-| limiter alone cannot see. Tripping either raises an alarm.
+| Protect each account both within an address and across addresses (5/min),
+| and each address across all accounts (20/min).
 */
 
 beforeEach(function () {
@@ -38,6 +39,51 @@ it('blocks a sixth failed attempt against one account', function () {
     badLogin()->assertInvalid(['username' => 'Too many attempts']);
 });
 
+it('shares one password budget across addresses and account spellings, then expires it', function () {
+    $this->freezeTime();
+    $valid = ['username' => 'Operator', 'password' => 'correct-password'];
+    $user = User::factory()->create($valid);
+    for ($i = 1; $i <= 5; $i++) {
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.'.$i]);
+        badLogin($i % 2 ? 'OPERATOR' : 'operator')->assertInvalid(['username' => __('messages.invalid_credentials')]);
+    }
+    foreach (['192.0.2.6', '192.0.2.7'] as $ip) {
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])->post(route('login.attempt'), $valid)
+            ->assertInvalid(['username' => 'Too many attempts']);
+    }
+    $this->assertGuest();
+    $alarm = AlarmLog::sole();
+    expect($alarm->typ)->toBe(AlarmLog::TYP_BRUTE_FORCE)
+        ->and($alarm->infoPairs()['step'])->toBe('web-password')
+        ->and($alarm->infoPairs()['ip'])->toBe('192.0.2.6');
+
+    $this->travel(61)->seconds();
+    $this->post(route('login.attempt'), $valid)->assertRedirect(route('overview'));
+    $this->assertAuthenticatedAs($user);
+});
+
+it('pays the password hashing cost for unknown and disabled accounts', function () {
+    User::factory()->create(['username' => 'disabled', 'is_active' => false]);
+    Hash::shouldReceive('make')->twice()->andReturn('dummy');
+    foreach (['missing', 'disabled'] as $name) {
+        badLogin($name)->assertInvalid(['username' => __('messages.invalid_credentials')]);
+    }
+    $this->assertGuest();
+});
+
+it('does not admit parallel password checks for the same account', function () {
+    $valid = ['username' => 'Operator', 'password' => 'correct-password'];
+    $user = User::factory()->create($valid);
+    $lock = Cache::lock('check:web-password:id:'.$user->id, 10);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->post(route('login.attempt'), $valid)->assertInvalid(['username' => 'Too many attempts']);
+        $this->assertGuest();
+    } finally {
+        $lock->release();
+    }
+});
+
 it('refuses the right password while the account is throttled', function () {
     $user = User::factory()->create(['username' => 'victim', 'password' => 'correct-horse-battery']);
 
@@ -62,7 +108,8 @@ it('clears the account counter after a successful sign-in', function () {
         ->assertRedirect(route('overview'));
 
     $this->assertAuthenticatedAs($user);
-    expect(RateLimiter::attempts('login:victim|127.0.0.1'))->toBe(0);
+    expect(RateLimiter::attempts('login:victim|127.0.0.1'))->toBe(0)
+        ->and(RateLimiter::attempts('web-password:id:'.$user->id))->toBe(0);
 });
 
 // --- Per-address limit (the spraying defence) ------------------------------
