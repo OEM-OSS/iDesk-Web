@@ -26,23 +26,24 @@ final class DeviceIntroductionLimit
                 $now = now()->timestamp;
                 $window = Cache::get($key);
                 if (! $window || $window['expires'] <= $now) {
-                    $window = ['expires' => $now + self::WINDOW, 'ids' => [], 'pending' => [], 'blocked' => false];
+                    $window = ['expires' => $now + self::WINDOW, 'ids' => [], 'pending' => []];
                 }
-                if ($window['blocked']) {
+
+                // Refuse only the new reservation. An earlier heartbeat can
+                // still be followed by sysinfo after another ID hits a limit.
+                if (! isset($window['ids'][$device]) && count($window['ids']) >= self::MAX_UNKNOWN) {
+                    return false;
+                }
+                if ($reservePending && ! isset($window['pending'][$device]) && count($window['pending']) >= self::MAX_PENDING) {
                     return false;
                 }
 
-                if ((! isset($window['ids'][$device]) && count($window['ids']) >= self::MAX_UNKNOWN)
-                    || (! isset($window['pending'][$device]) && count($window['pending']) >= self::MAX_PENDING)) {
-                    $window['blocked'] = true;
-                } else {
-                    $window['ids'][$device] = true;
-                    if ($reservePending) {
-                        $window['pending'][$device] = true;
-                    }
+                $window['ids'][$device] = true;
+                if ($reservePending) {
+                    $window['pending'][$device] = true;
                 }
 
-                return Cache::put($key, $window, $window['expires'] - $now) && ! $window['blocked'];
+                return Cache::put($key, $window, $window['expires'] - $now);
             });
         } catch (LockTimeoutException) {
             return false;
