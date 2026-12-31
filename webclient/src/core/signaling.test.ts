@@ -40,6 +40,7 @@ describe('parseRendezvous', () => {
         relay_response: {
           socket_addr: new Uint8Array(),
           uuid: 'uuid-1',
+          relay_ticket: 'irt1.payload.sig',
           relay_uid: 'cee7621d-a32a-48c5-9614-ca21af0679ba',
           webrtc_sdp_answer: '',
           relay_server: 'relay.example.com:21117',
@@ -57,6 +58,7 @@ describe('parseRendezvous', () => {
       kind: 'relayResponse',
       uuid: 'uuid-1',
       relayServer: 'relay.example.com:21117',
+      relayTicket: 'irt1.payload.sig',
       relayUid: 'cee7621d-a32a-48c5-9614-ca21af0679ba',
       pk,
       webrtcAnswer: '',
@@ -70,6 +72,7 @@ describe('parseRendezvous', () => {
         relay_response: {
           socket_addr: new Uint8Array(),
           uuid: 'uuid-2',
+          relay_ticket: '',
           relay_uid: '',
           webrtc_sdp_answer: '',
           relay_server: '',
@@ -86,6 +89,7 @@ describe('parseRendezvous', () => {
     expect(parsed.kind).toBe('relayResponse');
     if (parsed.kind !== 'relayResponse') return;
     expect(parsed.uuid).toBe('uuid-2');
+    expect(parsed.relayTicket).toBeUndefined();
     expect(parsed.pk).toBeUndefined();
   });
 

@@ -78,12 +78,13 @@ class FakePeer {
   }
 }
 
-function relayResponseFrame(peer: FakePeer, opts?: { signedId?: string; signSk?: Uint8Array; omitPk?: boolean }): Uint8Array {
+function relayResponseFrame(peer: FakePeer, opts?: { signedId?: string; signSk?: Uint8Array; omitPk?: boolean; relayTicket?: string }): Uint8Array {
   return RendezvousMessage.encode({
     union: {
       $case: 'relay_response',
       relay_response: RelayResponse.fromPartial({
         uuid: UUID,
+        relay_ticket: opts?.relayTicket ?? '',
         relay_server: RELAY_SERVER,
         union: opts?.omitPk
           ? undefined
@@ -307,6 +308,26 @@ describe('rendezvous phase', () => {
     if (rr.union?.$case !== 'request_relay') return;
     expect(rr.union.request_relay.uuid).toBe(UUID);
     expect(rr.union.request_relay.id).toBe(PEER_ID);
+  });
+
+  it('forwards only the first accepted relay ticket alongside its UUID', () => {
+    const h = makeHarness();
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer, { relayTicket: 'irt1.first.sig' }));
+    h.session.onSignalingBytes(relayResponseFrame(h.peer, { relayTicket: 'irt1.second.sig' }));
+    h.session.relayOpened();
+    const relay = RendezvousMessage.decode(h.nextRelay()).union;
+    if (relay?.$case !== 'request_relay') throw new Error('wrong relay frame');
+    expect(relay.request_relay).toMatchObject({ uuid: UUID, relay_ticket: 'irt1.first.sig', token: '' });
+    expect(h.openRelayCalls).toEqual([RELAY_SERVER]);
+  });
+
+  it('never downgrades an oversized ticket to an anonymous relay request', () => {
+    const h = makeHarness();
+    h.session.start();
+    h.session.onSignalingBytes(relayResponseFrame(h.peer, { relayTicket: 'a'.repeat(513) }));
+    expect(h.openRelayCalls).toEqual([]);
+    expect(h.session.currentState).toBe('error');
   });
 
   it('fails on a RelayResponse without pk', () => {

@@ -122,7 +122,8 @@ class ImportLejianwen extends Command
 
         // delete() instead of truncate() so --wipe stays inside the
         // transaction (and rolls back under --dry-run).
-        Device::withTrashed()->forceDelete();
+        // Bulk deletes bypass the credential revocation hook on each device.
+        Device::withTrashed()->eachById(fn (Device $device) => $device->forceDelete());
 
         foreach ([
             AddressBookEntry::class, Tag::class, AddressBookRule::class,

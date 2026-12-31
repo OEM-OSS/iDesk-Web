@@ -169,8 +169,20 @@ class DeviceDetail extends Component
         };
 
         if ($this->releaseOk) {
+            $device->rotateRegistrationCredential();
             ConsoleAudit::record('device.release-id', 'Released ID '.$device->rustdesk_id.' on the ID server', 'device', $device->rustdesk_id);
         }
+    }
+
+    public function rotateRegistrationCredential(): void
+    {
+        $this->authorizeConsole('device', 'rw');
+        abort_unless(auth()->user()?->is_admin, 403);
+        $device = $this->visibleDevices()->findOrFail($this->deviceId);
+        $device->rotateRegistrationCredential();
+        ConsoleAudit::record('device.rotate-credential', 'Rotated device registration credential', 'device', $device->rustdesk_id);
+        $this->releaseOk = true;
+        $this->releaseResult = __('devices.credential_rotated');
     }
 
     /** Header "Edit": the list's editor, for this device only. */

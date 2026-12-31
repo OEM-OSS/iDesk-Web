@@ -86,6 +86,7 @@ export interface PunchHole {
   control_permissions?: ControlPermissions | undefined;
   controlled_context?: ControlledContext | undefined;
   webrtc_sdp_offer: string;
+  relay_ticket: string;
 }
 
 export interface TestNatRequest {
@@ -115,6 +116,7 @@ export interface RegisterPk {
   pk: Uint8Array;
   old_id: string;
   no_register_device: boolean;
+  device_ticket: string;
 }
 
 export interface RegisterPkResponse {
@@ -173,6 +175,7 @@ export interface RequestRelay {
   controlled_context?: ControlledContext | undefined;
   switch_code: string;
   relay_hints: Uint8Array;
+  relay_ticket: string;
 }
 
 export interface RelayResponse {
@@ -187,6 +190,7 @@ export interface RelayResponse {
   upnp_port: number;
   webrtc_sdp_answer: string;
   relay_uid: string;
+  relay_ticket: string;
 }
 
 /**
@@ -217,6 +221,7 @@ export interface FetchLocalAddr {
   socket_addr_v6: Uint8Array;
   control_permissions?: ControlPermissions | undefined;
   controlled_context?: ControlledContext | undefined;
+  relay_ticket: string;
 }
 
 export interface LocalAddr {
@@ -241,6 +246,7 @@ export interface PeerDiscovery {
 export interface OnlineRequest {
   id: string;
   peers: string[];
+  device_ticket: string;
 }
 
 export interface OnlineResponse {
@@ -732,6 +738,7 @@ function createBasePunchHole(): PunchHole {
     control_permissions: undefined,
     controlled_context: undefined,
     webrtc_sdp_offer: "",
+    relay_ticket: "",
   };
 }
 
@@ -766,6 +773,9 @@ export const PunchHole: MessageFns<PunchHole> = {
     }
     if (message.webrtc_sdp_offer !== "") {
       writer.uint32(82).string(message.webrtc_sdp_offer);
+    }
+    if (message.relay_ticket !== "") {
+      writer.uint32(810).string(message.relay_ticket);
     }
     return writer;
   },
@@ -857,6 +867,14 @@ export const PunchHole: MessageFns<PunchHole> = {
           message.webrtc_sdp_offer = reader.string();
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.relay_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -885,6 +903,7 @@ export const PunchHole: MessageFns<PunchHole> = {
       ? ControlledContext.fromPartial(object.controlled_context)
       : undefined;
     message.webrtc_sdp_offer = object.webrtc_sdp_offer ?? "";
+    message.relay_ticket = object.relay_ticket ?? "";
     return message;
   },
 };
@@ -1120,7 +1139,7 @@ export const PunchHoleSent: MessageFns<PunchHoleSent> = {
 };
 
 function createBaseRegisterPk(): RegisterPk {
-  return { id: "", uuid: new Uint8Array(0), pk: new Uint8Array(0), old_id: "", no_register_device: false };
+  return { id: "", uuid: new Uint8Array(0), pk: new Uint8Array(0), old_id: "", no_register_device: false, device_ticket: "" };
 }
 
 export const RegisterPk: MessageFns<RegisterPk> = {
@@ -1139,6 +1158,9 @@ export const RegisterPk: MessageFns<RegisterPk> = {
     }
     if (message.no_register_device !== false) {
       writer.uint32(40).bool(message.no_register_device);
+    }
+    if (message.device_ticket !== "") {
+      writer.uint32(810).string(message.device_ticket);
     }
     return writer;
   },
@@ -1190,6 +1212,14 @@ export const RegisterPk: MessageFns<RegisterPk> = {
           message.no_register_device = reader.bool();
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.device_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1209,6 +1239,7 @@ export const RegisterPk: MessageFns<RegisterPk> = {
     message.pk = object.pk ?? new Uint8Array(0);
     message.old_id = object.old_id ?? "";
     message.no_register_device = object.no_register_device ?? false;
+    message.device_ticket = object.device_ticket ?? "";
     return message;
   },
 };
@@ -1559,6 +1590,7 @@ function createBaseRequestRelay(): RequestRelay {
     controlled_context: undefined,
     switch_code: "",
     relay_hints: new Uint8Array(0),
+    relay_ticket: "",
   };
 }
 
@@ -1599,6 +1631,9 @@ export const RequestRelay: MessageFns<RequestRelay> = {
     }
     if (message.relay_hints.length !== 0) {
       writer.uint32(802).bytes(message.relay_hints);
+    }
+    if (message.relay_ticket !== "") {
+      writer.uint32(810).string(message.relay_ticket);
     }
     return writer;
   },
@@ -1706,6 +1741,14 @@ export const RequestRelay: MessageFns<RequestRelay> = {
           message.relay_hints = reader.bytes();
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.relay_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1736,6 +1779,7 @@ export const RequestRelay: MessageFns<RequestRelay> = {
       : undefined;
     message.switch_code = object.switch_code ?? "";
     message.relay_hints = object.relay_hints ?? new Uint8Array(0);
+    message.relay_ticket = object.relay_ticket ?? "";
     return message;
   },
 };
@@ -1753,6 +1797,7 @@ function createBaseRelayResponse(): RelayResponse {
     upnp_port: 0,
     webrtc_sdp_answer: "",
     relay_uid: "",
+    relay_ticket: "",
   };
 }
 
@@ -1795,6 +1840,9 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     }
     if (message.relay_uid !== "") {
       writer.uint32(802).string(message.relay_uid);
+    }
+    if (message.relay_ticket !== "") {
+      writer.uint32(810).string(message.relay_ticket);
     }
     return writer;
   },
@@ -1902,6 +1950,14 @@ export const RelayResponse: MessageFns<RelayResponse> = {
           message.relay_uid = reader.string();
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.relay_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1940,6 +1996,7 @@ export const RelayResponse: MessageFns<RelayResponse> = {
     message.upnp_port = object.upnp_port ?? 0;
     message.webrtc_sdp_answer = object.webrtc_sdp_answer ?? "";
     message.relay_uid = object.relay_uid ?? "";
+    message.relay_ticket = object.relay_ticket ?? "";
     return message;
   },
 };
@@ -2079,6 +2136,7 @@ function createBaseFetchLocalAddr(): FetchLocalAddr {
     socket_addr_v6: new Uint8Array(0),
     control_permissions: undefined,
     controlled_context: undefined,
+    relay_ticket: "",
   };
 }
 
@@ -2098,6 +2156,9 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     }
     if (message.controlled_context !== undefined) {
       ControlledContext.encode(message.controlled_context, writer.uint32(42).fork()).join();
+    }
+    if (message.relay_ticket !== "") {
+      writer.uint32(810).string(message.relay_ticket);
     }
     return writer;
   },
@@ -2149,6 +2210,14 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
           message.controlled_context = ControlledContext.decode(reader, reader.uint32());
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.relay_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2172,6 +2241,7 @@ export const FetchLocalAddr: MessageFns<FetchLocalAddr> = {
     message.controlled_context = (object.controlled_context !== undefined && object.controlled_context !== null)
       ? ControlledContext.fromPartial(object.controlled_context)
       : undefined;
+    message.relay_ticket = object.relay_ticket ?? "";
     return message;
   },
 };
@@ -2408,7 +2478,7 @@ export const PeerDiscovery: MessageFns<PeerDiscovery> = {
 };
 
 function createBaseOnlineRequest(): OnlineRequest {
-  return { id: "", peers: [] };
+  return { id: "", peers: [], device_ticket: "" };
 }
 
 export const OnlineRequest: MessageFns<OnlineRequest> = {
@@ -2418,6 +2488,9 @@ export const OnlineRequest: MessageFns<OnlineRequest> = {
     }
     for (const v of message.peers) {
       writer.uint32(18).string(v!);
+    }
+    if (message.device_ticket !== "") {
+      writer.uint32(810).string(message.device_ticket);
     }
     return writer;
   },
@@ -2445,6 +2518,14 @@ export const OnlineRequest: MessageFns<OnlineRequest> = {
           message.peers.push(reader.string());
           continue;
         }
+        case 101: {
+          if (tag !== 810) {
+            break;
+          }
+
+          message.device_ticket = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2461,6 +2542,7 @@ export const OnlineRequest: MessageFns<OnlineRequest> = {
     const message = createBaseOnlineRequest();
     message.id = object.id ?? "";
     message.peers = object.peers?.map((e) => e) || [];
+    message.device_ticket = object.device_ticket ?? "";
     return message;
   },
 };

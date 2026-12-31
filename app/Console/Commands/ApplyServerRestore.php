@@ -8,7 +8,7 @@ use Illuminate\Console\Command;
 
 class ApplyServerRestore extends Command
 {
-    protected $signature = 'idesk:apply-server-restore {--print-policy-mode} {--check-peer-restore}';
+    protected $signature = 'idesk:apply-server-restore {--print-policy-mode} {--print-startup-modes} {--check-peer-restore}';
 
     protected $description = 'Apply a committed restore before starting the stopped ID and relay servers';
 
@@ -27,7 +27,9 @@ class ApplyServerRestore extends Command
         }
 
         ServerRestore::adopt();
-        if ($this->option('print-policy-mode')) {
+        if ($this->option('print-startup-modes')) {
+            $this->line(ServerLink::mode().':'.ServerLink::registerAuthMode());
+        } elseif ($this->option('print-policy-mode')) {
             $this->line(ServerLink::mode());
         }
 

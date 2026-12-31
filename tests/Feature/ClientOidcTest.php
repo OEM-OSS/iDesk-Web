@@ -235,6 +235,7 @@ it('retires the unclaimed client credential when SSO is disabled before polling'
 });
 
 it('completes the flow and returns a usable AuthBody', function () {
+    config(['idesk.server_secret' => 'test-only-device-ticket']);
     configureOidc();
     fakeProvider();
 
@@ -254,7 +255,8 @@ it('completes the flow and returns a usable AuthBody', function () {
         ->and($pending->toArray())->not->toHaveKey('access_token');
 
     $response = $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=123456789&uuid=bWFjaGluZQ==')
-        ->assertOk();
+        ->assertOk()->assertJsonStructure(['device_ticket', 'device_ticket_exp']);
+    expect($response->json('device_ticket'))->toStartWith('idt1.');
 
     // `type` must be access_token or the client discards the token, and
     // `user.info` must exist or Rust deserialization fails and it hangs.

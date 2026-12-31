@@ -362,6 +362,7 @@ it('wipes target tables first with --wipe', function () {
         'is_active' => true,
     ]);
     Device::create(['rustdesk_id' => '999999999', 'uuid' => 'stale-uuid']);
+    Device::create(['rustdesk_id' => '111111111', 'uuid' => 'previous-uuid']);
 
     $db = makeLejianwenDb();
 
@@ -369,6 +370,7 @@ it('wipes target tables first with --wipe', function () {
 
     expect(User::where('username', 'stale')->exists())->toBeFalse()
         ->and(Device::where('rustdesk_id', '999999999')->exists())->toBeFalse()
+        ->and(Device::where('rustdesk_id', '111111111')->sole()->credential_rev)->toBe(2)
         ->and(User::count())->toBe(2)
         ->and(Device::count())->toBe(3);
 });

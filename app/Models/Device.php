@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\DeviceTicket;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,7 +10,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Device extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes {
+        performDeleteOnModel as private deleteDeviceRow;
+    }
 
     /** Approval states for the deployment gate (PLAN B3). */
     public const STATUS_ACTIVE = 'active';
@@ -63,6 +66,7 @@ class Device extends Model
     protected function casts(): array
     {
         return [
+            'credential_rev' => 'integer',
             'last_online_at' => 'datetime',
             'can_initiate' => 'boolean',
             'lan_ip_seen_at' => 'datetime',
@@ -81,6 +85,10 @@ class Device extends Model
      */
     protected static function booted(): void
     {
+        static::creating(function (Device $device) {
+            $device->credential_rev = max(1, DeviceTicket::retainedRevision((string) $device->rustdesk_id));
+        });
+
         static::created(function (Device $device) {
             Strategy::syncResolvedFor($device);
             AddressBookEntry::registerDevice($device);
@@ -90,22 +98,48 @@ class Device extends Model
             $previous = (string) $device->getOriginal('uuid');
             $rotated = $device->wasChanged('uuid') && $previous !== ''
                 && ! \App\Support\DeviceUuid::matches($previous, (string) $device->uuid);
-            if ($rotated) {
+            if ($rotated || $device->wasChanged('rustdesk_id')) {
                 $device->getConnection()->transaction(function () use ($device) {
+                    $renamed = $device->wasChanged('rustdesk_id');
+                    $device->rotateRegistrationCredential($renamed ? DeviceTicket::retainedRevision($device->rustdesk_id) : 1);
+                    if ($renamed) {
+                        DeviceTicket::retire((string) $device->getOriginal('rustdesk_id'), $device->credential_rev);
+                    }
                     $now = now();
                     $shares = DeviceShare::where('device_id', $device->id);
                     (clone $shares)->whereNull('revoked_at')->update(['revoked_at' => $now]);
                     DeviceShareSession::whereIn('device_share_id', $shares->select('id'))
                         ->whereNull('ended_at')->update(['ended_at' => $now]);
                 });
-            }
-            if ($device->wasChanged('rustdesk_id') || $rotated) {
                 AddressBookEntry::where('device_id', $device->id)->update(['device_id' => null, 'device_linked' => true]);
                 AddressBookEntry::registerDevice($device);
             }
             if ($device->wasChanged(['user_id', 'device_group_id'])) {
                 Strategy::syncResolvedFor($device);
             }
+        });
+    }
+
+    public function rotateRegistrationCredential(int $minimum = 1): void
+    {
+        $row = static::withTrashed()->whereKey($this->getKey());
+        $row->increment('credential_rev');
+        if ($minimum > 1) {
+            (clone $row)->where('credential_rev', '<', $minimum)->update(['credential_rev' => $minimum]);
+        }
+        $this->credential_rev = (int) $row->value('credential_rev');
+        $this->syncOriginalAttribute('credential_rev');
+    }
+
+    /** Keep the revocation and the recycle / purge operation indivisible. */
+    protected function performDeleteOnModel()
+    {
+        $this->getConnection()->transaction(function () {
+            $this->rotateRegistrationCredential();
+            if ($this->isForceDeleting()) {
+                DeviceTicket::retire($this->rustdesk_id, $this->credential_rev);
+            }
+            $this->deleteDeviceRow();
         });
     }
 

@@ -10,7 +10,14 @@ use Illuminate\Validation\ValidationException;
 
 class RelayNodeManager
 {
+    public const TICKET_MODES = ['optional', 'required'];
+
     public function __construct(private RelayPool $pool) {}
+
+    public static function ticketMode(): string
+    {
+        return Setting::get('relay_ticket_mode') === 'required' ? 'required' : 'optional';
+    }
 
     public static function fingerprint(): ?string
     {
@@ -29,6 +36,7 @@ class RelayNodeManager
             'schema' => 1, 'node_uid' => $node->node_uid, 'name' => $node->name,
             'enabled' => $node->enabled && ! $node->draining, 'config_version' => $node->config_version,
             'public_key' => Setting::server('public_key'), 'relay_group' => $node->relay_group,
+            'relay_ticket_mode' => self::ticketMode(),
             'advertise' => [
                 'host' => $node->advertise_host, 'port' => $node->advertise_port,
                 'ws_url' => $node->ws_url ?: null,

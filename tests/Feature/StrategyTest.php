@@ -341,6 +341,21 @@ it('leaves the heartbeat response untouched for a device with no strategy', func
     expect(beat($bare)->json())->toBe(['sysinfo' => 1]);
 });
 
+it('preserves the exact strategy body and acknowledgement while renewing tickets', function () {
+    $policy = strat();
+    $device = dev();
+    Strategy::assignTo(Strategy::LEVEL_DEVICE, $device->id, $policy->id);
+    config(['idesk.server_secret' => '']);
+    $baseline = beat($device)->assertOk();
+    config(['idesk.server_secret' => 'test-only-device-ticket']);
+    $ticket = beat($device)->assertOk()->assertJsonStructure(['device_ticket', 'device_ticket_exp']);
+    expect($ticket->getContent())->toStartWith(substr($baseline->getContent(), 0, -1).',"device_ticket":');
+    $this->postJson('/api/heartbeat', [
+        'id' => $device->rustdesk_id, 'uuid' => $device->uuid,
+        'modified_at' => $baseline->json('modified_at'), 'dt_exp' => $ticket->json('device_ticket_exp'),
+    ])->assertOk()->assertContent('{}');
+});
+
 it('embeds the resolved strategy with a version token, as a map of strings', function () {
     $policy = strat(['options' => ['enable-file-transfer' => 'N', 'enable-audio' => 'N']]);
     $device = dev();

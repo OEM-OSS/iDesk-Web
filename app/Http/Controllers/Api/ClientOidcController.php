@@ -8,6 +8,7 @@ use App\Models\ClientToken;
 use App\Models\LoginLog;
 use App\Models\OidcAuthRequest;
 use App\Services\DeviceEnrollment;
+use App\Services\DeviceTicket;
 use App\Services\OidcException;
 use App\Services\OidcService;
 use App\Services\OidcUserResolver;
@@ -180,6 +181,7 @@ class ClientOidcController extends Controller
             'tfa_type' => '',
             'secret' => '',
             'user' => $this->userPayload($user),
+            ...DeviceTicket::forToken($token),
         ]);
     }
 

@@ -53,6 +53,16 @@ it('reads the active approval mode at server startup', function () {
     }
 });
 
+it('loads registration independently of connection approval before the first policy pull', function () {
+    config(['idesk.embedded_server' => false]);
+    Setting::put('server_access_mode', 'open');
+    foreach (['strict', 'approved', 'open'] as $mode) {
+        Setting::put('register_auth_mode', $mode);
+        $this->artisan('idesk:apply-server-restore --print-startup-modes')
+            ->expectsOutput('open:'.$mode)->assertSuccessful();
+    }
+});
+
 it('limits external console detection to the configured database', function () {
     $db = DB::connection();
     if (! in_array($db->getDriverName(), ['mysql', 'mariadb'], true)) {

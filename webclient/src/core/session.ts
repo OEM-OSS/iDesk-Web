@@ -207,6 +207,7 @@ export class Session {
   private cipher: Encryptor | undefined;
   private peerEdPk: Uint8Array | undefined;
   private uuid = '';
+  private relayTicket = '';
   private decoding: SupportedDecoding = baselineDecoding();
   private loginSent = false;
   private hashHandled = false;
@@ -320,7 +321,12 @@ export class Session {
           return;
         }
         this.selectedUid = selected?.uid;
+        if (parsed.relayTicket && !/^[A-Za-z0-9._-]{1,512}$/.test(parsed.relayTicket)) {
+          this.fail(tl('error_malformed_rendezvous'));
+          return;
+        }
         this.uuid = parsed.uuid;
+        this.relayTicket = parsed.relayTicket ?? '';
         this.applyAnswer(parsed.webrtcAnswer);
         this.setState('relay');
         this.sinks.openRelay(parsed.relayServer, selected?.ws_url);
@@ -355,9 +361,11 @@ export class Session {
         licenceKey: this.config.serverKeyB64,
         peerId: this.config.peerId,
         uuid: this.uuid,
+        relayTicket: this.relayTicket,
         connType: this.connType,
       }),
     );
+    this.relayTicket = '';
     this.setState('handshake');
   }
 
@@ -679,6 +687,7 @@ export class Session {
     this.endRace(true);
     this.transport = 'webrtc';
     this.webRtcKind = kind;
+    this.relayTicket = '';
     this.setState('handshake');
     // The device speaks first: its SignedId arrives on the channel.
     const held = this.heldRtcFrame;

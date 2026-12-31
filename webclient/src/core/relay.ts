@@ -26,6 +26,7 @@ export function buildRequestRelay(o: {
   licenceKey: string;
   peerId: string;
   uuid: string;
+  relayTicket?: string;
   connType?: ConnType;
 }): Uint8Array {
   return RendezvousMessage.encode({
@@ -35,6 +36,7 @@ export function buildRequestRelay(o: {
         licence_key: o.licenceKey,
         id: o.peerId,
         uuid: o.uuid,
+        relay_ticket: o.relayTicket ?? '',
         conn_type: o.connType ?? ConnType.DEFAULT_CONN,
       }),
     },

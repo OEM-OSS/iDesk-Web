@@ -69,6 +69,7 @@ message PunchHole {
   ControlPermissions control_permissions = 8;
   ControlledContext controlled_context = 9;
   string webrtc_sdp_offer = 10;
+  string relay_ticket = 101;
 }
 
 message TestNatRequest {
@@ -103,6 +104,7 @@ message RegisterPk {
   bytes pk = 3;
   string old_id = 4;
   bool no_register_device = 5;
+  string device_ticket = 101;
 }
 
 message RegisterPkResponse {
@@ -162,6 +164,7 @@ message RequestRelay {
   ControlPermissions control_permissions = 9;
   ControlledContext controlled_context = 10;
   string switch_code = 11;
+  string relay_ticket = 101;
 }
 
 message RelayResponse {
@@ -179,6 +182,7 @@ message RelayResponse {
   bytes socket_addr_v6 = 10;
   int32 upnp_port = 11;
   string webrtc_sdp_answer = 12;
+  string relay_ticket = 101;
 }
 
 // RustDesk 1.5 WebRTC trickle ICE, relayed by the ID server. To the device it
@@ -203,6 +207,7 @@ message FetchLocalAddr {
   bytes socket_addr_v6 = 3;
   ControlPermissions control_permissions = 4;
   ControlledContext controlled_context = 5;
+  string relay_ticket = 101;
 }
 
 message LocalAddr {
@@ -227,6 +232,7 @@ message PeerDiscovery {
 message OnlineRequest {
   string id = 1;
   repeated string peers = 2;
+  string device_ticket = 101;
 }
 
 message OnlineResponse {

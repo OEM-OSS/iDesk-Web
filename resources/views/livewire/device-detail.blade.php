@@ -39,6 +39,11 @@
                     @if ($canEdit)
                         <button type="button" class="btn btn-sm btn-outline-light" wire:click="editDevice">
                             <i class="ri-pencil-line me-1"></i>{{ __('common.edit') }}</button>
+                        @if (auth()->user()?->is_admin)
+                            <button type="button" class="btn btn-sm btn-outline-light" wire:click="rotateRegistrationCredential"
+                                    wire:confirm="{{ __('devices.rotate_credential_confirm', ['id' => $device->rustdesk_id]) }}">
+                                <i class="ri-key-2-line me-1"></i>{{ __('devices.rotate_credential') }}</button>
+                        @endif
                         @if ($canReleaseId)
                             <button type="button" class="btn btn-sm btn-outline-light" wire:click="releaseId"
                                     wire:confirm="{{ __('devices.release_id_confirm', ['id' => $device->rustdesk_id]) }}"

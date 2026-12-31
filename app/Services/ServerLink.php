@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The console side of the link with iDesk Server (hbbs 1.1.0+), issues
@@ -21,6 +22,8 @@ class ServerLink
     public const MODE_OPEN = 'open';
 
     public const MODE_APPROVED = 'approved';
+
+    public const REGISTER_MODES = ['open', 'approved', 'strict'];
 
     /** The authenticated page refreshes before opening another connection. */
     public const TICKET_TTL_SECONDS = 300;
@@ -66,13 +69,36 @@ class ServerLink
             : self::MODE_OPEN;
     }
 
+    public static function registerAuthMode(): string
+    {
+        $mode = Setting::get('register_auth_mode');
+
+        return in_array($mode, self::REGISTER_MODES, true) ? $mode : self::MODE_OPEN;
+    }
+
+    /** Include recycled IDs and briefly retain a floor when an ID is purged. */
+    private static function minimumRevisions(): object
+    {
+        $revisions = Device::withTrashed()->where('credential_rev', '>', 1)->where('rustdesk_id', '!=', '')
+            ->pluck('credential_rev', 'rustdesk_id')->all();
+        $retired = DB::table('device_ticket_revocations')
+            ->where('expires_at', '>=', now())->where('credential_rev', '>', 1)->where('rustdesk_id', '!=', '')
+            ->pluck('credential_rev', 'rustdesk_id');
+        foreach ($retired as $id => $revision) {
+            $revisions[$id] = max($revisions[$id] ?? 1, (int) $revision);
+        }
+        ksort($revisions, SORT_STRING);
+
+        return (object) $revisions;
+    }
+
     /**
      * What hbbs enforces. Approved means active and not in the recycle bin;
      * pending, recycled and unknown devices are simply absent. Access tokens
      * go out as sha256 hashes, keyed to the device they were issued to, so
      * hbbs can tell which device a signed-in client is.
      *
-     * @return array{mode: string, allow: list<string>, incoming_only: list<string>, tokens: object, ip_match: bool}
+     * @return array{mode: string, register_auth_mode: string, device_min_rev: object, allow: list<string>, incoming_only: list<string>, tokens: object, ip_match: bool}
      */
     public function policy(): array
     {
@@ -116,6 +142,8 @@ class ServerLink
 
         return [
             'mode' => self::mode(),
+            'register_auth_mode' => self::registerAuthMode(),
+            'device_min_rev' => self::minimumRevisions(),
             'allow' => $allow,
             'incoming_only' => $incomingOnly,
             'tokens' => (object) $tokens,
@@ -197,6 +225,7 @@ class ServerLink
         $window = $pull['stale_after'] ?? self::STALE_SECONDS;
         $fresh = $at !== null && Carbon::parse($at)->gt(now()->subSeconds($window));
         $needed = self::mode() === self::MODE_APPROVED
+            || self::registerAuthMode() !== self::MODE_OPEN
             || Device::query()->approved()->where('can_initiate', false)->exists();
         $configured = self::configured();
 

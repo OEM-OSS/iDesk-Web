@@ -53,6 +53,7 @@ it('releases the ID and records it', function () {
         ->assertSee(__('devices.release_id_released', ['id' => '123456789']));
 
     expect($console->sent)->toBe(['release-id 123456789'])
+        ->and($this->device->refresh()->credential_rev)->toBe(2)
         ->and(ConsoleAudit::where('action', 'device.release-id')->count())->toBe(1)
         ->and(Device::find($this->device->id))->not->toBeNull('the console keeps its device record');
 });
@@ -73,7 +74,8 @@ it('reports an unknown ID, an unreachable server and a refusal without auditing'
         ->assertSet('releaseOk', false)
         ->assertSee($withId ? __($key, ['id' => '123456789']) : __($key));
 
-    expect(ConsoleAudit::where('action', 'device.release-id')->count())->toBe(0);
+    expect(ConsoleAudit::where('action', 'device.release-id')->count())->toBe(0)
+        ->and($this->device->refresh()->credential_rev)->toBe(1);
 })->with([
     'not found' => ["NOT_FOUND 123456789\n", 'devices.release_id_not_found', true],
     'unreachable' => [null, 'devices.release_id_unavailable', false],

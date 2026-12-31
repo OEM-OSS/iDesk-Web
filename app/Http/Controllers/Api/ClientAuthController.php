@@ -12,6 +12,7 @@ use App\Models\LoginLog;
 use App\Models\User;
 use App\Services\AppriseNotifications;
 use App\Services\DeviceEnrollment;
+use App\Services\DeviceTicket;
 use App\Services\MailSettings;
 use App\Services\OidcService;
 use App\Support\LoginEmailVerification;
@@ -360,7 +361,7 @@ class ClientAuthController extends Controller
 
             return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
         }
-        [, $plain] = $issued;
+        [$token, $plain] = $issued;
         $this->log($request, $user->username, $user, true);
 
         // AuthBody: access_token, type and user are required by the client.
@@ -370,6 +371,7 @@ class ClientAuthController extends Controller
             'tfa_type' => '',
             'secret' => '',
             'user' => $this->userPayload($user),
+            ...DeviceTicket::forToken($token),
         ]);
     }
 

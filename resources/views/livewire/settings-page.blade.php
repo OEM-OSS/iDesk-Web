@@ -212,6 +212,27 @@
                                     <div class="form-text">{{ __('settings.new_devices_incoming_only_help') }}</div>
                                 </div>
                                 <div class="mb-3">
+                                    <label class="form-label" for="registerAuthMode">{{ __('settings.register_auth_mode') }}</label>
+                                    <select id="registerAuthMode" class="form-select @error('registerAuthMode') is-invalid @enderror"
+                                            wire:model="registerAuthMode" style="max-width: 320px;">
+                                        <option value="open">{{ __('settings.register_open') }}</option>
+                                        <option value="approved">{{ __('settings.approved_devices_only') }}</option>
+                                        <option value="strict">{{ __('settings.register_strict') }}</option>
+                                    </select>
+                                    @error('registerAuthMode') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    <div class="form-text">{{ __('settings.register_auth_help') }}</div>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label" for="relayTicketMode">{{ __('settings.relay_ticket_mode') }}</label>
+                                    <select id="relayTicketMode" class="form-select @error('relayTicketMode') is-invalid @enderror"
+                                            wire:model="relayTicketMode" style="max-width: 320px;">
+                                        <option value="optional">{{ __('settings.relay_ticket_optional') }}</option>
+                                        <option value="required">{{ __('settings.relay_ticket_required') }}</option>
+                                    </select>
+                                    @error('relayTicketMode') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                    <div class="form-text">{{ __('settings.relay_ticket_help') }}</div>
+                                </div>
+                                <div class="mb-3">
                                     <label class="form-label" for="serverAccessMode">{{ __('settings.server_access') }}</label>
                                     <select id="serverAccessMode" class="form-select @error('serverAccessMode') is-invalid @enderror"
                                             wire:model="serverAccessMode" style="max-width: 320px;">

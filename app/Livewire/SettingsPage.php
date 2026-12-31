@@ -19,6 +19,7 @@ use App\Services\DeviceEnrollment;
 use App\Services\MailSettings;
 use App\Services\OidcService;
 use App\Services\RelayLimits;
+use App\Services\RelayNodeManager;
 use App\Services\RelayNodeValidation;
 use App\Services\RelayPool;
 use App\Services\ServerLink;
@@ -105,6 +106,10 @@ class SettingsPage extends Component
 
     /** Who may use the ID server (issue #81): ServerLink::MODE_OPEN or MODE_APPROVED. */
     public string $serverAccessMode = ServerLink::MODE_OPEN;
+
+    public string $registerAuthMode = ServerLink::MODE_OPEN;
+
+    public string $relayTicketMode = 'optional';
 
     public bool $twoFactorRequired = false;
 
@@ -292,6 +297,8 @@ class SettingsPage extends Component
         $this->webClientIceServersSet = trim((string) Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS, '')) !== '';
         $this->defaultDeviceGroupId = DeviceEnrollment::defaultGroup()?->id ?? 0;
         $this->serverAccessMode = ServerLink::mode();
+        $this->registerAuthMode = ServerLink::registerAuthMode();
+        $this->relayTicketMode = RelayNodeManager::ticketMode();
         $this->serverIpMatch = ServerLink::ipMatch();
         $this->twoFactorRequired = Setting::get('two_factor_required', '0') === '1';
         $this->twoFactorRequiredAdmins = Setting::get('two_factor_required_admins', '0') === '1';
@@ -450,7 +457,7 @@ class SettingsPage extends Component
             str_starts_with($root, 'apprise') => 'notifications',
             $root === 'logRetentionDays' || in_array($root, self::RETENTION_FIELDS, true) => 'maintenance',
             in_array($root, ['twoFactorRequired', 'twoFactorRequiredAdmins', 'emailLoginVerification', 'emailTrustedDeviceDays'], true) => 'security',
-            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientPublicStun', 'webClientWebRtcRelayOnly', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
+            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'registerAuthMode', 'relayTicketMode', 'webClientWebRtc', 'webClientPublicStun', 'webClientWebRtcRelayOnly', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
             default => null,
         };
     }
@@ -471,6 +478,8 @@ class SettingsPage extends Component
                 ...($actor->consoleAllows('audit', 'rw') ? self::retentionRules() : []),
                 'defaultDeviceGroupId' => 'required|integer|min:0',
                 'serverAccessMode' => 'required|in:'.ServerLink::MODE_OPEN.','.ServerLink::MODE_APPROVED,
+                'registerAuthMode' => 'required|in:'.implode(',', ServerLink::REGISTER_MODES),
+                'relayTicketMode' => 'required|in:'.implode(',', RelayNodeManager::TICKET_MODES),
                 'relayServers' => 'array',
                 'relayServers.*.address' => 'nullable|string|max:255',
                 'relayServers.*.geo' => 'nullable|string|max:64',
@@ -1000,7 +1009,9 @@ class SettingsPage extends Component
     private function saveServerIdentity(): bool
     {
         return DB::transaction(function () {
-            if (app(RelayPool::class)->lock()) {
+            $pool = app(RelayPool::class);
+            $migrated = $pool->lock() > 0;
+            if ($migrated) {
                 $port = RelayNodeValidation::idPort($this->idServer);
                 if ($port !== RelayNodeValidation::idPort() && RelayNode::where('native_ws_enabled', true)
                     ->whereIn('advertise_port', [$port, $port - 1])->exists()) {
@@ -1010,6 +1021,20 @@ class SettingsPage extends Component
             Setting::put('id_server', $this->idServer);
             if (Setting::bundledServerKey() === '') {
                 Setting::put('public_key', trim($this->publicKey));
+            }
+            if ($this->registerAuthMode !== ServerLink::registerAuthMode()) {
+                Setting::put('register_auth_mode', $this->registerAuthMode);
+                ConsoleAudit::record('settings.register-auth', 'Device registration set to '.$this->registerAuthMode, 'settings', null);
+            }
+            if ($this->relayTicketMode !== RelayNodeManager::ticketMode()) {
+                Setting::put('relay_ticket_mode', $this->relayTicketMode);
+                if ($migrated) {
+                    // A relay must ACK the new mode before it can rejoin the published pool.
+                    RelayNode::query()->whereIn('kind', ['embedded', 'managed'])
+                        ->increment('config_version', 1, ['applied_version' => null]);
+                    $pool->bump();
+                }
+                ConsoleAudit::record('settings.relay-ticket', 'Relay tickets set to '.$this->relayTicketMode, 'settings', null);
             }
 
             return true;

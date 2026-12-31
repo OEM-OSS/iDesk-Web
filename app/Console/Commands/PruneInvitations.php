@@ -52,6 +52,8 @@ class PruneInvitations extends Command
         $clients = PruneLogs::deleteInBatches(DB::table('client_tokens')
             ->where('expires_at', '<', $weekAgo));
 
+        DB::table('device_ticket_revocations')->where('expires_at', '<', $now)->delete();
+
         $shares = PruneLogs::deleteInBatches(DB::table('device_share_sessions')
             ->where('ended_at', '<', $now->subDays(30)));
 

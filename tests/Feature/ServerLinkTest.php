@@ -132,6 +132,29 @@ it('answers 304 while the policy is unchanged', function () {
         ->assertJsonPath('incoming_only', ['100000001']);
 });
 
+it('publishes registration policy and revision floors independently of session permissions', function () {
+    linkOn();
+    $device = linkDevice('123456789', ['can_initiate' => false]);
+    $first = $this->getJson('/api/server/policy', linkHeaders())->assertOk()
+        ->assertJsonPath('register_auth_mode', 'open')->assertSee('"device_min_rev":{}', false);
+    Setting::put('register_auth_mode', 'approved');
+    $approved = $this->getJson('/api/server/policy', linkHeaders() + ['If-None-Match' => $first->headers->get('ETag')])
+        ->assertOk()->assertJsonPath('mode', 'open')->assertJsonPath('register_auth_mode', 'approved')
+        ->assertJsonPath('incoming_only', ['123456789']);
+    $device->rotateRegistrationCredential();
+    $this->getJson('/api/server/policy', linkHeaders() + ['If-None-Match' => $approved->headers->get('ETag')])
+        ->assertOk()->assertSee('"device_min_rev":{"123456789":2}', false)->assertDontSee($device->uuid);
+});
+
+it('rejects unsupported registration and relay settings and returns to the server tab', function () {
+    Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
+        ->set('registerAuthMode', 'required')->set('relayTicketMode', 'strict')
+        ->call('save')->assertHasErrors(['registerAuthMode' => 'in', 'relayTicketMode' => 'in'])
+        ->assertSet('tab', 'server');
+    expect(ServerLink::registerAuthMode())->toBe('open')
+        ->and(Setting::get('relay_ticket_mode'))->toBeNull();
+});
+
 it('records the server identity for settings and diagnostics', function (string $agent) {
     linkOn();
     expect(ServerLink::status()['last_pull_at'])->toBeNull();

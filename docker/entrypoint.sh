@@ -430,11 +430,15 @@ fi
 # Only the committed database row selects a restore batch. Complete the
 # swaps before starting either daemon or caching the advertised public key.
 if [ "$EMBEDDED" = 1 ]; then
-    _mode="$(IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --print-policy-mode --no-interaction)" ||
+    _mode="$(IDESK_AS_ROOT=0 IDESK_RESTORE_AT_BOOT=1 php artisan idesk:apply-server-restore --print-startup-modes --no-interaction)" ||
         idesk_error 'Could not apply the server restore or read the device approval mode. Check the application log.'
+    case "${_mode#*:}" in
+        open|approved|strict) export IDESK_REGISTER_AUTH_BOOT="${_mode#*:}" ;;
+        *) idesk_error 'Unknown registration mode. Check the console database.' ;;
+    esac
     case "$_mode" in
-        approved) export IDESK_POLICY_FAIL_CLOSED=Y ;;
-        open) ;;
+        approved:*) export IDESK_POLICY_FAIL_CLOSED=Y ;;
+        open:*) ;;
         *) idesk_error 'Unknown device approval mode. Check the console database.' ;;
     esac
     IDESK_PUBLIC_KEY="$(tr -d ' \r\n' < "$RD_DIR/id_ed25519.pub")"

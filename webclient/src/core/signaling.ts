@@ -39,7 +39,7 @@ export function buildPunchHoleRequest(o: {
 export type RendezvousFailure = 'ID_NOT_EXIST' | 'OFFLINE' | 'LICENSE_MISMATCH' | 'LICENSE_OVERUSE' | 'OTHER';
 
 export type RendezvousParsed =
-  | { kind: 'relayResponse'; uuid: string; relayServer: string; relayUid?: string; pk?: Uint8Array; webrtcAnswer: string }
+  | { kind: 'relayResponse'; uuid: string; relayServer: string; relayUid?: string; relayTicket?: string; pk?: Uint8Array; webrtcAnswer: string }
   | { kind: 'iceCandidate'; sessionKey: string; candidate: string }
   | { kind: 'punchHoleResponse'; failure?: RendezvousFailure; message?: string }
   | { kind: 'onlineResponse'; states: Uint8Array }
@@ -69,6 +69,7 @@ export function parseRendezvous(bytes: Uint8Array): RendezvousParsed {
         kind: 'relayResponse',
         uuid: rr.uuid,
         relayServer: rr.relay_server,
+        ...(rr.relay_ticket ? { relayTicket: rr.relay_ticket } : {}),
         ...(rr.relay_uid ? { relayUid: rr.relay_uid } : {}),
         pk: rr.union?.$case === 'pk' ? rr.union.pk : undefined,
         webrtcAnswer: rr.webrtc_sdp_answer,

@@ -9,6 +9,7 @@ use App\Models\Device;
 use App\Models\Strategy;
 use App\Services\AppriseNotifications;
 use App\Services\DeviceEnrollment;
+use App\Services\DeviceTicket;
 use App\Support\DeviceId;
 use App\Support\DeviceIntroductionLimit;
 use App\Support\DeviceUuid;
@@ -98,7 +99,12 @@ class SyncController extends Controller
             $response['strategy'] = $delivery['strategy'];
         }
 
-        return response()->json((object) $response);
+        // Case-insensitive database collations can resolve another spelling of the ID.
+        $ticket = $device->rustdesk_id === $id
+            ? DeviceTicket::issue($device, $uuid, $request->input('dt_exp'))
+            : [];
+
+        return response()->json((object) ($response + $ticket));
     }
 
     /**
