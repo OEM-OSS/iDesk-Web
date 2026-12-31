@@ -462,6 +462,7 @@ message FileTransferError {
   int32 id = 1;
   string error = 2;
   sint32 file_num = 3;
+  bool skipped = 4;
 }
 
 message FileTransferSendRequest {
@@ -475,6 +476,7 @@ message FileTransferSendRequest {
     Printer = 1;
   }
   FileType file_type = 5;
+  bool skip_unreadable = 6;
 }
 
 message FileTransferSendConfirmRequest {

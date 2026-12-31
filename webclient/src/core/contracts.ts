@@ -81,7 +81,7 @@ export type SessionEvent =                       // worker -> main
   | { t:'ftDir'; dir:FtDirectory }
   | { t:'ftBlock'; id:number; fileNum:number; data:Uint8Array; blkId:number }
   | { t:'ftDone'; id:number; fileNum:number }
-  | { t:'ftError'; id:number; fileNum:number; error:string; source?:'local-decompression' }
+  | { t:'ftError'; id:number; fileNum:number; error:string; skipped?:boolean; source?:'local-decompression' }
   | { t:'ftDigest'; id:number; fileNum:number; lastModifiedSec:number; fileSize:number; isUpload:boolean; isIdentical:boolean; transferredSize:number; isResume:boolean }
   | { t:'ftSendConfirm'; id:number; fileNum:number; skip:boolean; offsetBytes:number } // peer confirmed our upload file (offset_blk is BYTES)
   | { t:'ftSent'; id:number; fileNum:number; buffered:number };                       // ack for an uploaded ftBlock (buffered = ws bytes queued)
@@ -127,7 +127,7 @@ export type UiCommand =                           // main -> worker
   // file transfer connections only (no canvas; connect with config.connType='fileTransfer'):
   | { c:'connectFile'; config:SessionConfig }
   | { c:'ftReadDir'; path:string; includeHidden:boolean }
-  | { c:'ftSend'; id:number; path:string; includeHidden:boolean; fileNum:number }   // ask peer to send (download)
+  | { c:'ftSend'; id:number; path:string; includeHidden:boolean; fileNum:number; skipUnreadable?:boolean }   // ask peer to send (download)
   | { c:'ftReceive'; id:number; path:string; files:{ name:string; size:number; modifiedSec:number }[]; totalSize:number; fileNum:number } // announce upload
   | { c:'ftDigest'; id:number; fileNum:number; fileSize:number; lastModifiedSec:number } // upload: announce source file, wait for confirm
   | { c:'ftBlock'; id:number; fileNum:number; data:Uint8Array; blkId:number }       // upload payload chunk (empty data = EOF marker)

@@ -87,6 +87,7 @@ type Job = {
   doneBytes: number;
   skippedBytes: number;
   skippedCount: number;
+  unreadable?: string[];
   resumedBytes?: number;
   fileCount: number;
   currentFile: string;
@@ -112,7 +113,6 @@ type Job = {
   writeChain?: Promise<void>;
   // upload state
   files?: UploadFile[];
-  unreadable?: string[];
   activeFileNum?: number;
   confirmWaiter?: (r: { skip: boolean; offsetBytes: number } | 'cancelled') => void;
   sentWaiter?: (buffered: number) => void;
@@ -670,7 +670,8 @@ export class FilePanel {
         break;
       case 'ftError': {
         if (ev.source !== 'local-decompression') {
-          this.onFtError(ev.id, ev.fileNum, ev.error);
+          if (ev.skipped === true) this.onUnreadable(ev.id, ev.fileNum);
+          else this.onFtError(ev.id, ev.fileNum, ev.error);
           break;
         }
         const job = this.jobById(ev.id);
@@ -1099,7 +1100,8 @@ export class FilePanel {
         c: 'ftSend',
         id,
         path: joinRemote(ctx.path, entry.name, ctx.sep),
-        includeHidden: this.showHidden,
+        includeHidden: job.directory || this.showHidden,
+        skipUnreadable: !!job.directory,
         fileNum: 0,
       });
       this.log(tl('receiving_file', { name: entry.name }));
@@ -1228,12 +1230,28 @@ export class FilePanel {
     }
   }
 
-  private skipDownload(job: Job, file: FtEntry, fileNum: number): void {
+  private onUnreadable(id: number, fileNum: number): void {
+    const job = this.jobById(id);
+    if (!job || this.jobStopped(job)) return;
+    if (job.kind !== 'download' || !job.directory) {
+      this.failTransfer(job, fileNum, tl('invalid_file_list'));
+      return;
+    }
+    this.queueDownload(job, async () => {
+      const file = this.expectedFile(job, fileNum);
+      if (job.curFileNum !== -1 || job.writable) throw new Error(tl('invalid_file_list'));
+      job.localTarget = undefined;
+      (job.unreadable ??= []).push(file.name);
+      this.skipDownload(job, file, fileNum, true);
+    });
+  }
+
+  private skipDownload(job: Job, file: FtEntry, fileNum: number, unreadable = false): void {
     job.skippedBytes = (job.skippedBytes ?? 0) + file.size;
     job.skippedCount = (job.skippedCount ?? 0) + 1;
     job.nextFile = fileNum + 1;
     job.curFileNum = -1;
-    this.log(tl('skipped_exists', { name: file.name }));
+    this.log(unreadable ? tl('skipping_unreadable', { name: file.name }) : tl('skipped_exists', { name: file.name }));
   }
 
   private expectedFile(job: Job, num: number): FtEntry {
@@ -1402,7 +1420,7 @@ export class FilePanel {
           || job.doneBytes + (job.skippedBytes ?? 0) !== job.totalSize) {
           throw new Error(tl('incomplete_download'));
         }
-        job.status = 'done';
+        job.status = job.unreadable?.length ? 'partial' : 'done';
         job.targets = undefined;
         if (job.skippedCount) {
           this.log(this.completionText(job));
@@ -1458,7 +1476,8 @@ export class FilePanel {
     const job = this.jobById(id);
     if (!job || this.jobStopped(job)) return;
     // "skipped" for a single-file job is the peer acknowledging our skip.
-    if (/^skipped$/i.test(error) && job.kind === 'download' && job.fileCount === 1 && job.skippedCount === 1) {
+    if (/^skipped$/i.test(error) && job.kind === 'download' && !job.unreadable?.length
+      && job.fileCount === 1 && job.skippedCount === 1) {
       this.onFtDone(id, fileNum);
       return;
     }
@@ -1808,7 +1827,7 @@ export class FilePanel {
       const unreadable = job.unreadable?.length;
       return unreadable ? tl('upload_with_unreadable', { summary, count: unreadable }) : summary;
     }
-    if (job.unreadable?.length) return tl('upload_partial', { count: job.unreadable.length });
+    if (job.unreadable?.length) return tl('upload_partial', { count: job.kind === 'download' ? count : job.unreadable.length });
     return count ? tl('completed_skipped', { size, count, skipped }) : tl('completed_size', { size });
   }
 

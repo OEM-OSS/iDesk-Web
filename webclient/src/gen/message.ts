@@ -499,6 +499,7 @@ export interface FileTransferError {
   id: number;
   error: string;
   file_num: number;
+  skipped: boolean;
 }
 
 export interface FileTransferSendRequest {
@@ -507,6 +508,7 @@ export interface FileTransferSendRequest {
   include_hidden: boolean;
   file_num: number;
   file_type: FileTransferSendRequest_FileType;
+  skip_unreadable: boolean;
 }
 
 export enum FileTransferSendRequest_FileType {
@@ -5126,7 +5128,7 @@ export const FileTransferBlock: MessageFns<FileTransferBlock> = {
 };
 
 function createBaseFileTransferError(): FileTransferError {
-  return { id: 0, error: "", file_num: 0 };
+  return { id: 0, error: "", file_num: 0, skipped: false };
 }
 
 export const FileTransferError: MessageFns<FileTransferError> = {
@@ -5139,6 +5141,9 @@ export const FileTransferError: MessageFns<FileTransferError> = {
     }
     if (message.file_num !== 0) {
       writer.uint32(24).sint32(message.file_num);
+    }
+    if (message.skipped !== false) {
+      writer.uint32(32).bool(message.skipped);
     }
     return writer;
   },
@@ -5174,6 +5179,14 @@ export const FileTransferError: MessageFns<FileTransferError> = {
           message.file_num = reader.sint32();
           continue;
         }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.skipped = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5191,12 +5204,13 @@ export const FileTransferError: MessageFns<FileTransferError> = {
     message.id = object.id ?? 0;
     message.error = object.error ?? "";
     message.file_num = object.file_num ?? 0;
+    message.skipped = object.skipped ?? false;
     return message;
   },
 };
 
 function createBaseFileTransferSendRequest(): FileTransferSendRequest {
-  return { id: 0, path: "", include_hidden: false, file_num: 0, file_type: 0 };
+  return { id: 0, path: "", include_hidden: false, file_num: 0, file_type: 0, skip_unreadable: false };
 }
 
 export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
@@ -5215,6 +5229,9 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
     }
     if (message.file_type !== 0) {
       writer.uint32(40).int32(message.file_type);
+    }
+    if (message.skip_unreadable !== false) {
+      writer.uint32(48).bool(message.skip_unreadable);
     }
     return writer;
   },
@@ -5266,6 +5283,14 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
           message.file_type = reader.int32() as any;
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.skip_unreadable = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5285,6 +5310,7 @@ export const FileTransferSendRequest: MessageFns<FileTransferSendRequest> = {
     message.include_hidden = object.include_hidden ?? false;
     message.file_num = object.file_num ?? 0;
     message.file_type = object.file_type ?? 0;
+    message.skip_unreadable = object.skip_unreadable ?? false;
     return message;
   },
 };

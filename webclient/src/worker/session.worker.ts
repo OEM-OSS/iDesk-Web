@@ -278,6 +278,7 @@ export class WorkerHost {
             include_hidden: cmd.includeHidden,
             file_num: cmd.fileNum,
             file_type: 0,
+            skip_unreadable: cmd.skipUnreadable ?? false,
           },
         });
         return;

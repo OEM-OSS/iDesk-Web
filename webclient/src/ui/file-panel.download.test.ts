@@ -146,12 +146,54 @@ it('does not cancel back when the sender reports the same decompression message'
   list();
   const error = 'failed to decompress block';
   const [failure] = fileResponseToEvents({
-    union: { $case: 'error', error: { id: 1, file_num: 0, error } },
+    union: { $case: 'error', error: { id: 1, file_num: 0, error, skipped: false } },
   }, vi.fn());
   panel.onEvent(failure);
   await job.writeChain;
   expect(job).toMatchObject({ status: 'error', error });
   expect(panel.post).not.toHaveBeenCalled();
+});
+
+it('queues an explicit unreadable entry before the next file and finishes partial without cancelling', async () => {
+  const { panel, job, block, finish, files, stream } = setup('dir', true);
+  panel.onFtDir({ id: 1, entries: [{ name: 'locked', size: 4 }, { name: 'save', size: 2 }] });
+  panel.onEvent({ t: 'ftError', id: 1, fileNum: 0, error: 'skipped', skipped: true });
+  block(2, 1);
+  block(0, 1);
+  await finish();
+  expect(job).toMatchObject({
+    status: 'partial', doneBytes: 2, skippedCount: 1, skippedBytes: 4, unreadable: ['dir/locked'], nextFile: 2,
+  });
+  expect(files.has('locked')).toBe(false);
+  expect(stream.close).toHaveBeenCalledOnce();
+  expect(panel.log).toHaveBeenCalledWith('Skipping unreadable file "dir/locked".');
+  expect(panel.opts.toast).toHaveBeenCalledWith('Partially completed · 1 skipped');
+  expect(panel.post).not.toHaveBeenCalledWith(expect.objectContaining({ c: 'ftCancel' }));
+});
+
+it('requires Done even when every file is unreadable and rejects an out-of-order skip', async () => {
+  for (const fileNum of [0, 1]) {
+    const { panel, job, list, finish } = setup('dir', true);
+    list('locked');
+    panel.onEvent({ t: 'ftError', id: 1, fileNum, error: 'denied', skipped: true });
+    await job.writeChain;
+    expect(job.status).not.toBe('partial');
+    await finish();
+    expect(job.status).toBe(fileNum === 0 ? 'partial' : 'error');
+    expect(panel.post).toHaveBeenCalledTimes(fileNum);
+  }
+});
+
+it('keeps a legacy single-file overwrite acknowledgement distinct from an unreadable file', async () => {
+  const { panel, job, list, digest, files, makeFile } = setup();
+  list();
+  files.set(job.label, makeFile());
+  panel.resolveConflict = vi.fn().mockResolvedValue('skip');
+  await digest();
+  panel.onEvent({ t: 'ftError', id: 1, fileNum: 0, error: 'skipped' });
+  await job.writeChain;
+  expect(job).toMatchObject({ status: 'done', skippedCount: 1 });
+  expect(job.unreadable).toBeUndefined();
 });
 
 it('counts a skipped file separately from committed data', async () => {

@@ -63,7 +63,10 @@ export function fileResponseToEvents(
     case 'done':
       return [{ t: 'ftDone', id: u.done.id, fileNum: u.done.file_num }];
     case 'error':
-      return [{ t: 'ftError', id: u.error.id, fileNum: u.error.file_num, error: u.error.error }];
+      return [{
+        t: 'ftError', id: u.error.id, fileNum: u.error.file_num, error: u.error.error,
+        ...(u.error.skipped ? { skipped: true } : {}),
+      }];
     case 'digest': {
       const d = u.digest;
       return [

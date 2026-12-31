@@ -11,7 +11,27 @@ import {
   parentRemote,
   sepForPlatform,
 } from './file-transfer';
-import { FileEntry, FileTransferDigest, FileType, type FileResponse } from '../gen/message';
+import { FileEntry, FileTransferDigest, FileTransferError, FileTransferSendRequest, FileType, type FileResponse } from '../gen/message';
+
+it('opts in to unreadable files with send field 6 and distinguishes error field 4 from text', () => {
+  const send = FileTransferSendRequest;
+  const err = FileTransferError;
+  expect([...send.encode(send.create()).finish()]).toEqual([]);
+  expect([...err.encode(err.create()).finish()]).toEqual([]);
+  expect(send.decode(new Uint8Array()).skip_unreadable).toBe(false);
+  expect(err.decode(new Uint8Array()).skipped).toBe(false);
+  const request = send.encode(send.create({ skip_unreadable: true })).finish();
+  expect([...request]).toEqual([48, 1]);
+  expect(send.decode(request).skip_unreadable).toBe(true);
+  const response = err.encode(err.create({ skipped: true })).finish();
+  expect([...response]).toEqual([32, 1]);
+  expect(err.decode(response).skipped).toBe(true);
+  for (const skipped of [false, true]) {
+    const error = err.create({ id: 2, file_num: 3, error: 'skipped', skipped });
+    const [ev] = fileResponseToEvents({ union: { $case: 'error', error } }, noZstd);
+    expect(ev).toEqual({ t: 'ftError', id: 2, fileNum: 3, error: 'skipped', ...(skipped ? { skipped: true } : {}) });
+  }
+});
 
 const noZstd = (_: Uint8Array): Uint8Array => {
   throw new Error('no decompressor');
@@ -133,7 +153,7 @@ describe('fileResponseToEvents', () => {
     } satisfies SessionEvent);
     const done: FileResponse = { union: { $case: 'done', done: { id: 3, file_num: 5 } } };
     expect(fileResponseToEvents(done, noZstd)[0]).toEqual({ t: 'ftDone', id: 3, fileNum: 5 });
-    const err: FileResponse = { union: { $case: 'error', error: { id: 3, error: 'nope', file_num: -1 } } };
+    const err: FileResponse = { union: { $case: 'error', error: { id: 3, error: 'nope', file_num: -1, skipped: false } } };
     expect(fileResponseToEvents(err, noZstd)[0]).toEqual({ t: 'ftError', id: 3, fileNum: -1, error: 'nope' });
   });
 });
