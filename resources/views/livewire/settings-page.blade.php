@@ -16,9 +16,6 @@
         <div class="alert alert-danger">
             <i class="ri-mail-close-line me-1"></i><strong>{{ __('settings.email_is_failing') }}</strong>
             {{ session('mail_broken') ?: __('settings.nobody_else_can_sign_in') }}
-            {{-- SMTP errors routinely carry a long unbroken token (a host, a URL, a
-                 certificate subject). .rd-mono breaks anywhere, so it cannot set a
-                 min-content wider than the phone and drag the body sideways. --}}
             @if (auth()->user()?->is_admin && ($mailError = $mailSvc->lastError()))
                 <div class="mt-2 rd-mono">{{ $mailError }}</div>
             @endif
@@ -135,9 +132,18 @@
                                 @if ($webClientWebRtc)
                                     <div class="mb-3">
                                         <label class="form-label" for="webClientIceServers">{{ __('settings.webclient_ice_servers') }}</label>
-                                        <input type="text" id="webClientIceServers" class="form-control rd-mono @error('webClientIceServers') is-invalid @enderror"
-                                               wire:model="webClientIceServers" placeholder="stun:stun.example.com:3478, turn://user:password@turn.example.com:3478">
-                                        @error('webClientIceServers') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                        <div class="form-text">{{ $webClientIceServersSet ? __('settings.ice_configured') : __('settings.ice_default') }}</div>
+                                        @if ($canManageSettings)
+                                            <input type="password" autocomplete="new-password" id="webClientIceServers" class="form-control rd-mono @error('webClientIceServers') is-invalid @enderror"
+                                                   wire:model="webClientIceServers" placeholder="{{ __('settings.ice_keep') }}">
+                                            @error('webClientIceServers') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                            @if ($webClientIceServersSet)
+                                                <label class="form-check mt-2">
+                                                    <input class="form-check-input" type="checkbox" wire:model="clearWebClientIceServers">
+                                                    <span class="form-check-label">{{ __('settings.ice_clear') }}</span>
+                                                </label>
+                                            @endif
+                                        @endif
                                         <div class="form-text">{{ __('settings.webclient_ice_servers_help') }}</div>
                                     </div>
                                 @endif
@@ -205,7 +211,7 @@
                                     @php $linkTone = $serverLink['ok'] === true ? 'text-success' : ($serverLink['ok'] === false ? 'text-danger' : 'text-muted'); @endphp
                                     <div class="form-text {{ $linkTone }}" id="server-link-status">
                                         <i class="{{ $serverLink['ok'] === false ? 'ri-error-warning-line' : 'ri-link' }} me-1"></i>{{ __('settings.id_server_link_note', ['note' => \App\Services\ServerLink::translatedNote($serverLink)]) }}
-                                        @if ($serverLink['ok'] === false) {{ __('settings.needs_cortendesk_server_1_1') }} @endif
+                                        @if ($canManageSettings && $serverLink['ok'] === false) {{ __('settings.needs_cortendesk_server_1_1') }} @endif
                                     </div>
                                 </div>
                                 <button type="submit" class="btn btn-primary" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('settings.save_settings') }}</button>
@@ -909,15 +915,14 @@
                             @forelse ($notificationDeliveries as $delivery)
                                 <div class="d-flex justify-content-between gap-3 border-bottom py-2">
                                     @php $rdDevice = $notificationDeliveryDevices[$delivery->id] ?? null; @endphp
-                                    <div><strong>{{ $delivery->title }}</strong>
+                                    <div><strong>{{ $appriseEventLabels[$delivery->event] ?? __('settings.send_test') }}</strong>
                                         <div class="text-muted fs-13">
-                                            {{ \App\Services\AppriseNotifications::eventLabel($delivery->event) }}
                                             @if ($rdDevice)
-                                                · <a href="{{ route('devices.show', $rdDevice->id) }}">{{ trim((string) ($rdDevice->alias ?: $rdDevice->hostname)) ?: __('common.device') }} ({{ $rdDevice->rustdesk_id }})</a>
+                                                <a href="{{ route('devices.show', $rdDevice->id) }}">{{ trim((string) ($rdDevice->alias ?: $rdDevice->hostname)) ?: __('common.device') }} ({{ $rdDevice->rustdesk_id }})</a> ·
                                             @endif
-                                            · <span title="{{ $delivery->created_at?->format('Y-m-d H:i:s T') }}">{{ $delivery->created_at?->diffForHumans() }}</span>
+                                            <span title="{{ $delivery->created_at?->format('Y-m-d H:i:s T') }}">{{ $delivery->created_at?->diffForHumans() }}</span>
                                         </div>
-                                        @if($delivery->error)<div class="text-danger fs-13 text-break">{{ $delivery->error }}</div>@endif
+                                        @if($delivery->error)<div class="text-danger fs-13 text-break">{{ __('messages.notification_failed') }}</div>@endif
                                         @php $maxAttempts = \App\Services\AppriseNotifications::MAX_ATTEMPTS; @endphp
                                         @if ($delivery->retryPending())
                                             <div class="text-muted fs-13">{{ __('settings.attempt_n_of_max_next', ['n' => $delivery->attempts, 'max' => $maxAttempts]) }} <span title="{{ $delivery->next_retry_at->format('Y-m-d H:i:s T') }}">{{ $delivery->next_retry_at->diffForHumans() }}</span></div>
@@ -983,18 +988,20 @@
                         </div>
                     @endif
 
-                    <div class="card">
-                        <div class="card-header">
-                            <h5 class="card-title mb-0">{{ __('settings.about') }}</h5>
+                    @if ($canManageSettings)
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="card-title mb-0">{{ __('settings.about') }}</h5>
+                            </div>
+                            <div class="card-body">
+                                <dl class="rd-deflist">
+                                    <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">{{ \App\Support\BuildInfo::label() }}</dd></div>
+                                    <div class="rd-def"><dt>{{ __('settings.laravel') }}</dt><dd class="rd-mono">{{ app()->version() }}</dd></div>
+                                    <div class="rd-def"><dt>{{ __('settings.php') }}</dt><dd class="rd-mono">{{ PHP_VERSION }}</dd></div>
+                                </dl>
+                            </div>
                         </div>
-                        <div class="card-body">
-                            <dl class="rd-deflist">
-                                <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">{{ \App\Support\BuildInfo::label() }}</dd></div>
-                                <div class="rd-def"><dt>{{ __('settings.laravel') }}</dt><dd class="rd-mono">{{ app()->version() }}</dd></div>
-                                <div class="rd-def"><dt>{{ __('settings.php') }}</dt><dd class="rd-mono">{{ PHP_VERSION }}</dd></div>
-                            </dl>
-                        </div>
-                    </div>
+                    @endif
                 </div>
             </div>
         </div>

@@ -141,19 +141,37 @@ class FleetDiagnostics
     {
         $report = $this->report();
 
+        $services = [];
         foreach (['id_server', 'relay_server'] as $name) {
-            $report['services'][$name] = [
-                'configured' => $report['services'][$name]['configured'],
-                'port' => $report['services'][$name]['port'],
-                'ok' => $report['services'][$name]['ok'],
-                'latency_ms' => $report['services'][$name]['latency_ms'],
+            $service = $report['services'][$name];
+            $services[$name] = [
+                'configured' => $service['configured'],
+                'port' => $service['port'],
+                'ok' => $service['ok'],
+                'latency_ms' => $service['latency_ms'],
                 'targets' => array_map(static fn (array $target) => array_intersect_key($target, array_flip([
                     'port', 'bundled', 'ok', 'latency_ms', 'advertised_port', 'advertised_ok',
-                ])), $report['services'][$name]['targets']),
+                ])), $service['targets']),
             ];
         }
 
-        return $report;
+        $services['api'] = ['ok' => $report['services']['api']['ok']];
+        $services['websocket_bridge'] = array_intersect_key($report['services']['websocket_bridge'], array_flip([
+            'ok', 'id_configured', 'relay_configured',
+        ]));
+
+        return [
+            'generated_at' => $report['generated_at'],
+            'application' => ['ok' => $report['application']['ok']],
+            'database' => ['ok' => $report['database']['ok']],
+            'services' => $services,
+            'scheduler' => ['ok' => $report['scheduler']['ok']],
+            'server_link' => array_intersect_key($report['server_link'], array_flip(['ok', 'configured', 'fresh', 'needed'])),
+            'fleet' => array_intersect_key($report['fleet'], array_flip([
+                'total', 'online', 'offline', 'pending', 'possible_duplicates', 'silent_over_24h',
+            ])),
+            'smtp' => array_intersect_key($report['smtp'], array_flip(['configured', 'enabled', 'healthy'])),
+        ];
     }
 
     private function databaseIsAvailable(): bool

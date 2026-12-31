@@ -77,6 +77,11 @@ class SettingsPage extends Component
 
     public string $webClientIceServers = '';
 
+    #[Locked]
+    public bool $webClientIceServersSet = false;
+
+    public bool $clearWebClientIceServers = false;
+
     /** Device group every first-seen device lands in; 0 = none (issue #97). */
     public int $defaultDeviceGroupId = 0;
 
@@ -262,7 +267,7 @@ class SettingsPage extends Component
         $this->autoApproveSignedIn = DeviceEnrollment::autoApproveSignedIn();
         $this->newDevicesIncomingOnly = DeviceEnrollment::newDevicesIncomingOnly();
         $this->webClientWebRtc = Setting::get(IceServers::SETTING_WEB_CLIENT, '1') === '1';
-        $this->webClientIceServers = (string) Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS, '');
+        $this->webClientIceServersSet = trim((string) Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS, '')) !== '';
         $this->defaultDeviceGroupId = DeviceEnrollment::defaultGroup()?->id ?? 0;
         $this->serverAccessMode = ServerLink::mode();
         $this->serverIpMatch = ServerLink::ipMatch();
@@ -423,7 +428,7 @@ class SettingsPage extends Component
             str_starts_with($root, 'apprise') => 'notifications',
             $root === 'logRetentionDays' => 'maintenance',
             in_array($root, ['twoFactorRequired', 'twoFactorRequiredAdmins', 'emailLoginVerification', 'emailTrustedDeviceDays'], true) => 'security',
-            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientIceServers'], true) => 'server',
+            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
             default => null,
         };
     }
@@ -482,12 +487,13 @@ class SettingsPage extends Component
             throw $e;
         }
 
-        if (IceServers::normalize($this->webClientIceServers) === null) {
+        $iceServers = IceServers::normalize($this->webClientIceServers);
+        if ($iceServers === null) {
             $this->tab = 'server';
             $bad = IceServers::firstInvalid($this->webClientIceServers);
             $this->addError('webClientIceServers', $bad === null
                 ? __('messages.ice_servers_too_many', ['max' => IceServers::MAX_ENTRIES])
-                : __('messages.ice_server_invalid', ['entry' => $bad]));
+                : __('messages.ice_server_invalid', ['entry' => '***']));
 
             return;
         }
@@ -560,8 +566,12 @@ class SettingsPage extends Component
         Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
         Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
-        $this->webClientIceServers = (string) IceServers::normalize($this->webClientIceServers);
-        Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $this->webClientIceServers);
+        if ($iceServers !== '' || $this->clearWebClientIceServers) {
+            Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $iceServers);
+            $this->webClientIceServersSet = $iceServers !== '';
+            $this->webClientIceServers = '';
+            $this->clearWebClientIceServers = false;
+        }
         if ($groupChanged) {
             Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
         }
@@ -748,9 +758,7 @@ class SettingsPage extends Component
     }
 
     /**
-     * Deliver a real message through the SAVED settings, so an operator sees
-     * the relay's own error rather than a generic failure. Unsaved form state
-     * is deliberately not used — same contract as Test Connection for SSO.
+     * Test the saved configuration without using unsaved form values.
      */
     public function sendTestEmail(): void
     {

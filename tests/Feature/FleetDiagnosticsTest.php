@@ -5,6 +5,7 @@ use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\FleetDiagnostics;
+use App\Services\ServerLink;
 use Illuminate\Support\Facades\Cache;
 
 /*
@@ -75,7 +76,22 @@ it('sanitized export excludes hosts ips urls and keys', function () {
     Setting::put('id_server', '10.0.0.5:21116');
     Setting::put('relay_server', 'relay.secret.test:21117');
     Setting::put('public_key', 'VERY_SECRET_PUBLIC_KEY');
-    config(['app.url' => 'https://desk.secret.test']);
+    config([
+        'app.url' => 'https://desk.secret.test', 'idesk.build_version' => '99.86.55',
+        'idesk.build_channel' => 'private-channel', 'idesk.api_version' => 'private-api',
+    ]);
+    $this->app->instance(TcpProbe::class, new class implements TcpProbe
+    {
+        public function check(string $host, int $port, float $timeout): array
+        {
+            return ['ok' => false, 'latency_ms' => null, 'error' => 'private probe detail'];
+        }
+    });
+    ServerLink::recordPull('agent-private/77.81.11');
+    Device::create([
+        'rustdesk_id' => '712084351', 'uuid' => 'private-uuid', 'status' => Device::STATUS_ACTIVE,
+        'version' => '91.82.73', 'hostname' => 'workstation.private.test',
+    ]);
 
     $response = $this->actingAs($admin)->get('/diagnostics/export')->assertOk();
     $response->assertHeader('Cache-Control', 'no-store, private');
@@ -87,6 +103,13 @@ it('sanitized export excludes hosts ips urls and keys', function () {
     $this->assertStringNotContainsString('VERY_SECRET_PUBLIC_KEY', $json);
     $this->assertStringContainsString('id_server', $json);
     $this->assertStringContainsString('configured', $json);
+    $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    expect($data['application'])->toBe(['ok' => true])
+        ->and($data['fleet']['total'])->toBe(1)
+        ->and($json)->not->toContain(
+            '99.86.55', 'private-channel', 'private-api', 'agent-private', '91.82.73', 'private-uuid',
+            '712084351', 'workstation.private.test', 'version', 'channel', 'agent', 'note', 'error', 'private probe detail',
+        );
 });
 
 it('checks the bundled server over loopback, and other relays as configured (#114)', function () {
