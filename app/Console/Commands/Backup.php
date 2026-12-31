@@ -55,10 +55,10 @@ class Backup extends Command
 
         try {
             $backup = $backups->create($scheduled ? 'scheduled' : 'manual');
-        } catch (Throwable $e) {
-            $this->error('Backup failed: '.$e->getMessage());
-            Log::error('Backup failed', ['error' => $e->getMessage()]);
-            $this->record(['at' => $summary['at'], 'ok' => false, 'trigger' => $summary['trigger'], 'message' => 'Backup failed: '.$e->getMessage()]);
+        } catch (Throwable) {
+            $this->error('Backup failed.');
+            Log::error('Backup failed.');
+            $this->record(['at' => $summary['at'], 'ok' => false, 'trigger' => $summary['trigger'], 'message' => 'Backup failed.']);
 
             return self::FAILURE;
         }
@@ -85,13 +85,13 @@ class Backup extends Command
                 $summary['pruned_name'] = $backup['name'];
                 $summary['message'] .= ', removed by retention';
             }
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             $summary['name'] = $backup['name'];
-            $this->error('Backup failed: '.$e->getMessage());
-            Log::error('Backup retention failed', ['error' => $e->getMessage()]);
+            $this->error('Backup retention failed.');
+            Log::error('Backup retention failed.');
             $summary['ok'] = false;
             $summary['failed_stage'] = 'retention';
-            $summary['message'] .= '. Backup failed: '.$e->getMessage();
+            $summary['message'] .= '. Backup retention failed.';
             $this->record($summary);
 
             return self::FAILURE;
@@ -115,15 +115,15 @@ class Backup extends Command
                     $summary['message'] .= '. Synced retained backups with '.$target->label();
                 }
             } catch (Throwable $e) {
-                $this->warn('Off-site copy failed: '.$e->getMessage());
-                Log::warning('Backup off-site copy failed', ['target' => $target->label(), 'error' => $e->getMessage()]);
+                $this->warn('Off-site copy failed.');
                 $summary['ok'] = false;
                 $summary['failed_stage'] = match (true) {
                     $e instanceof RemoteConflict => 'copy_conflict',
                     $e instanceof RemoteSizeUnknown => 'size_unknown',
                     default => 'copy',
                 };
-                $summary['message'] .= '. Off-site copy failed: '.$e->getMessage();
+                Log::warning('Backup off-site copy failed.', ['stage' => $summary['failed_stage']]);
+                $summary['message'] .= '. Off-site copy failed.';
             }
         }
 

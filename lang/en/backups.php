@@ -65,7 +65,7 @@ return [
     's3_probe_list' => 'S3 could not confirm that the temporary test key is available. No write was attempted.',
     's3_probe_metadata' => 'S3 did not return the expected ETag, size or SHA-256 metadata. Check support for conditional HEAD requests and object metadata.',
     's3_probe_overwrite' => 'S3 allowed an overwrite despite If-None-Match: *. Use a destination that enforces conditional writes.',
-    's3_probe_cleanup' => 'Could not remove the temporary S3 object :key. Check delete permissions and remove it manually. :error',
+    's3_probe_cleanup' => 'Could not remove the temporary S3 object :key. Check delete permissions and remove it manually.',
     's3_probe_ok' => 'Connected to :target. Verified conditional writes, metadata and cleanup.',
     'retention_failed' => 'Could not apply backup retention. See the console audit log for details.',
     'taken' => 'Taken',

@@ -6,7 +6,6 @@ use App\Models\Setting;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
@@ -174,7 +173,7 @@ class OidcService
         $verifier = $request->session()->pull(self::SESSION_VERIFIER);
 
         if ($request->query('error')) {
-            throw new OidcException(__('messages.idp_rejected_detail', ['detail' => (string) $request->query('error_description', $request->query('error'))]));
+            throw new OidcException(__('messages.idp_rejected'));
         }
 
         $code = (string) $request->query('code', '');
@@ -216,7 +215,7 @@ class OidcService
                     'client_secret' => $this->clientSecret(),
                     'code_verifier' => $verifier,
                 ]);
-        } catch (ConnectionException) {
+        } catch (\Throwable) {
             throw new OidcException(__('messages.oidc_unreachable'));
         }
 
@@ -265,9 +264,7 @@ class OidcService
         $accepted = $this->acceptedSigningAlgorithms($discovery);
 
         if (! in_array($alg, $accepted, true)) {
-            throw new OidcException(
-                $alg === '' ? __('messages.oidc_bad_alg') : __('messages.oidc_bad_alg_named', ['alg' => $alg])
-            );
+            throw new OidcException(__('messages.oidc_bad_alg'));
         }
 
         try {
@@ -283,8 +280,8 @@ class OidcService
                 // already constrained it to something the provider advertises.
                 $claims = JWT::decode($idToken, JWK::parseKeySet($this->jwks(), $alg));
             }
-        } catch (\Throwable $e) {
-            throw new OidcException(__('messages.oidc_verification_failed', ['error' => $e->getMessage()]));
+        } catch (\Throwable) {
+            throw new OidcException(__('messages.oidc_verification_failed'));
         }
 
         $claims = json_decode(json_encode($claims), true);
@@ -292,7 +289,7 @@ class OidcService
         $issuer = (string) ($discovery['issuer'] ?? '');
 
         if (self::isPlaceholderIssuer($issuer)) {
-            throw new OidcException(__('messages.oidc_placeholder_issuer', ['issuer' => $issuer]));
+            throw new OidcException(__('messages.oidc_placeholder_issuer'));
         }
 
         if ($issuer === '' || ! hash_equals($issuer, (string) ($claims['iss'] ?? ''))) {
@@ -374,8 +371,8 @@ class OidcService
             // sign-in path.
             try {
                 $response = Http::timeout(10)->get($url);
-            } catch (ConnectionException $e) {
-                Log::warning('OIDC: provider unreachable', ['url' => $url, 'error' => $e->getMessage()]);
+            } catch (\Throwable) {
+                Log::warning('OIDC: provider unreachable');
 
                 return null;
             }
@@ -386,11 +383,11 @@ class OidcService
 
             $json = $response->json();
 
-            return is_array($json) && ! empty($json['issuer']) ? $json : null;
+            return is_array($json) && is_string($json['issuer'] ?? null) && $json['issuer'] !== '' ? $json : null;
         });
 
         if (! is_array($document)) {
-            throw new OidcException(__('messages.oidc_config_unreadable', ['url' => $url]));
+            throw new OidcException(__('messages.oidc_config_unreadable'));
         }
 
         return $document;
@@ -433,8 +430,8 @@ class OidcService
             if ($hit !== null) {
                 return $hit;
             }
-        } catch (\Throwable $e) {
-            Log::warning('OIDC: cache unreadable, fetching live', ['error' => $e->getMessage()]);
+        } catch (\Throwable) {
+            Log::warning('OIDC: cache unreadable, fetching live');
         }
 
         $value = $fetch();
@@ -442,8 +439,8 @@ class OidcService
         if ($value !== null) {
             try {
                 Cache::put($key, $value, self::DISCOVERY_TTL);
-            } catch (\Throwable $e) {
-                Log::warning('OIDC: cache unwritable, continuing uncached', ['error' => $e->getMessage()]);
+            } catch (\Throwable) {
+                Log::warning('OIDC: cache unwritable, continuing uncached');
             }
         }
 
@@ -477,7 +474,7 @@ class OidcService
         }
 
         if (self::isPlaceholderIssuer((string) $discovery['issuer'])) {
-            return ['ok' => false, 'message' => __('messages.oidc_placeholder_issuer', ['issuer' => $discovery['issuer']])];
+            return ['ok' => false, 'message' => __('messages.oidc_placeholder_issuer')];
         }
 
         $keys = count($jwks['keys'] ?? []);
@@ -532,7 +529,7 @@ class OidcService
         $jwks = $this->cached('oidc:jwks:'.sha1($url), function () use ($discovery) {
             try {
                 $response = Http::timeout(10)->get((string) ($discovery['jwks_uri'] ?? ''));
-            } catch (ConnectionException) {
+            } catch (\Throwable) {
                 return null;
             }
 
@@ -542,7 +539,7 @@ class OidcService
 
             $json = $response->json();
 
-            return is_array($json) && ! empty($json['keys']) ? $json : null;
+            return is_array($json) && is_array($json['keys'] ?? null) && $json['keys'] !== [] ? $json : null;
         });
 
         if (! is_array($jwks)) {

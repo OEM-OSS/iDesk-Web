@@ -1569,7 +1569,9 @@ it('keeps the local copy and reports when the off-site copy fails', function () 
     expect($code)->not->toBe(0)
         ->and(app(BackupService::class)->list())->toHaveCount(1);
     $last = json_decode((string) Setting::get('backup_last_result'), true);
-    expect($last['ok'])->toBeFalse()->and($last['message'])->toContain('AccessDenied');
+    expect($last['ok'])->toBeFalse()
+        ->and($last['message'])->toContain('Off-site copy failed')->not->toContain('AccessDenied', 'nope')
+        ->and(Artisan::output())->not->toContain('AccessDenied', 'nope');
 });
 
 it('signs path-style requests against a custom endpoint', function () {
@@ -1663,8 +1665,9 @@ it('shows the connection test result next to the button, not in the notice area'
 
     $component->call('testTarget')
         ->assertSet('testResult.tone', 'danger')
-        ->assertSee('Saved, but the test failed:')
-        ->assertSee('AccessDenied');
+        ->assertSee(__('messages.saved_test_failed'))
+        ->assertDontSee('AccessDenied')
+        ->assertDontSee('nope');
 
     // A plain save clears a result that no longer describes the settings.
     $component->call('save')->assertSet('testResult', null)->assertSet('saved', true);
@@ -1933,7 +1936,12 @@ it('reports a failed off-site copy as a failed backup', function () {
 
     $audit = \App\Models\ConsoleAudit::where('action', 'backup.create')->sole();
     expect($audit->user_id)->toBe($admin->id)
-        ->and($audit->summary)->toContain('Off-site copy failed');
+        ->and($audit->summary)->toContain('Off-site copy failed')->not->toContain('AccessDenied');
+
+    Http::assertSent(fn (Request $request) => str_starts_with($request->url(), 'https://apprise.example.test/')
+        && $request['title'] === 'Backup or off-site copy failed'
+        && ! str_contains($request['body'], 'AccessDenied')
+        && ! str_contains($request['body'], 'cd-backups'));
 
     $this->assertDatabaseHas('notification_deliveries', ['event' => 'backup.failed', 'status' => 'sent']);
     $this->assertDatabaseMissing('notification_deliveries', ['event' => 'backup.completed']);

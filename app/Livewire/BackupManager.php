@@ -217,8 +217,8 @@ class BackupManager extends Component
 
         try {
             $this->testResult = ['tone' => 'success', 'text' => __('messages.saved_with_test', ['result' => $target->test()])];
-        } catch (Throwable $e) {
-            $this->testResult = ['tone' => 'danger', 'text' => __('messages.saved_test_failed', ['error' => $e->getMessage()])];
+        } catch (Throwable) {
+            $this->testResult = ['tone' => 'danger', 'text' => __('messages.saved_test_failed')];
         }
     }
 
@@ -290,7 +290,11 @@ class BackupManager extends Component
             $remoteError = $backups->deleteManually($name, $target);
             ConsoleAudit::record('backup.delete', 'Deleted backup '.$name, 'backup', $name);
         } catch (Throwable $e) {
-            $this->notice = ['tone' => 'danger', 'text' => $e->getMessage()];
+            $this->notice = ['tone' => 'danger', 'text' => match ($e->getMessage()) {
+                __('messages.backup_copy_busy') => __('messages.backup_copy_busy'),
+                __('messages.backup_copy_lock_failed') => __('messages.backup_copy_lock_failed'),
+                default => __('messages.backup_delete_failed'),
+            }];
 
             return;
         }
@@ -300,7 +304,7 @@ class BackupManager extends Component
         } elseif ($remoteError === null) {
             $this->notice = ['tone' => 'info', 'text' => __('messages.backup_deleted_both', ['name' => $name, 'target' => $target->label()])];
         } else {
-            $this->notice = ['tone' => 'warning', 'text' => __('messages.backup_deleted_copy_left', ['name' => $name, 'target' => $target->label(), 'error' => $remoteError])];
+            $this->notice = ['tone' => 'warning', 'text' => __('messages.backup_deleted_copy_left', ['name' => $name])];
         }
     }
 
@@ -335,8 +339,8 @@ class BackupManager extends Component
         $this->allowArchiveTime();
         try {
             $name = $backups->import($this->upload->getRealPath(), $this->upload->getClientOriginalName());
-        } catch (Throwable $e) {
-            $this->notice = ['tone' => 'danger', 'text' => $e->getMessage()];
+        } catch (Throwable) {
+            $this->notice = ['tone' => 'danger', 'text' => __('messages.backup_import_failed')];
 
             return;
         } finally {
@@ -378,17 +382,17 @@ class BackupManager extends Component
         ];
         try {
             $result = $backups->restore($path);
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             if ($uploaded) {
                 // Only the separate copy created for this request, never a listed backup.
                 try {
                     $backups->delete($name);
-                } catch (Throwable $cleanupError) {
-                    report($cleanupError);
+                } catch (Throwable) {
+                    logger()->warning('Could not delete failed restore upload.');
                 }
             }
-            $this->auditRestore($audit, 'Restore of '.$name.' failed: '.$e->getMessage());
-            $this->notice = ['tone' => 'danger', 'text' => __('messages.restore_failed', ['error' => $e->getMessage()])];
+            $this->auditRestore($audit, 'Restore of '.$name.' failed.');
+            $this->notice = ['tone' => 'danger', 'text' => __('messages.restore_failed')];
 
             return;
         }
@@ -421,9 +425,9 @@ class BackupManager extends Component
     {
         try {
             ConsoleAudit::create($snapshot + ['user_id' => null, 'summary' => Str::limit($summary, 250)]);
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             // A logging failure must not hide a committed restore or its restart notice.
-            report($e);
+            logger()->warning('Could not record backup restore audit.');
         }
     }
 
@@ -443,8 +447,8 @@ class BackupManager extends Component
                     default => __('common.unknown'),
                 };
             }
-        } catch (Throwable $e) {
-            $directoryError = $e->getMessage();
+        } catch (Throwable) {
+            $directoryError = __('messages.backup_directory_failed');
         }
 
         $last = null;

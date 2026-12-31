@@ -34,8 +34,8 @@ class Restore extends Command
 
         try {
             $manifest = $backups->readManifest($path);
-        } catch (Throwable $e) {
-            $this->error($e->getMessage());
+        } catch (Throwable) {
+            $this->error('Could not read the backup manifest.');
 
             return self::FAILURE;
         }
@@ -49,8 +49,8 @@ class Restore extends Command
 
         try {
             $result = $backups->restore($path);
-        } catch (Throwable $e) {
-            $this->error('Restore failed. '.$e->getMessage());
+        } catch (Throwable) {
+            $this->error('Restore failed.');
 
             return self::FAILURE;
         }
@@ -60,8 +60,7 @@ class Restore extends Command
         $this->warn($warning.' Device shares revoked and pending invitations discarded.');
         try {
             ConsoleAudit::system('backup.restore', $warning, 'backup', basename($path));
-        } catch (Throwable $e) {
-            report($e);
+        } catch (Throwable) {
             $this->warn('The restore completed but the audit entry could not be saved.');
         }
         if ($result['rekeyed']) {

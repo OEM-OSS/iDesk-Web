@@ -282,7 +282,7 @@ function brokenRelay(): void
     Mail::shouldReceive('to')->andThrow(new RuntimeException('Connection refused'));
     // Health is only ever set by a real send attempt, so mark the outage the
     // way a failed send would.
-    app(MailSettings::class)->recordFailure('Connection refused');
+    app(MailSettings::class)->recordFailure();
 }
 
 it('keeps an ordinary user out when a code cannot be sent', function () {
@@ -337,14 +337,25 @@ it('releases them once the relay reports healthy', function () {
         ->get(route('devices'))->assertOk();
 });
 
+it('keeps raw SMTP replies out of the test result, settings and previous failure display', function () {
+    configureSmtp();
+    Mail::shouldReceive('to')->andThrow(new RuntimeException('smtp.private.test 10.0.0.2 secret'));
+    $mail = app(MailSettings::class);
+    expect($mail->test('recipient@example.test'))->toBe(['ok' => false, 'message' => __('messages.send_failed')])
+        ->and(Setting::get('smtp_last_error'))->toBe('');
+
+    Setting::put('smtp_last_error', 'Legacy SMTP failure with secret');
+    expect($mail->lastError())->toBe(__('messages.send_failed'));
+});
+
 it('records relay health from send outcomes', function () {
     $mail = app(MailSettings::class);
 
     expect($mail->isHealthy())->toBeTrue(); // never sent anything yet
 
-    $mail->recordFailure('Connection refused');
+    $mail->recordFailure();
     expect($mail->isHealthy())->toBeFalse()
-        ->and($mail->lastError())->toBe('Connection refused');
+        ->and($mail->lastError())->toBe(__('messages.send_failed'));
 
     $mail->recordSuccess();
     expect($mail->isHealthy())->toBeTrue()

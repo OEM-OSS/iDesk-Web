@@ -172,7 +172,7 @@ final class S3Target implements RemoteTarget
             try {
                 $this->request('DELETE', $key);
             } catch (RuntimeException $e) {
-                throw new RuntimeException(__('backups.s3_probe_cleanup', ['key' => $key, 'error' => $e->getMessage()]), 0, $e);
+                throw new RuntimeException(__('backups.s3_probe_cleanup', ['key' => $key]), 0, $e);
             }
         }
     }
@@ -276,14 +276,14 @@ final class S3Target implements RemoteTarget
         try {
             $response = $pending->send($method, $url);
         } catch (\Throwable $e) {
-            throw new RuntimeException('S3 request failed: '.$e->getMessage(), 0, $e);
+            throw new RuntimeException('S3 request failed.', 0, $e);
         }
 
         if ($condition !== [] && in_array($response->status(), [409, 412], true)) {
             throw new RemoteConflict("S3 destination changed for {$key}.", $response->status());
         }
         if (! $response->successful()) {
-            throw new RuntimeException($this->errorMessage($response));
+            throw new RuntimeException('S3 returned HTTP '.$response->status().'.');
         }
 
         return $response;
@@ -297,19 +297,5 @@ final class S3Target implements RemoteTarget
         }
 
         return $xml;
-    }
-
-    private function errorMessage(Response $response): string
-    {
-        $status = $response->status();
-        $detail = '';
-        $xml = @simplexml_load_string($response->body());
-        if ($xml !== false) {
-            $code = (string) ($xml->Code ?? '');
-            $message = (string) ($xml->Message ?? '');
-            $detail = trim($code.($message !== '' ? ': '.$message : ''));
-        }
-
-        return "S3 returned HTTP {$status}".($detail !== '' ? " ({$detail})" : '').'.';
     }
 }

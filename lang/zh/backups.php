@@ -65,7 +65,7 @@ return [
     's3_probe_list' => '无法确认 S3 临时测试对象的名称可用，未尝试写入。',
     's3_probe_metadata' => 'S3 返回的 ETag、大小或 SHA-256 元数据与预期不符。请检查是否支持带条件的 HEAD 请求和对象元数据。',
     's3_probe_overwrite' => 'S3 在设置 If-None-Match: * 后仍允许覆盖已有对象。请使用支持条件写入的存储。',
-    's3_probe_cleanup' => '未能清理 S3 临时测试对象 :key，请检查删除权限并手动清理。:error',
+    's3_probe_cleanup' => '未能清理 S3 临时测试对象 :key，请检查删除权限并手动清理。',
     's3_probe_ok' => '已连接到 :target。条件写入、元数据和临时对象清理均已验证。',
     'retention_failed' => '未能应用备份保留策略，请查看控制台审计日志。',
     'taken' => '备份时间',

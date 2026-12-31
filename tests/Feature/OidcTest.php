@@ -344,7 +344,7 @@ it('rejects an ID token signed by the wrong key', function () {
         'nonce' => 'test-nonce',
     ], $foreignKey, 'RS256', OIDC_KID)]);
 
-    callbackWith()->assertSessionHasErrors('username');
+    callbackWith()->assertSessionHasErrors(['username' => __('messages.oidc_verification_failed')]);
 
     $this->assertGuest();
 });
@@ -390,8 +390,8 @@ it('surfaces a provider error parameter instead of continuing', function () {
     fakeProvider();
 
     $this->withSession([OidcService::SESSION_STATE => 'state-value'])
-        ->get(route('login.oidc.callback', ['error' => 'access_denied', 'error_description' => 'User said no']))
-        ->assertSessionHasErrors('username');
+        ->get(route('login.oidc.callback', ['error' => 'access_denied', 'error_description' => 'private-idp.test token=secret']))
+        ->assertSessionHasErrors(['username' => __('messages.idp_rejected')]);
 
     $this->assertGuest();
 });
@@ -1091,7 +1091,7 @@ it('flags a multi-tenant placeholder issuer in Test connection and at sign-in (#
 
     $result = app(OidcService::class)->test();
     expect($result['ok'])->toBeFalse()
-        ->and($result['message'])->toContain('{tenantid}')
+        ->and($result['message'])->toContain('multi-tenant')->not->toContain($placeholder)
         ->and(OidcService::isPlaceholderIssuer(OIDC_ISSUER))->toBeFalse();
 
     callbackWith()->assertSessionHasErrors('username');

@@ -383,8 +383,8 @@ class BackupService
             if ($target !== null) {
                 try {
                     $this->removeManualCopy($target, $name);
-                } catch (Throwable $e) {
-                    return $e->getMessage();
+                } catch (Throwable) {
+                    return 'delete_pending';
                 }
             }
 

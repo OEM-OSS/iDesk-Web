@@ -67,7 +67,7 @@ it('rechecks mail repair restrictions for every signed page in a bundled update'
     $devices = enrollmentUpdate('devices', 'sortBy', ['alias']);
     $profile = enrollmentUpdate('account', 'saveProfile', updates: ['name' => 'Repairer']);
     requireEnrollmentEmail();
-    app(MailSettings::class)->recordFailure('Connection refused');
+    app(MailSettings::class)->recordFailure();
     $this->withSession(['mail_repair' => true])
         ->postJson(Livewire::getUpdateUri(), ['components' => [$profile, $devices]], ['X-Livewire' => 'true'])
         ->assertRedirect(route('settings', ['tab' => 'email']));

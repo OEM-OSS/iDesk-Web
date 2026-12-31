@@ -126,9 +126,9 @@ class MailSettings
             $this->recordSuccess();
 
             return true;
-        } catch (\Throwable $e) {
-            Log::warning('Email send failed: '.$e->getMessage());
-            $this->recordFailure($e->getMessage());
+        } catch (\Throwable) {
+            Log::warning('Email send failed.');
+            $this->recordFailure();
 
             return false;
         }
@@ -154,10 +154,9 @@ class MailSettings
         return $okAt !== '' && $okAt >= $failedAt;
     }
 
-    /** The relay's own words from the last failure, for the operator to read. */
     public function lastError(): string
     {
-        return $this->isHealthy() ? '' : trim((string) (Setting::get('smtp_last_error', '') ?? ''));
+        return $this->isHealthy() ? '' : __('messages.send_failed');
     }
 
     public function recordSuccess(): void
@@ -165,17 +164,13 @@ class MailSettings
         Setting::put('smtp_ok_at', now()->toDateTimeString());
     }
 
-    public function recordFailure(string $error): void
+    public function recordFailure(): void
     {
         Setting::put('smtp_failed_at', now()->toDateTimeString());
-        // Truncated: this is displayed, and some relays return a wall of text.
-        Setting::put('smtp_last_error', mb_substr($error, 0, 300));
+        Setting::put('smtp_last_error', '');
     }
 
     /**
-     * Deliver a test message and report what actually happened, so an operator
-     * sees the relay's own error rather than a generic failure.
-     *
      * @return array{ok: bool, message: string}
      */
     public function test(string $to): array
@@ -189,10 +184,10 @@ class MailSettings
             // so an operator can prove the relay works BEFORE turning email on.
             $this->writeConfig();
             Mail::to($to)->send(new TestMessage);
-        } catch (\Throwable $e) {
-            $this->recordFailure($e->getMessage());
+        } catch (\Throwable) {
+            $this->recordFailure();
 
-            return ['ok' => false, 'message' => __('messages.send_failed', ['error' => $e->getMessage()])];
+            return ['ok' => false, 'message' => __('messages.send_failed')];
         }
 
         // A successful test is the intended way to clear a relay outage: it is
