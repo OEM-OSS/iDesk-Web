@@ -105,7 +105,16 @@ return Application::configure(basePath: dirname(__DIR__))
 
             $status = $e instanceof HttpExceptionInterface ? $e->getStatusCode() : 500;
             $headers = $e instanceof HttpExceptionInterface ? $e->getHeaders() : [];
-            $message = Response::$statusTexts[$status] ?? 'Request failed';
+            $message = $status === 419 ? 'Page Expired' : (Response::$statusTexts[$status] ?? 'Request failed');
+            // Only render the two translated notices issued by the invitation controller.
+            $notice = match (true) {
+                $status === 403 && $request->routeIs('invite.show', 'invite.accept') => __('messages.invite_invalid'),
+                $status === 410 && $request->routeIs('invite.accept') => __('messages.invite_used'),
+                default => null,
+            };
+            if ($notice !== null && $e->getMessage() === $notice) {
+                $message = $notice;
+            }
             $headers['Cache-Control'] = 'private, no-store';
             $headers['X-Robots-Tag'] = 'noindex, nofollow';
 
@@ -113,6 +122,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json(['message' => $message], $status, $headers);
             }
 
-            return response("<!doctype html><title>{$status} {$message}</title><h1>{$status} {$message}</h1>", $status, $headers);
+            $title = e($status.' '.$message);
+
+            return response("<!doctype html><title>{$title}</title><h1>{$title}</h1>", $status, $headers);
         });
     })->create();
