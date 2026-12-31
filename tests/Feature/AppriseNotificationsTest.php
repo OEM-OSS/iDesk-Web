@@ -47,8 +47,8 @@ it('it sends a configured stateful apprise notification and records a safe deliv
 
     $delivery = app(AppriseNotifications::class)->send(
         'security.alarm',
-        'Security alarm',
-        'Device 123 reported an alarm.',
+        'Secret host console.private.test',
+        'Device 123 192.0.2.21 2001:db8::9 https://user:password@router.private.test access_token=abcdef',
         'alarm:123:1',
     );
 
@@ -67,7 +67,7 @@ it('it sends a configured stateful apprise notification and records a safe deliv
     Http::assertSent(function ($request) {
         return $request->url() === 'https://api.example.test/apprise/notify/office-alerts?access_token=secret'
             && $request['title'] === 'Security alarm'
-            && $request['body'] === 'Device 123 reported an alarm.'
+            && preg_match('/^Security alarm\. Check the console for details\.( Ref [a-f0-9]{12})?$/D', $request['body']) === 1
             && $request['type'] === 'failure';
     });
 });
@@ -103,13 +103,13 @@ it('names and links the device behind a recent delivery (issue #53)', function (
     $alarm = AlarmLog::create(['rustdesk_id' => '555111222', 'uuid' => 'u-555', 'typ' => 1, 'info' => '{}']);
     NotificationDelivery::create(['event' => 'device.offline', 'subject' => 'device:555111222', 'status' => 'sent', 'title' => 'Device offline']);
     NotificationDelivery::create(['event' => 'security.alarm', 'subject' => 'alarm:'.$alarm->id, 'status' => 'sent', 'title' => 'Security alarm']);
-    NotificationDelivery::create(['event' => 'console.login_failed', 'subject' => 'web-login:abc', 'status' => 'failed', 'title' => 'Failed console login', 'error' => 'HTTP 500']);
+    NotificationDelivery::create(['event' => 'console.login_failed', 'subject' => 'web-login:abc', 'status' => 'failed', 'title' => 'legacy.private.test', 'error' => 'legacy-secret']);
 
     $html = Livewire::actingAs($admin)->test(SettingsPage::class)->html();
 
     expect(substr_count($html, 'Front desk (555111222)'))->toBe(2)
         ->and(substr_count($html, route('devices.show', $device->id)))->toBe(2)
-        ->and($html)->toContain('Failed console login')
+        ->and($html)->toContain('Failed console login')->not->toContain('legacy.private.test', 'legacy-secret')
         ->and($html)->toContain('Device offline')->not->toContain('device.offline');
 });
 
@@ -354,7 +354,7 @@ it('json error bodies cannot leak quoted secrets', function () {
     $this->assertSame('failed', $delivery?->status);
     $this->assertStringNotContainsString('top-secret', (string) $delivery?->error);
     $this->assertStringNotContainsString('hunter2', (string) $delivery?->error);
-    $this->assertStringContainsString('[redacted]', (string) $delivery?->error);
+    $this->assertSame('Apprise returned HTTP 400.', $delivery?->error);
 });
 
 it('presence command detects offline and recovery once each', function () {

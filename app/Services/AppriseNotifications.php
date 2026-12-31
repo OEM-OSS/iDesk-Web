@@ -104,7 +104,8 @@ class AppriseNotifications
 
     /**
      * The delivery subject identifies the record in the console. A separate
-     * cooldown scope can group records from the same source.
+     * cooldown scope can group records from the same source. The title and
+     * body arguments are retained for callers but never forwarded or stored.
      */
     public function send(
         string $event,
@@ -137,7 +138,7 @@ class AppriseNotifications
             return null;
         }
 
-        return $this->deliver($event, $title, $body, $subject);
+        return $this->deliver($event, $subject);
     }
 
     /** File cache increments need a lock. Hold it only for the counter, never HTTP. */
@@ -178,8 +179,8 @@ class AppriseNotifications
             return;
         }
 
-        dispatch(function () use ($event, $title, $body, $subject, $device, $cooldownSubject): void {
-            $this->send($event, $title, $body, $subject, $device, $cooldownSubject);
+        dispatch(function () use ($event, $subject, $device, $cooldownSubject): void {
+            $this->send($event, '', '', $subject, $device, $cooldownSubject);
         })->afterResponse();
     }
 
@@ -254,13 +255,17 @@ class AppriseNotifications
                 continue;
             }
 
+            // A pre-upgrade row may contain unrestricted text, including a hostname or credentials.
+            [$title, $body] = $this->outboundMessage($delivery->event, $delivery->subject);
+            $delivery->forceFill(['title' => $title, 'body' => $body]);
+
             if (in_array($delivery->event, self::ALARM_EVENTS, true) && ! $this->claimAlarmSlot()) {
                 $delivery->forceFill(['next_retry_at' => now()->addMinute()])->save();
 
                 continue;
             }
 
-            $outcome = $this->post($delivery->event, $delivery->title, $delivery->body);
+            $outcome = $this->post($delivery->event, $title, $body);
             $attempts = $delivery->attempts + 1;
             $retryAt = $outcome['retryable'] ? $this->nextRetryAt($attempts) : null;
 
@@ -268,7 +273,7 @@ class AppriseNotifications
                 'status' => $outcome['status'],
                 'attempts' => $attempts,
                 'next_retry_at' => $retryAt,
-                'body' => $retryAt === null ? null : $delivery->body,
+                'body' => $retryAt === null ? null : $body,
                 'error' => $outcome['error'] === null ? null : mb_substr($outcome['error'], 0, 2_000),
             ])->save();
 
@@ -285,12 +290,7 @@ class AppriseNotifications
     /** Send a saved-config test regardless of the event switches. */
     public function test(): NotificationDelivery
     {
-        return $this->deliver(
-            'test',
-            config('app.name').' notification test',
-            'This is a test notification from '.config('app.name').'.',
-            'settings-test',
-        );
+        return $this->deliver('test', 'settings-test');
     }
 
     public function isConfigured(): bool
@@ -345,8 +345,26 @@ class AppriseNotifications
         ) ?? '[redacted error]';
     }
 
-    private function deliver(string $event, string $title, string $body, ?string $subject): NotificationDelivery
+    /** Only fixed event labels and an installation-scoped reference may cross the notification boundary. */
+    private function outboundMessage(string $event, ?string $subject): array
     {
+        if ($event === 'test') {
+            return ['Notification test', 'Test notification from the console.'];
+        }
+
+        $title = self::EVENTS[$event];
+        $body = $title.'. Check the console for details.';
+        $key = (string) config('app.key');
+        if ($subject !== null && $key !== '') {
+            $body .= ' Ref '.substr(hash_hmac('sha256', 'apprise:'.$subject, $key), 0, 12);
+        }
+
+        return [$title, $body];
+    }
+
+    private function deliver(string $event, ?string $subject): NotificationDelivery
+    {
+        [$title, $body] = $this->outboundMessage($event, $subject);
         if (! $this->isConfigured()) {
             return $this->record($event, $title, $subject, NotificationDelivery::STATUS_FAILED, 'Apprise is not configured.');
         }
@@ -386,24 +404,24 @@ class AppriseNotifications
 
             return [
                 'status' => NotificationDelivery::STATUS_FAILED,
-                'error' => self::redact('Apprise returned HTTP '.$status.'. '.(string) $response->body()),
+                'error' => 'Apprise returned HTTP '.$status.'.',
                 'retryable' => $status === 429 || $status === 424 || $status >= 500,
                 'connection' => false,
             ];
-        } catch (ConnectionException $e) {
-            Log::warning('Apprise notification delivery failed.', ['event' => $event, 'error' => self::redact($e->getMessage())]);
+        } catch (ConnectionException) {
+            Log::warning('Apprise notification delivery failed.', ['event' => $event, 'error' => 'Notification delivery failed.']);
 
             // One stalled endpoint per run is enough: later scheduled sends in
             // the same run fall back to the short timeout, so a sweep that
             // finds many devices offline cannot outlast its overlap lock.
             $this->scheduledStalled = $this->scheduled;
 
-            return ['status' => NotificationDelivery::STATUS_FAILED, 'error' => self::redact($e->getMessage()), 'retryable' => true, 'connection' => true];
-        } catch (Throwable $e) {
+            return ['status' => NotificationDelivery::STATUS_FAILED, 'error' => 'Notification delivery failed.', 'retryable' => true, 'connection' => true];
+        } catch (Throwable) {
             // Notifications must never break auth, presence, or audit APIs.
-            Log::warning('Apprise notification delivery failed.', ['event' => $event, 'error' => self::redact($e->getMessage())]);
+            Log::warning('Apprise notification delivery failed.', ['event' => $event, 'error' => 'Notification delivery failed.']);
 
-            return ['status' => NotificationDelivery::STATUS_FAILED, 'error' => self::redact($e->getMessage()), 'retryable' => false, 'connection' => false];
+            return ['status' => NotificationDelivery::STATUS_FAILED, 'error' => 'Notification delivery failed.', 'retryable' => false, 'connection' => false];
         }
     }
 

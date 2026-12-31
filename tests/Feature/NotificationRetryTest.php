@@ -65,6 +65,7 @@ function fakeApprise(): void
         $GLOBALS['appriseCalls'][] = [
             'timeout' => $options['timeout'],
             'connect' => $options['connect_timeout'],
+            'title' => $request['title'],
             'body' => $request['body'],
             'type' => $request['type'],
         ];
@@ -97,7 +98,13 @@ it('retries a timed-out delivery from the scheduler until it is sent', function 
     expect($first->status)->toBe('failed')
         ->and($first->attempts)->toBe(1)
         ->and($first->next_retry_at?->toDateTimeString())->toBe('2026-10-07 12:01:00')
-        ->and($first->error)->toContain('cURL error 28');
+        ->and($first->error)->toBe('Notification delivery failed.')
+        ->and($first->body)->toBe(appriseCalls()[0]['body'])->not->toContain('Device 1');
+
+    $first->forceFill([
+        'title' => 'Legacy host private.example.test',
+        'body' => '192.0.2.20 https://user:legacy-password@private.example.test',
+    ])->save();
 
     runSweep();
     expect(appriseCalls())->toHaveCount(1);
@@ -112,7 +119,9 @@ it('retries a timed-out delivery from the scheduler until it is sent', function 
         ->and($row->error)->toBeNull()
         ->and($row->body)->toBeNull()
         ->and(array_column(appriseCalls(), 'timeout'))->toBe([3, 15])
-        ->and(appriseCalls()[1]['body'])->toBe('Device 1 reported an alarm.')
+        ->and(appriseCalls()[1]['title'])->toBe('Security alarm')
+        ->and(appriseCalls()[1]['body'])->toBe(appriseCalls()[0]['body'])
+        ->and($row->title)->toBe('Security alarm')
         ->and(appriseCalls()[1]['type'])->toBe('failure')
         ->and(NotificationDelivery::query()->count())->toBe(1);
 });
@@ -243,7 +252,9 @@ it('drops a retry when a newer delivery for the same subject exists', function (
     expect($old->fresh()->status)->toBe('superseded')
         ->and($new->fresh()->status)->toBe('sent')
         ->and($new->fresh()->attempts)->toBe(2)
-        ->and(array_column(appriseCalls(), 'body'))->toBe(['First.', 'Second.', 'Second.']);
+        ->and(appriseCalls())->toHaveCount(3)
+        ->and(appriseCalls()[2]['body'])->toBe(appriseCalls()[1]['body'])
+        ->not->toContain('First.', 'Second.');
 });
 
 it('retries a recovery that timed out on the heartbeat path', function () {
