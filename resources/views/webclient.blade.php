@@ -59,7 +59,6 @@
             },
             webrtc: @json($webrtc ?? null),
             addressBook: @json($addressBook ?? null),
-            version: @json(config('idesk.build_version')),
             messages: @json($messages),
             workerUrl: '/rdclient/session.worker.js?v={{ $rdVer }}'
         };

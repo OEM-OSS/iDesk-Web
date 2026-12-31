@@ -73,7 +73,6 @@
                     myName: c.myName,
                     signalToken: c.signalToken || '',
                     webrtc: c.webrtc || null,
-                    version: @json(config('idesk.build_version')),
                     messages: @json($messages),
                     workerUrl: '/rdclient/session.worker.js?v={{ $rdVer }}',
                     share: {

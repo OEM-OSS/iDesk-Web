@@ -12,7 +12,6 @@ import {
   loggedOutFromSearch,
   newSessionId,
   normalizePeerId,
-  overlayVersion,
   peerIdFromSearch,
   peerStorageKey,
   resolveWorkerUrl,
@@ -89,7 +88,7 @@ export class TerminalApp {
         <span>${htl('force_relay_connection')}</span>
       </label>`;
     Object.assign(this.el, renderConnectCard(this.el.overlay, {
-      tagline: `${htl('remote_terminal')} ${overlayVersion(this.cfg)}`,
+      tagline: htl('remote_terminal'),
       extra: keep,
     }));
     this.el.keepCheckbox = this.el.overlay.querySelector<HTMLInputElement>('#rd-terminal-keep')!;

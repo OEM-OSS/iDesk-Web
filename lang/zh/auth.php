@@ -36,7 +36,7 @@ return [
     'sign_in_as_someone_else' => '以其他用户身份登录',
     'sign_in_failed' => '登录失败',
     'sign_in_failed_2' => '登录失败',
-    'sign_in_only_works_over' => '此处仅允许通过 HTTPS 登录（:setting），而此页面是通过 HTTP 打开的。请打开控制台的 :address 地址，或移除 :remove 以允许通过 HTTP 登录。',
+    'sign_in_only_works_over' => '此处仅允许通过 HTTPS 登录，请使用控制台的 HTTPS 地址。',
     'signed_in' => '已登录',
     'this_browser_is_new_to' => '控制台尚未见过此浏览器，因此我们已向 :address 发送了 6 位验证码。请在下方输入。',
     'this_browser_is_new_to_2' => '控制台尚未见过此浏览器，因此我们已通过邮件发送了 6 位验证码。请在下方输入。',

@@ -31,11 +31,7 @@
 
             @if ($httpsOnly ?? false)
                 <div class="alert alert-warning" role="alert">
-                    {!! __('auth.sign_in_only_works_over', [
-                        'setting' => '<code>SESSION_SECURE_COOKIE=true</code>',
-                        'address' => '<code>https://</code>',
-                        'remove' => '<code>SESSION_SECURE_COOKIE</code>',
-                    ]) !!}
+                    {{ __('auth.sign_in_only_works_over') }}
                 </div>
             @endif
 

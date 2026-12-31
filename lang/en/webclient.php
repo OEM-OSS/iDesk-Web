@@ -319,7 +319,7 @@ return [
     'restart_remote_device' => 'Restart remote device',
     'restart_remote_device_and_reconnect' => 'Restart the remote device and reconnect automatically?',
     'retry' => 'Retry',
-    'rustdesk_remote_console' => 'iDesk Remote Console',
+    'idesk_remote_console' => 'iDesk Remote Console',
     'save_password_on_this_device' => 'Save password on this device',
     'saved_password_click_change' => 'Saved password — click to change',
     'saving_your_downloads_folder_folder' => 'Saving to your Downloads folder (folder is read-only)',

@@ -319,7 +319,7 @@ return [
     'restart_remote_device' => '重启远程设备',
     'restart_remote_device_and_reconnect' => '重启远程设备并自动重连？',
     'retry' => '再试',
-    'rustdesk_remote_console' => 'iDesk 远程控制台',
+    'idesk_remote_console' => 'iDesk 远程控制台',
     'save_password_on_this_device' => '在此设备上保存密码',
     'saved_password_click_change' => '已保存密码——点击更改',
     'saving_your_downloads_folder_folder' => '正在保存到你的“下载”文件夹（文件夹为只读）',

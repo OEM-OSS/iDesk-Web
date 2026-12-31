@@ -36,7 +36,7 @@ return [
     'sign_in_as_someone_else' => 'Sign in as someone else',
     'sign_in_failed' => 'Sign-In Failed',
     'sign_in_failed_2' => 'Sign-in failed',
-    'sign_in_only_works_over' => 'Sign-in only works over HTTPS here (:setting), and this page was opened over HTTP. Open the console\'s :address address, or remove :remove to allow sign-in over HTTP.',
+    'sign_in_only_works_over' => 'Sign-in only works over HTTPS here. Open the console using its HTTPS address.',
     'signed_in' => 'Signed In',
     'this_browser_is_new_to' => 'This browser is new to the console, so we emailed a 6-digit code to :address. Enter it below.',
     'this_browser_is_new_to_2' => 'This browser is new to the console, so we emailed a 6-digit code. Enter it below.',

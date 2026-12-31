@@ -10,7 +10,14 @@ class DiagnosticsController extends Controller
 {
     public function index(FleetDiagnostics $diagnostics): View
     {
-        return view('diagnostics.index', ['report' => $diagnostics->report()]);
+        $report = $diagnostics->report();
+        if (! auth()->user()?->consoleAllows('setting', 'rw')) {
+            unset($report['application']['version'], $report['application']['channel'],
+                $report['application']['api_version'], $report['server_link']['agent'],
+                $report['fleet']['versions'], $report['fleet']['newest_reported_version']);
+        }
+
+        return view('diagnostics.index', compact('report'));
     }
 
     public function export(FleetDiagnostics $diagnostics): StreamedResponse

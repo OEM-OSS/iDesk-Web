@@ -189,7 +189,7 @@
 
     </div>
 
-    @if ($canSettings)
+    @if ($u?->consoleAllows('setting', 'rw'))
         <div class="rd-sidebar-foot">
             @php
                 $rdUpgrade = \App\Support\UpdateChecker::upgradeAvailable();

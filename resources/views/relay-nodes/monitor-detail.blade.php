@@ -35,7 +35,9 @@
             <h5 class="card-title text-break" id="{{ $detailId }}-name">{{ $selected->name }} <small class="text-muted">#{{ $selected->id }}</small></h5>
             <div class="d-flex flex-wrap align-items-center gap-2 text-muted mt-1">
                 <span class="rd-mono">{{ $selected->endpoint() }}</span>
-                <span class="badge bg-secondary-subtle text-secondary text-wrap text-break">{{ __('common.version') }} {{ $selected->server_version ?: '—' }}</span>
+                @if (auth()->user()?->consoleAllows('setting', 'rw'))
+                    <span class="badge bg-secondary-subtle text-secondary text-wrap text-break">{{ __('common.version') }} {{ $selected->server_version ?: '—' }}</span>
+                @endif
             </div>
         </div>
         <button type="button" class="rd-iconbtn flex-shrink-0" wire:click="details({{ $selected->id }})"

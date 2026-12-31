@@ -60,7 +60,6 @@ import { RESTART_RECONNECT_TIMEOUT_MS, nextRestartReconnectDelay } from '../core
 import { DROP_RECONNECT_TIMEOUT_MS, nextReconnectDelay, shouldAutoReconnect } from '../core/reconnect';
 import { buildLockScreenKeyCommand, buildSecurityControlMenu } from './session-controls-menu';
 import {
-  overlayVersion,
   QUALITY,
   STATE_LABEL,
   buildSessionConfig,
@@ -115,6 +114,7 @@ import { VoiceCallAttemptOwner } from './voice-call-attempt';
 import { remoteCommandAllowed, remoteInputAllowed, type RemoteInputChannel } from './view-only-policy';
 import { htl, tl, tn, lowerLabel } from '../i18n';
 import {
+  previousPreferenceKey,
   loadPrefs,
   resetCommands,
   resetPrefs,
@@ -737,7 +737,7 @@ export class RdApp {
         <img src="${logoUrl}" alt="" width="30" height="30">
         <span class="rd-tb-brandtext">
           <span class="rd-tb-name">iDesk</span>
-          <span class="rd-tb-sub">${htl('rustdesk_remote_console')}</span>
+          <span class="rd-tb-sub">${htl('idesk_remote_console')}</span>
         </span>
       </div>
       <div class="rd-tb-island">
@@ -2364,7 +2364,7 @@ export class RdApp {
     if (!shouldOfferHomeScreen(navigator as Navigator & { standalone?: boolean }, document.fullscreenEnabled === true)) return;
     try {
       if (localStorage.getItem(HOME_SCREEN_HINT_KEY)) return;
-      const alreadyShown = localStorage.getItem('cortendesk.rdhomescreenhint.v1') === '1';
+      const alreadyShown = localStorage.getItem(previousPreferenceKey('rdhomescreenhint')) === '1';
       localStorage.setItem(HOME_SCREEN_HINT_KEY, '1');
       if (alreadyShown) return;
     } catch {
@@ -2565,7 +2565,7 @@ export class RdApp {
 
   private renderOverlay(): void {
     Object.assign(this.el, renderConnectCard(this.el.overlay, {
-      tagline: `${htl('overlay_title')} ${overlayVersion(this.cfg)}`,
+      tagline: htl('overlay_title'),
     }));
     this.el.connectBtn.addEventListener('click', () => this.onConnectClick());
     this.el.reconnectCancel.addEventListener('click', () => {

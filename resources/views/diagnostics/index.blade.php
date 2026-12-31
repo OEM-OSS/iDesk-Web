@@ -33,14 +33,17 @@
             }
         }
         $checks = [
-            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'], 'detail' => \App\Support\BuildInfo::comparable() ? __('diagnostics.app_version', ['version' => $report['application']['version']]) : 'iDesk '.$report['application']['version']],
+            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'],
+                'detail' => isset($report['application']['version'])
+                    ? (\App\Support\BuildInfo::comparable() ? __('diagnostics.app_version', ['version' => $report['application']['version']]) : 'iDesk '.$report['application']['version'])
+                    : 'iDesk'],
             ['label' => __('diagnostics.database'), 'ok' => $report['database']['ok'], 'detail' => $report['database']['ok'] ? __('diagnostics.query_completed') : __('diagnostics.query_failed')],
             ...$servers,
             ['label' => __('diagnostics.public_api'), 'ok' => $report['services']['api']['ok'], 'detail' => __('diagnostics.route_registered', ['route' => $report['services']['api']['version_route']])],
             ['label' => __('diagnostics.websocket_bridge'), 'ok' => $report['services']['websocket_bridge']['ok'], 'detail' => \App\Support\Label::text($report['services']['websocket_bridge']['note'])],
             ['label' => __('diagnostics.scheduler'), 'ok' => $report['scheduler']['ok'], 'detail' => $report['scheduler']['ok'] ? __('diagnostics.heartbeat_is_fresh') : __('diagnostics.no_fresh_scheduler_heartbeat')],
             ['label' => __('diagnostics.id_server_link'), 'ok' => $report['server_link']['ok'], 'detail' => \App\Services\ServerLink::translatedNote($report['server_link'])
-                .($report['server_link']['agent'] ? ' ('.$report['server_link']['agent'].')' : '')
+                .(!empty($report['server_link']['agent']) ? ' ('.$report['server_link']['agent'].')' : '')
                 .($report['server_link']['mode'] === 'approved' ? ' '.__('diagnostics.server_access_approved_only') : '')],
             ['label' => __('diagnostics.smtp'), 'ok' => $report['smtp']['configured'] ? $report['smtp']['healthy'] : null, 'detail' => \App\Support\Label::text($report['smtp']['note'])],
         ];
@@ -84,28 +87,30 @@
                 @endforeach
             </div>
 
-            <p class="text-muted fs-13">
-                {{ __('diagnostics.version_status_is_relative_to') }}
-            </p>
+            @isset($report['fleet']['versions'])
+                <p class="text-muted fs-13">
+                    {{ __('diagnostics.version_status_is_relative_to') }}
+                </p>
 
-            @if ($report['fleet']['versions'])
-                <div class="table-responsive">
-                    <table class="table table-sm mb-0">
-                        <thead><tr><th>{{ __('common.client_version') }}</th><th>{{ __('common.devices') }}</th><th>{{ __('common.status') }}</th></tr></thead>
-                        <tbody>
-                            @foreach ($report['fleet']['versions'] as $version)
-                                <tr>
-                                    <td class="rd-mono">{{ $version['version'] }}</td>
-                                    <td>{{ $version['count'] }}</td>
-                                    <td>{{ \App\Support\Label::text($version['status']) }}</td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            @else
-                <p class="text-muted mb-0">{{ __('diagnostics.no_client_versions_have_been') }}</p>
-            @endif
+                @if ($report['fleet']['versions'])
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0">
+                            <thead><tr><th>{{ __('common.client_version') }}</th><th>{{ __('common.devices') }}</th><th>{{ __('common.status') }}</th></tr></thead>
+                            <tbody>
+                                @foreach ($report['fleet']['versions'] as $version)
+                                    <tr>
+                                        <td class="rd-mono">{{ $version['version'] }}</td>
+                                        <td>{{ $version['count'] }}</td>
+                                        <td>{{ \App\Support\Label::text($version['status']) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @else
+                    <p class="text-muted mb-0">{{ __('diagnostics.no_client_versions_have_been') }}</p>
+                @endif
+            @endisset
         </div>
     </div>
 @endsection

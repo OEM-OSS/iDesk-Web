@@ -10,7 +10,7 @@ $roles = \App\Support\IDeskEnvironment::embeddedRoles();
 
 return [
     // Keep GET /api/version independent of the deployed Web image and its release channel.
-    'api_version' => \App\Support\IDeskEnvironment::get('API_VERSION', $version),
+    'api_version' => \App\Support\IDeskEnvironment::get('API_VERSION', '1.24.4'),
     'build_version' => preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/D', $tag) ? $tag : $version,
     'build_channel' => $channel,
     'server_ref' => env('IDESK_SERVER_REF', env('IDESK_SERVER_VERSION', '')),

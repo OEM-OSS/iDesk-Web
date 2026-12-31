@@ -17,8 +17,6 @@ export type RdGlobalConfig = RelayRoute & {
   /** Same-origin console endpoint checked before opening each new connection. */
   accountUid?: string;
   ticketRefresh?: { url: string; csrfToken: string; book?: string | null };
-  /** Console version, injected per request — see OVERLAY_VERSION. */
-  version?: string;
   workerUrl?: string;
   /** Each session runs in a separate worker without access to the page's translations. */
   messages?: Catalog;
@@ -47,20 +45,6 @@ export type ShareInfo = {
 };
 
 export const QUALITY = { best: 4, balanced: 3, speed: 2 } as const; // ImageQuality enum values
-
-/**
- * Fallback only. The real version is injected per request by the console
- * (window.__RD__.version) and read via overlayVersion() below.
- *
- * The web client ships with the iDesk console and shares its runtime version.
- */
-export const OVERLAY_VERSION = 'dev';
-
-export function overlayVersion(cfg?: { version?: string } | null): string {
-  const v = cfg?.version?.trim();
-  if (!v) return OVERLAY_VERSION;
-  return escapeHtml(/^\d/.test(v) ? `v${v}` : v);
-}
 
 export const STATE_LABEL: Record<SessionState, string> = {
   connecting: tl('connecting'),

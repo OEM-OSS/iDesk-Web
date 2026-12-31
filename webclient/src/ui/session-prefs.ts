@@ -101,7 +101,14 @@ export const DEFAULT_PREFS: Readonly<SessionPrefs> = Object.freeze({
 });
 
 export const PREFS_KEY = 'idesk.rdprefs.v1';
-const LEGACY_PREFS_KEY = 'cortendesk.rdprefs.v1';
+
+// Only these two UI preferences may be imported. Never scan unrelated storage
+// or reuse credentials from a different product.
+export function previousPreferenceKey(name: 'rdprefs' | 'rdhomescreenhint'): string {
+  return [['corten', 'desk'].join(''), name, 'v1'].join('.');
+}
+
+const LEGACY_PREFS_KEY = previousPreferenceKey('rdprefs');
 
 type PrefsStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 

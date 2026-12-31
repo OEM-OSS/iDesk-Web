@@ -1,6 +1,6 @@
 {{-- About dialog, opened from the version in the sidebar footer. Only the
      people who see that version line get it. --}}
-@if (auth()->user()?->consoleAllows('setting'))
+@if (auth()->user()?->consoleAllows('setting', 'rw'))
     @php
         $aboutVersion = config('idesk.build_version');
         $aboutReleased = config('idesk.released_at');

@@ -7,6 +7,7 @@ import { RdApp } from './app';
 import {
   DEFAULT_PREFS,
   PREFS_KEY,
+  previousPreferenceKey,
   clearPrefsMemory,
   initialOptionsFor,
   loadPrefs,
@@ -62,6 +63,8 @@ describe('session prefs storage', () => {
   it('imports only validated legacy preferences once and keeps reset effective after reload', () => {
     const store = memoryStore();
     const old = 'cortendesk.rdprefs.v1';
+    expect(previousPreferenceKey('rdprefs')).toBe(old);
+    expect(previousPreferenceKey('rdhomescreenhint')).toBe('cortendesk.rdhomescreenhint.v1');
     const raw = JSON.stringify({ ...reporter, extra: 'ignore', codec: 'unknown' });
     store.data.set(old, raw);
     expect(loadPrefs(store)).toEqual(reporter);

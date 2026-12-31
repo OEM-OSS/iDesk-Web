@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\Role;
 use App\Models\User;
+use App\Services\ServerLink;
 use App\Support\Asset;
 
 /*
@@ -22,10 +24,60 @@ it('separates static assets across two commits with the same API version', funct
     expect(Asset::url('assets/css/idesk.css'))->not->toBe($first)->not->toContain('bbbbbbbbbbbb');
 });
 
-it('falls back to the file time for a manual install', function () {
+it('keys manual installs by contents and refreshes the browser bundle as one unit', function () {
     config(['idesk.build_sha' => null, 'idesk.build_version' => '1.2.3']);
-    $path = 'assets/css/idesk.css';
-    expect(Asset::version($path))->toBe('1.2.3-'.filemtime(public_path($path)));
+    $original = public_path();
+    $dir = sys_get_temp_dir().'/idesk-assets-'.bin2hex(random_bytes(8));
+    mkdir($dir.'/rdclient', 0700, true);
+    $this->app->usePublicPath($dir);
+    $files = ['rdclient/app.js', 'rdclient/session.worker.js', 'rdclient/app.css'];
+    try {
+        foreach ($files as $file) {
+            file_put_contents(public_path($file), $file);
+        }
+        $first = Asset::version($files[0]);
+        expect($first)->toMatch('/^web-[0-9a-f]{16}$/');
+        config(['idesk.build_version' => '9.9.9']);
+        touch(public_path($files[1]), 1);
+        expect(Asset::version($files[1]))->toBe($first);
+        file_put_contents(public_path($files[1]), 'changed');
+        touch(public_path($files[1]), 1);
+        $next = Asset::version($files[0]);
+        expect($next)->not->toBe($first);
+        foreach ($files as $file) {
+            expect(Asset::version($file))->toBe($next);
+        }
+    } finally {
+        $this->app->usePublicPath($original);
+        foreach ($files as $file) {
+            if (is_file($dir.'/'.$file)) {
+                unlink($dir.'/'.$file);
+            }
+        }
+        rmdir($dir.'/rdclient');
+        rmdir($dir);
+    }
+});
+
+it('omits deployment identity from public, authenticated and read-only pages', function () {
+    config([
+        'idesk.build_version' => 'test-abcdef123456', 'idesk.build_channel' => 'private-channel',
+        'idesk.api_version' => '1.24.4', 'idesk.build_sha' => null,
+    ]);
+    $this->get('/api/version')->assertContent('1.24.4');
+    $this->get('/s')->assertOk()->assertDontSee('test-abcdef123456');
+    $role = Role::create(['name' => 'Observer', 'permissions' => Role::normalizePermissions(['setting' => 'r'])]);
+    $viewer = User::factory()->create(['role_id' => $role->id]);
+    ServerLink::recordPull('private-agent/8.7.6');
+    foreach (['/', '/diagnostics', '/webclient'] as $page) {
+        $this->actingAs($viewer)->get($page)->assertOk()
+            ->assertDontSee('test-abcdef123456')->assertDontSee('private-channel')
+            ->assertDontSee('private-agent')->assertDontSee('id="rd-about"', false);
+    }
+    $admin = User::factory()->admin()->create();
+    $this->actingAs($admin)->get('/diagnostics')->assertOk()
+        ->assertSee('test-abcdef123456')->assertSee('private-agent');
+    $this->actingAs($admin)->get('/webclient')->assertOk()->assertDontSee('test-abcdef123456');
 });
 
 it('uses the same commit for the main module, worker and stylesheet', function () {

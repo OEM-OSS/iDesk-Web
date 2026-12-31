@@ -56,7 +56,8 @@ it('explains HTTPS-only cookies on the login page over http', function () {
 
     $this->get('/login')
         ->assertOk()
-        ->assertSee('Sign-in only works over HTTPS here', false);
+        ->assertSee('Sign-in only works over HTTPS here', false)
+        ->assertDontSee('SESSION_SECURE_COOKIE');
 
     $this->get('https://localhost/login')
         ->assertOk()
