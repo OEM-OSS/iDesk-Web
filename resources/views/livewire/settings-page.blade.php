@@ -973,12 +973,24 @@
                             </div>
                             <div class="card-body">
                                 <div class="mb-3">
-                                    <label class="form-label">{{ __('settings.log_retention_days') }}</label>
+                                    <label for="logRetentionDays" class="form-label">{{ __('settings.log_retention_days') }}</label>
                                     <input type="number" class="form-control @error('logRetentionDays') is-invalid @enderror"
-                                           wire:model="logRetentionDays" min="0" max="3650" style="max-width: 140px;">
+                                           id="logRetentionDays" wire:model="logRetentionDays" min="0" max="3650" style="max-width: 140px;">
                                     @error('logRetentionDays') <div class="invalid-feedback">{{ $message }}</div> @enderror
                                     <div class="form-text">{{ __('settings.connection_file_transfer_login_and') }} <strong>{{ __('settings.0_keeps_logs_forever') }}</strong></div>
                                 </div>
+                                @foreach ($retentionFields as $tier => $field)
+                                    <div class="mb-3" wire:key="retention-{{ $tier }}">
+                                        <label for="{{ $field }}" class="form-label">{{ $retentionLabels[$tier] }}</label>
+                                        <div class="input-group has-validation">
+                                            <input id="{{ $field }}" type="number" min="0" max="3650" wire:model="{{ $field }}"
+                                                   class="form-control @error($field) is-invalid @enderror"
+                                                   placeholder="{{ __('settings.retention_inherit') }}">
+                                            <span class="input-group-text">{{ __('settings.retention_day_unit') }}</span>
+                                            @error($field) <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                        </div>
+                                    </div>
+                                @endforeach
                                 <div class="d-flex flex-wrap gap-2">
                                     <button type="button" class="btn btn-primary" wire:click="save" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('common.save') }}</button>
                                     <button type="button" class="btn btn-light" wire:click="pruneNow" @disabled(! $canManageSettings)>
@@ -991,7 +1003,19 @@
                                 </div>
                                 @if ($prunePreview && $canManageSettings)
                                     <div class="alert alert-warning mt-2" role="alert">
-                                        <p>{{ __('settings.delete_logs_older_than_confirm', ['days' => $prunePreview['days'], 'cutoff' => $prunePreview['cutoff']]) }}</p>
+                                        <p>{{ __('settings.delete_logs_older_than_confirm') }}</p>
+                                        <dl class="mb-2">
+                                            @foreach ($prunePreview['tiers'] as $tier => $stats)
+                                                <dt>{{ $retentionLabels[$tier] }}</dt>
+                                                <dd>
+                                                    @if ($stats['days'] > 0)
+                                                        {{ __('settings.prune_tier_preview', ['days' => $stats['days'], 'cutoff' => $stats['cutoff'], 'count' => $stats['count']]) }}
+                                                    @else
+                                                        {{ __('settings.prune_skipped') }}
+                                                    @endif
+                                                </dd>
+                                            @endforeach
+                                        </dl>
                                         <button type="button" class="btn btn-danger" wire:click="confirmPrune" wire:loading.attr="disabled">{{ __('settings.prune_now') }}</button>
                                         <button type="button" class="btn btn-light" wire:click="cancelPrune">{{ __('common.cancel') }}</button>
                                     </div>

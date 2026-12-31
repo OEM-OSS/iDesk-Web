@@ -61,7 +61,19 @@ class SettingsPage extends Component
     /** Whether the sign-in page links to the published client downloads. */
     public bool $downloadsOnLogin = true;
 
+    private const RETENTION_FIELDS = [
+        'sessions' => 'logRetentionSessionsDays',
+        'security' => 'logRetentionSecurityDays',
+        'audit' => 'logRetentionAuditDays',
+    ];
+
     public mixed $logRetentionDays = 365;
+
+    public mixed $logRetentionSessionsDays = null;
+
+    public mixed $logRetentionSecurityDays = null;
+
+    public mixed $logRetentionAuditDays = null;
 
     #[Locked]
     public ?array $prunePreview = null;
@@ -266,7 +278,11 @@ class SettingsPage extends Component
         $this->rdgenUrl = Setting::get('rdgen_url', config('idesk.rdgen_url')) ?? '';
         $this->displayClientScheme(ClientLink::scheme());
         $this->downloadsOnLogin = Setting::get('downloads_on_login', config('idesk.downloads_on_login') ? '1' : '0') === '1';
-        $this->logRetentionDays = (int) (Setting::get('log_retention_days', (string) config('idesk.log_retention_days')) ?: 0);
+        $retention = PruneLogs::settings();
+        $this->logRetentionDays = $retention['days'];
+        foreach (self::RETENTION_FIELDS as $tier => $field) {
+            $this->{$field} = $retention[$tier];
+        }
         $this->requireDeviceApproval = (bool) Setting::get('require_device_approval', '0');
         $this->autoApproveSignedIn = DeviceEnrollment::autoApproveSignedIn();
         $this->newDevicesIncomingOnly = DeviceEnrollment::newDevicesIncomingOnly();
@@ -432,7 +448,7 @@ class SettingsPage extends Component
             str_starts_with($root, 'oidc') => 'sso',
             str_starts_with($root, 'smtp') => 'email',
             str_starts_with($root, 'apprise') => 'notifications',
-            $root === 'logRetentionDays' => 'maintenance',
+            $root === 'logRetentionDays' || in_array($root, self::RETENTION_FIELDS, true) => 'maintenance',
             in_array($root, ['twoFactorRequired', 'twoFactorRequiredAdmins', 'emailLoginVerification', 'emailTrustedDeviceDays'], true) => 'security',
             in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientPublicStun', 'webClientWebRtcRelayOnly', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
             default => null,
@@ -452,9 +468,7 @@ class SettingsPage extends Component
                 'onlineWindow' => 'required|integer|min:20|max:600',
                 'rdgenUrl' => 'nullable|url:http,https|max:255',
                 'clientUrlScheme' => 'nullable|string|max:64',
-                ...($actor->consoleAllows('audit', 'rw') ? [
-                    'logRetentionDays' => self::retentionRules(0),
-                ] : []),
+                ...($actor->consoleAllows('audit', 'rw') ? self::retentionRules() : []),
                 'defaultDeviceGroupId' => 'required|integer|min:0',
                 'serverAccessMode' => 'required|in:'.ServerLink::MODE_OPEN.','.ServerLink::MODE_APPROVED,
                 'relayServers' => 'array',
@@ -573,7 +587,14 @@ class SettingsPage extends Component
         }
         Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
         if ($actor->consoleAllows('audit', 'rw')) {
-            Setting::put('log_retention_days', (string) $this->logRetentionDays);
+            DB::transaction(function () {
+                $settings = $this->retentionForm();
+                Setting::put('log_retention_days', (string) $settings['days']);
+                foreach (self::RETENTION_FIELDS as $tier => $_) {
+                    $days = $settings[$tier];
+                    Setting::put("log_retention_{$tier}_days", $days === null ? null : (string) $days);
+                }
+            });
             $this->prunePreview = null;
         }
         Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
@@ -691,29 +712,61 @@ class SettingsPage extends Component
         $this->saved = true;
     }
 
-    private static function retentionRules(int $minimum): array
+    private static function retentionLabels(): array
     {
-        // FILTER_VALIDATE_INT alone also treats JSON true as a one-day window.
-        return ['bail', 'required', static function ($field, $value, $fail) {
-            if (! is_int($value) && ! is_string($value)) {
-                $fail(__('validation.integer', ['attribute' => $field]));
-            }
-        }, 'integer', 'min:'.$minimum, 'max:3650'];
+        return [
+            'sessions' => __('settings.log_retention_sessions_days'),
+            'security' => __('settings.log_retention_security_days'),
+            'audit' => __('settings.log_retention_audit_days'),
+        ];
     }
 
-    /** Preview only. An immediate cleanup never changes the scheduled policy. */
+    private static function retentionRules(): array
+    {
+        // FILTER_VALIDATE_INT alone also treats JSON true as a one-day window.
+        $days = [static function ($field, $value, $fail) {
+            if (! is_int($value) && ! is_string($value)) {
+                $fail(__('validation.integer', ['attribute' => __("validation.attributes.{$field}")]));
+            }
+        }, 'integer', 'min:0', 'max:3650'];
+
+        return ['logRetentionDays' => ['bail', 'required', ...$days]]
+            + array_fill_keys(self::RETENTION_FIELDS, ['bail', 'nullable', ...$days]);
+    }
+
+    private function retentionForm(): array
+    {
+        $form = ['days' => (int) $this->logRetentionDays];
+        foreach (self::RETENTION_FIELDS as $tier => $field) {
+            $value = trim((string) $this->{$field});
+            $form[$tier] = $value === '' ? null : (int) $value;
+        }
+
+        return $form;
+    }
+
+    /** An immediate cleanup never changes the scheduled policy. */
     public function pruneNow(): void
     {
         $this->authorizeConsole('setting', 'rw');
         $this->authorizeConsole('audit', 'rw');
         $this->pruneResult = '';
         $this->prunePreview = null;
-        $this->validate(['logRetentionDays' => self::retentionRules(1)]);
-        $days = (int) $this->logRetentionDays;
+        $this->validate(self::retentionRules());
+        $form = $this->retentionForm();
+        $windows = PruneLogs::windows($form);
+        if (! array_filter($windows)) {
+            $this->addError('logRetentionDays', __('settings.prune_disabled'));
+
+            return;
+        }
+        $asOf = now()->startOfSecond();
         $this->prunePreview = [
-            'days' => $days,
-            'scheduled' => Setting::get('log_retention_days'),
-            'cutoff' => now()->subDays($days)->startOfSecond()->toIso8601String(),
+            'days' => $form['days'],
+            'requested' => $form,
+            'scheduled' => PruneLogs::settings(),
+            'asOf' => $asOf->toDateTimeString(),
+            'tiers' => PruneLogs::preview($windows, $asOf),
         ];
     }
 
@@ -728,15 +781,43 @@ class SettingsPage extends Component
         $this->authorizeConsole('audit', 'rw');
         $preview = $this->prunePreview;
         $this->prunePreview = null;
-        $this->validate(['logRetentionDays' => self::retentionRules(1)]);
-        if ($preview === null || $preview['days'] !== (int) $this->logRetentionDays
-            || $preview['scheduled'] !== Setting::get('log_retention_days')) {
+        $this->validate(self::retentionRules());
+        $form = $this->retentionForm();
+        if ($preview === null || $preview['requested'] !== $form || $preview['scheduled'] !== PruneLogs::settings()) {
             $this->addError('logRetentionDays', __('settings.preview_again'));
 
             return;
         }
-        $this->pruneResult = PruneLogs::pruneBefore(Carbon::parse($preview['cutoff']), $preview['days']);
-        ConsoleAudit::record('logs.prune', 'Pruned logs before '.$preview['cutoff'].' ('.$preview['days'].' days)', 'logs', null);
+
+        $windows = PruneLogs::windows($form);
+        $asOf = Carbon::parse($preview['asOf']);
+        if ($preview['tiers'] !== PruneLogs::preview($windows, $asOf)) {
+            $this->addError('logRetentionDays', __('settings.preview_again'));
+
+            return;
+        }
+
+        $counts = DB::transaction(function () use ($windows, $asOf, $preview) {
+            $counts = PruneLogs::prune($windows, $asOf, $preview['tiers']);
+            foreach ($counts as $tier => $deleted) {
+                if ($deleted !== $preview['tiers'][$tier]['count']) {
+                    throw ValidationException::withMessages(['logRetentionDays' => __('settings.preview_again')]);
+                }
+            }
+            ConsoleAudit::record('logs.prune', sprintf(
+                'Pruned %d logs as of %s (days: sessions %d, security %d, audit %d)',
+                array_sum($counts), $preview['asOf'], $windows['sessions'], $windows['security'], $windows['audit']
+            ), 'logs', null);
+
+            return $counts;
+        });
+
+        $lines = [];
+        foreach (self::retentionLabels() as $tier => $label) {
+            $lines[] = __('settings.cleared_table', ['table' => $label, 'count' => $counts[$tier]]);
+        }
+        $lines[] = __('settings.cleared_total', ['count' => array_sum($counts)]);
+        $this->pruneResult = implode("\n", $lines);
     }
 
     public function clearAllLogs(): void
@@ -745,7 +826,7 @@ class SettingsPage extends Component
         $this->authorizeConsole('audit', 'rw');
 
         $this->prunePreview = null;
-        $this->resetValidation('logRetentionDays');
+        $this->resetValidation(array_keys(self::retentionRules()));
         $this->pruneResult = PruneLogs::clearAll();
         // The new audit entry must survive clearing console_audits.
         ConsoleAudit::record('logs.clear', 'Cleared all historical logs and retained ongoing sessions', 'logs', null);
@@ -975,6 +1056,8 @@ class SettingsPage extends Component
 
         return view('livewire.settings-page', [
             'appUrlIsLocal' => self::appUrlIsLocal(),
+            'retentionFields' => self::RETENTION_FIELDS,
+            'retentionLabels' => self::retentionLabels(),
             'apiUrl' => rtrim(config('app.url'), '/'),
             'defaultIdServer' => trim((string) config('idesk.id_server')),
             'effectiveIdServer' => Setting::server('id_server'),

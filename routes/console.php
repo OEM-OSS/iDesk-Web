@@ -21,11 +21,11 @@ $releaseOnSignals = function_exists('pcntl_signal') && function_exists('pcntl_as
 // prune-logs, so a backup holds a day's logs the pruner is about to drop.
 Schedule::command('idesk:backup --scheduled')->dailyAt('03:30')->withoutOverlapping(30, $releaseOnSignals);
 
-// Retention: prune old audit/log rows nightly (no-op when retention is 0).
+// Each log category inherits the default unless it has its own retention window.
 Schedule::command('idesk:prune-logs')->dailyAt('04:10');
 
-// Hygiene: dead invitation links and expired device trust (PLAN D1). Separate
-// from prune-logs, which no-ops when log retention is 0.
+// Expired credentials and ended share sessions are swept even if all log
+// categories are configured to keep their history indefinitely.
 Schedule::command('idesk:prune-invitations')->dailyAt('04:20');
 
 // Sessions on devices that have gone silent (issue #10). Frequent, not nightly:
