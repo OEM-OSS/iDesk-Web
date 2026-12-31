@@ -182,6 +182,7 @@ export class FilePanel {
   private state: SessionState = 'closed';
   private peerLabel = '';
   private peerPlatform = '';
+  private peerSkipsUnreadable = false;
   private sep: '\\' | '/' = '/';
   private showHidden = false;
   private nextId = 1;
@@ -291,6 +292,7 @@ export class FilePanel {
   private teardown(): void {
     this.cancelInitialDirectory();
     this.peerPlatform = '';
+    this.peerSkipsUnreadable = false;
     this.sep = '/';
     this.remoteAtDriveList = false;
     const w = this.worker;
@@ -619,6 +621,11 @@ export class FilePanel {
         this.renderRemote();
         break;
       case 'peerInfo':
+        try {
+          this.peerSkipsUnreadable = JSON.parse(ev.platformAdditions || '{}')?.skip_unreadable === true;
+        } catch {
+          this.peerSkipsUnreadable = false;
+        }
         if (ev.platform) {
           this.peerPlatform = ev.platform;
           this.sep = sepForPlatform(this.peerPlatform);
@@ -1100,7 +1107,8 @@ export class FilePanel {
         c: 'ftSend',
         id,
         path: joinRemote(ctx.path, entry.name, ctx.sep),
-        includeHidden: job.directory || this.showHidden,
+        // Old peers ignore field 6 but still honor the hidden-file flag.
+        includeHidden: this.showHidden || (!!job.directory && this.peerSkipsUnreadable),
         skipUnreadable: !!job.directory,
         fileNum: 0,
       });

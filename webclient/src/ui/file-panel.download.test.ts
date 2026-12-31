@@ -400,6 +400,25 @@ function browsing() {
   return { panel, listed };
 }
 
+it('includes hidden children automatically only for an explicitly capable peer', async () => {
+  const { panel } = browsing();
+  panel.el.remoteSub = {};
+  panel.showHidden = false;
+  const request = async (platformAdditions: string, kind = 'dir') => {
+    panel.onEvent({ t: 'peerInfo', platform: 'Linux', hostname: 'host', platformAdditions });
+    await panel.startDownloadOf([{ name: 'folder', kind, size: 1 }]);
+    return panel.post.mock.lastCall[0];
+  };
+  const capable = '{"skip_unreadable":true}';
+  expect(await request(capable)).toMatchObject({ c: 'ftSend', includeHidden: true, skipUnreadable: true });
+  expect(await request(capable, 'file')).toMatchObject({ includeHidden: false, skipUnreadable: false });
+  for (const legacy of ['', '{', '{"skip_unreadable":"true"}']) {
+    expect(await request(legacy)).toMatchObject({ includeHidden: false, skipUnreadable: true });
+  }
+  panel.showHidden = true;
+  expect(await request('')).toMatchObject({ includeHidden: true, skipUnreadable: true });
+});
+
 it('navigates Windows drive rows as absolute roots and disables writes on the drive list', () => {
   const { panel, listed } = browsing();
   panel.el.remoteSub = {};
