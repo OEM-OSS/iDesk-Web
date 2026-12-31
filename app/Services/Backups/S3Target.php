@@ -55,6 +55,8 @@ final class S3Target implements RemoteTarget
 
     public function put(string $localPath, string $name, ?int $partialSize = null): void
     {
+        BackupCipher::assertUploadAllowed($localPath, $name);
+
         $condition = ['If-None-Match' => '*'];
         $digest = null;
         if ($partialSize !== null) {
@@ -268,7 +270,7 @@ final class S3Target implements RemoteTarget
             if ($stream === false) {
                 throw new RuntimeException("Cannot read {$bodyFile}.");
             }
-            $pending = $pending->withBody(Utils::streamFor($stream), 'application/x-tar');
+            $pending = $pending->withBody(Utils::streamFor($stream), str_ends_with($key, '.tar.enc') ? 'application/octet-stream' : 'application/x-tar');
         } elseif ($inlineBody !== null) {
             $pending = $pending->withBody($inlineBody, 'application/x-tar');
         }

@@ -15,6 +15,8 @@ class BackupController extends Controller
 
         ConsoleAudit::record('backup.download', 'Downloaded backup '.$name, 'backup', $name);
 
-        return response()->download($path, $name, ['Content-Type' => 'application/x-tar']);
+        $type = str_ends_with($name, '.tar.enc') ? 'application/octet-stream' : 'application/x-tar';
+
+        return response()->download($path, $name, ['Content-Type' => $type]);
     }
 }

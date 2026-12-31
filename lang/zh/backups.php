@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'encrypted' => '已加密',
+    'restore_passphrase' => '备份解密口令（可选）',
+    'restore_key_hint' => '仅用于下一次从列表或上传文件恢复。留空使用容器已配置的密钥。',
     'access_key_id' => '访问密钥 ID',
     'all_three_apply_at_once' => '三项同时生效：保留最新的 :daily 个备份、最近 :weekly 周每周的第一个备份，以及最近 :monthly 个月每月的第一个备份。每次运行后，其余备份都会被删除。设为 0 则关闭该层级。',
     'and_id_servers_key_pair' => '以及 ID 服务器的密钥对和对端数据库',

@@ -21,10 +21,11 @@ use Illuminate\Support\Str;
 use PDO;
 use PharData;
 use RuntimeException;
+use SensitiveParameter;
 use Throwable;
 
 /**
- * Backups: one .tar per backup holding the whole database as gzipped JSON
+ * Backups: one .tar or encrypted .tar.enc per backup holding the whole database as gzipped JSON
  * lines (one file per table), the settings that live in it, and the files
  * outside it that an install cannot be rebuilt without: the APP_KEY the
  * encrypted settings depend on, the server link secret, and the embedded ID
@@ -58,7 +59,7 @@ class BackupService
     public const PREFIX = self::APP.'-backup-';
 
     /** A backup file name: our prefix, a timestamp, an optional tag. Also what the download route accepts. */
-    public const NAME_PATTERN = '/\A(?:idesk|cortendesk)-backup-(\d{8}-\d{6})(?:-[a-z0-9]{1,16})?\.tar\z/';
+    public const NAME_PATTERN = '/\A(?:idesk|cortendesk)-backup-(\d{8}-\d{6})(?:-[a-z0-9]{1,16})?\.tar(?:\.enc)?\z/';
 
     /** Transient and installation-local state excluded from the archive and table replacement. */
     public const SKIP_TABLES = [
@@ -278,14 +279,14 @@ class BackupService
                 continue;
             }
             $path = $dir.'/'.$name;
-            if (! is_file($path) || ($size = @filesize($path)) === false) {
+            if (is_link($path) || ! is_file($path) || ($size = @filesize($path)) === false) {
                 throw new RuntimeException("Cannot inspect backup {$name}.");
             }
 
             // A sidecar another user wrote (artisan run as root) is skipped,
             // not fatal. Use the embedded timestamp when the sidecar is missing.
             $manifest = null;
-            if (is_readable($path.'.json')) {
+            if (! is_link($path.'.json') && is_readable($path.'.json')) {
                 $decoded = json_decode((string) @file_get_contents($path.'.json'), true);
                 $manifest = is_array($decoded) ? $decoded : null;
             }
@@ -322,7 +323,7 @@ class BackupService
         }
         $path = $this->directory().'/'.$name;
 
-        return is_file($path) ? $path : null;
+        return ! is_link($path) && is_file($path) ? $path : null;
     }
 
     public function delete(string $name, ?RemoteTarget $target = null): void
@@ -541,6 +542,10 @@ class BackupService
                 }
                 throw new RuntimeException("Cannot inspect backup {$name}.");
             }
+            // Keep historical plaintext for local recovery without copying it off site.
+            if (config('idesk.backup_require_encryption') && ! str_ends_with($name, '.tar.enc')) {
+                continue;
+            }
             if ($present && $remote[$name] === null) {
                 continue;
             }
@@ -637,17 +642,18 @@ class BackupService
      *
      * @return string the stored name
      */
-    public function import(string $sourcePath, string $originalName): string
+    public function import(string $sourcePath, string $originalName, #[SensitiveParameter] ?string $passphrase = null): string
     {
-        $manifest = $this->readManifest($sourcePath);
+        $manifest = $this->readManifest($sourcePath, $passphrase);
+        $suffix = ($manifest['encrypted'] ?? false) ? '.tar.enc' : '.tar';
 
-        $name = preg_match(self::NAME_PATTERN, $originalName) ? $originalName : null;
+        $name = preg_match(self::NAME_PATTERN, $originalName) && str_ends_with($originalName, $suffix) ? $originalName : null;
         $dir = $this->directory();
         if ($name === null || is_file($dir.'/'.$name)) {
             $base = self::PREFIX.now()->format('Ymd-His').'-upload';
-            $name = $base.'.tar';
+            $name = $base.$suffix;
             for ($i = 2; is_file($dir.'/'.$name); $i++) {
-                $name = $base.$i.'.tar';
+                $name = $base.$i.$suffix;
             }
         }
 
@@ -670,11 +676,7 @@ class BackupService
             } finally {
                 fclose($target);
             }
-            $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-            if (file_put_contents($path.'.json', $json) !== strlen($json)) {
-                throw new RuntimeException('Could not store the uploaded backup manifest.');
-            }
-            @chmod($path.'.json', 0600);
+            $this->writeSummary($path, $manifest);
         } catch (Throwable $e) {
             @unlink($path.'.json');
             @unlink($path);
@@ -682,6 +684,27 @@ class BackupService
         }
 
         return $name;
+    }
+
+    private function writeSummary(string $path, array $manifest): void
+    {
+        if (str_ends_with($path, '.enc')) {
+            $created = $manifest['created_at'] ?? null;
+            $manifest = [
+                'format' => BackupCipher::FORMAT,
+                'encrypted' => true,
+                'created_at' => is_string($created) && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)\z/', $created)
+                    ? $created : self::createdAtFromName(basename($path))?->toIso8601String(),
+                'trigger' => in_array($manifest['trigger'] ?? null, ['scheduled', 'manual'], true) ? $manifest['trigger'] : 'unknown',
+                'tables' => count($manifest['tables']),
+                'rows' => array_sum($manifest['tables']),
+            ];
+        }
+        $json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if (is_link($path.'.json') || file_put_contents($path.'.json', $json) !== strlen($json)) {
+            throw new RuntimeException('Could not store the backup manifest.');
+        }
+        @chmod($path.'.json', 0600);
     }
 
     // ---- create -----------------------------------------------------------
@@ -697,7 +720,11 @@ class BackupService
     private function createArchive(string $trigger): array
     {
         $dir = $this->directory();
-        $work = $dir.'/.work-'.bin2hex(random_bytes(4));
+        $key = BackupCipher::configuredKey();
+        if ($key === null && config('idesk.backup_require_encryption')) {
+            throw new RuntimeException('A backup key is required.');
+        }
+        $work = $this->workspace('work');
 
         try {
             // Before the restart a new dump would mix restored rows with the old server.
@@ -734,10 +761,11 @@ class BackupService
                 throw new RuntimeException('Could not write the backup manifest.');
             }
 
-            $name = self::PREFIX.now()->format('Ymd-His').'.tar';
+            $suffix = $key === null ? '.tar' : '.tar.enc';
+            $name = self::PREFIX.now()->format('Ymd-His').$suffix;
             $path = $dir.'/'.$name;
             for ($i = 2; is_file($path); $i++) {
-                $name = self::PREFIX.now()->format('Ymd-His')."-{$i}.tar";
+                $name = self::PREFIX.now()->format('Ymd-His')."-{$i}".$suffix;
                 $path = $dir.'/'.$name;
             }
 
@@ -752,12 +780,17 @@ class BackupService
             }
             unset($tar);
 
-            if (! rename($work.'/archive.tar', $path)) {
+            $archive = $work.'/archive.tar';
+            if ($key !== null) {
+                BackupCipher::encrypt($archive, $archive.'.enc', $key);
+                $archive .= '.enc';
+                $manifest['format'] = BackupCipher::FORMAT;
+                $manifest['encrypted'] = true;
+            }
+            if (! chmod($archive, 0600) || ! rename($archive, $path)) {
                 throw new RuntimeException("Could not write {$path}.");
             }
-            @chmod($path, 0600);
-            file_put_contents($path.'.json', $json);
-            @chmod($path.'.json', 0600);
+            $this->writeSummary($path, $manifest);
 
             return ['name' => $name, 'path' => $path, 'size' => (int) filesize($path), 'manifest' => $manifest];
         } finally {
@@ -913,7 +946,73 @@ class BackupService
      *
      * @return array<string, mixed>
      */
-    public function readManifest(string $path): array
+    public function readManifest(string $path, #[SensitiveParameter] ?string $passphrase = null): array
+    {
+        return $this->withArchive($path, $passphrase, function (string $tar, bool $encrypted) {
+            $manifest = $this->readPlainManifest($tar);
+            unset($manifest['encrypted']);
+            if ($encrypted) {
+                $manifest['format'] = BackupCipher::FORMAT;
+                $manifest['encrypted'] = true;
+            }
+
+            return $manifest;
+        });
+    }
+
+    /** Validate every table without invoking restore, locks, staging or database writes. */
+    public function verify(string $path, #[SensitiveParameter] ?string $passphrase = null): array
+    {
+        return $this->withArchive($path, $passphrase, function (string $plain) {
+            $manifest = $this->readPlainManifest($plain);
+            $archive = $this->openTar($plain);
+            $work = $this->workspace('verify');
+            try {
+                foreach ($manifest['tables'] as $table => $expected) {
+                    $member = "db/{$table}.ndjson.gz";
+                    if (! $archive[$member]->isFile() || $archive[$member]->isLink()
+                        || ! $archive->extractTo($work, [$member])) {
+                        throw new RuntimeException('Invalid backup table.');
+                    }
+                    $file = $work.'/'.$member;
+                    if (! is_file($file) || is_link($file) || iterator_count($this->readRows($file)) !== $expected) {
+                        throw new RuntimeException('The row count does not match the backup manifest.');
+                    }
+                    unlink($file);
+                }
+
+                return ['tables' => count($manifest['tables']), 'rows' => array_sum($manifest['tables'])];
+            } finally {
+                $this->removeTree($work);
+            }
+        });
+    }
+
+    private function withArchive(string $path, #[SensitiveParameter] ?string $passphrase, callable $operation): array
+    {
+        if (! is_file($path) || ! is_readable($path)) {
+            throw new RuntimeException('Backup is unavailable.');
+        }
+        if (! BackupCipher::encrypted($path)) {
+            if (str_ends_with($path, '.tar.enc')) {
+                throw new RuntimeException('Invalid encrypted backup header.');
+            }
+
+            return $operation($path, false);
+        }
+
+        $work = $this->workspace('decrypt');
+        try {
+            $plain = $work.'/archive.tar';
+            BackupCipher::decrypt($path, $plain, BackupCipher::requireKey($passphrase));
+
+            return $operation($plain, true);
+        } finally {
+            $this->removeTree($work);
+        }
+    }
+
+    private function readPlainManifest(string $path): array
     {
         try {
             $tar = $this->openTar($path);
@@ -938,7 +1037,7 @@ class BackupService
             throw new RuntimeException('The backup is missing required data.');
         }
         foreach ($manifest['tables'] as $table => $count) {
-            if (! is_string($table) || ! is_int($count) || $count < 0 || ! isset($tar["db/{$table}.ndjson.gz"])) {
+            if (! is_string($table) || ! preg_match('/\A[a-zA-Z0-9_]+\z/', $table) || ! is_int($count) || $count < 0 || ! isset($tar["db/{$table}.ndjson.gz"])) {
                 throw new RuntimeException('The backup has an invalid or missing table.');
             }
         }
@@ -972,21 +1071,20 @@ class BackupService
      *   app_version: string, missing_downloads: int, active_api_tokens: int
      * }
      */
-    public function restore(string $path): array
+    public function restore(string $path, #[SensitiveParameter] ?string $passphrase = null): array
     {
-        return $this->withLock(fn () => $this->restoreArchive($path));
+        return $this->withLock(fn () => $this->withArchive($path, $passphrase, $this->restoreArchive(...)));
     }
 
     private function restoreArchive(string $path): array
     {
-        $dir = $this->directory();
-        $work = $dir.'/.restore-'.bin2hex(random_bytes(4));
         $staged = null;
         $downloads = new DownloadArchive;
+        $work = $this->workspace('restore');
 
         try {
             ServerRestore::ensureNonePending();
-            $manifest = $this->readManifest($path);
+            $manifest = $this->readPlainManifest($path);
 
             $live = $this->tables();
             $archived = array_keys($manifest['tables']);
@@ -1021,7 +1119,7 @@ class BackupService
                     throw new RuntimeException('The backup contains an invalid file type.');
                 }
             }
-            if (! mkdir($work, 0700, true) || ! $archive->extractTo($work, $members)) {
+            if (! $archive->extractTo($work, $members)) {
                 throw new RuntimeException('Could not extract the backup.');
             }
             foreach ($members as $member) {
@@ -1178,9 +1276,12 @@ class BackupService
         } finally {
             // A lost acknowledgement during COMMIT leaves its outcome
             // uncertain. Never erase a batch that may already be committed.
-            $staged?->discardIfUncommitted();
-            $downloads?->discardIfUncommitted();
-            $this->removeTree($work);
+            try {
+                $staged?->discardIfUncommitted();
+                $downloads?->discardIfUncommitted();
+            } finally {
+                $this->removeTree($work);
+            }
         }
     }
 
@@ -1310,6 +1411,16 @@ class BackupService
         }
     }
 
+    private function workspace(string $purpose): string
+    {
+        $dir = $this->directory().'/.'.$purpose.'-'.bin2hex(random_bytes(16));
+        if (! mkdir($dir, 0700)) {
+            throw new RuntimeException('Cannot create a private backup workspace.');
+        }
+
+        return $dir;
+    }
+
     private function removeTree(string $dir): void
     {
         if (! is_dir($dir)) {
@@ -1320,9 +1431,11 @@ class BackupService
             \RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($items as $item) {
-            $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+            $item->isDir() && ! $item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
         }
-        @rmdir($dir);
+        if (! @rmdir($dir)) {
+            throw new RuntimeException('Failed to remove a private backup workspace.');
+        }
     }
 
     public static function humanSize(int $bytes): string

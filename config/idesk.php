@@ -202,12 +202,15 @@ return [
     |--------------------------------------------------------------------------
     | Backups
     |--------------------------------------------------------------------------
-    | Where Settings -> Backups writes its archives (one .tar per backup, the
+    | Where Settings -> Backups writes its archives (one .tar or .tar.enc per backup, the
     | database, settings and server files inside). The Docker image points it
     | into the /data volume. server_dir is the embedded ID server's data
     | directory (key pair and peer database); empty when the server runs
     | elsewhere, in which case backups carry the database only.
     */
+    // BackupCipher reads IDESK_BACKUP_PASSPHRASE at runtime only, after the file.
+    'backup_key_file' => (string) env('IDESK_BACKUP_KEY_FILE', ''),
+    'backup_require_encryption' => filter_var(env('IDESK_BACKUP_REQUIRE_ENCRYPTION', false), FILTER_VALIDATE_BOOL),
     'backups_path' => \App\Support\IDeskEnvironment::get('BACKUPS_PATH', storage_path('app/private/backups')),
     'server_dir' => rtrim((string) \App\Support\IDeskEnvironment::get('SERVER_DIR', ''), '/'),
 

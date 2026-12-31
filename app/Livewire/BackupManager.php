@@ -308,7 +308,7 @@ class BackupManager extends Component
         }
     }
 
-    public function restore(string $name): void
+    public function restore(string $name, #[\SensitiveParameter] ?string $passphrase = null): void
     {
         abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
@@ -322,10 +322,10 @@ class BackupManager extends Component
         }
 
         $this->allowArchiveTime();
-        $this->runRestore($backups, $path, $name);
+        $this->runRestore($backups, $path, $name, $passphrase);
     }
 
-    public function restoreUpload(): void
+    public function restoreUpload(#[\SensitiveParameter] ?string $passphrase = null): void
     {
         abort_unless(auth()->user()?->is_admin, 403);
         $this->saved = false;
@@ -338,7 +338,7 @@ class BackupManager extends Component
 
         $this->allowArchiveTime();
         try {
-            $name = $backups->import($this->upload->getRealPath(), $this->upload->getClientOriginalName());
+            $name = $backups->import($this->upload->getRealPath(), $this->upload->getClientOriginalName(), $passphrase);
         } catch (Throwable) {
             $this->notice = ['tone' => 'danger', 'text' => __('messages.backup_import_failed')];
 
@@ -359,7 +359,7 @@ class BackupManager extends Component
             }
         }
 
-        $this->runRestore($backups, $backups->directory().'/'.$name, $name, uploaded: true);
+        $this->runRestore($backups, $backups->directory().'/'.$name, $name, $passphrase, uploaded: true);
     }
 
     private function allowArchiveTime(): void
@@ -370,8 +370,13 @@ class BackupManager extends Component
         }
     }
 
-    private function runRestore(BackupService $backups, string $path, string $name, bool $uploaded = false): void
-    {
+    private function runRestore(
+        BackupService $backups,
+        string $path,
+        string $name,
+        #[\SensitiveParameter] ?string $passphrase,
+        bool $uploaded = false,
+    ): void {
         // The old user ID can disappear or belong to somebody else after restore.
         $audit = [
             'username' => auth()->user()->username,
@@ -381,7 +386,7 @@ class BackupManager extends Component
             'target_id' => $name,
         ];
         try {
-            $result = $backups->restore($path);
+            $result = $backups->restore($path, $passphrase);
         } catch (Throwable) {
             if ($uploaded) {
                 // Only the separate copy created for this request, never a listed backup.

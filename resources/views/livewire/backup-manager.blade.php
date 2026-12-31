@@ -1,4 +1,12 @@
-<div>
+<div x-data="{
+    confirmRestore(button, name = null) {
+        if (!window.confirm(button.dataset.confirm)) return;
+        const input = this.$refs.backupKey;
+        const key = input.value;
+        input.value = '';
+        return name ? this.$wire.restore(name, key) : this.$wire.restoreUpload(key);
+    }
+}">
     @if ($notice)
         <div class="alert alert-{{ $notice['tone'] }} py-2 mb-3" style="white-space: pre-line;">{{ $notice['text'] }}</div>
     @endif
@@ -26,6 +34,12 @@
                     </div>
                 </div>
 
+                <div class="mx-3 mb-3">
+                    <label for="backup-passphrase" class="form-label">{{ __('backups.restore_passphrase') }}</label>
+                    <input id="backup-passphrase" type="password" autocomplete="new-password" class="form-control" x-ref="backupKey">
+                    <div class="form-text">{{ __('backups.restore_key_hint') }}</div>
+                </div>
+
                 @if ($directoryError)
                     <div class="alert alert-danger py-2 mx-3">{{ $directoryError }}</div>
                 @endif
@@ -50,14 +64,14 @@
                                     <span class="d-block rd-mono fs-13 text-muted">{{ $backup['name'] }}</span>
                                 </td>
                                 <td>{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }}</td>
-                                <td class="rd-mono">{{ $backup['manifest']['app_version'] ?? '—' }}</td>
+                                <td class="rd-mono">{{ str_ends_with($backup['name'], '.tar.enc') ? __('backups.encrypted') : ($backup['manifest']['app_version'] ?? '—') }}</td>
                                 <td><span class="badge bg-secondary-subtle text-secondary">{{ $backup['triggerLabel'] }}</span></td>
                                 <td class="text-end text-nowrap">
                                     @if ($canManage)
                                         <a class="btn btn-sm btn-light" href="{{ route('settings.backups.download', $backup['name']) }}" title="{{ __('common.download') }}"><i class="ri-download-2-line"></i></a>
                                         <button type="button" class="btn btn-sm btn-light text-warning" title="{{ __('common.restore') }}"
-                                                wire:click="restore('{{ $backup['name'] }}')" wire:loading.attr="disabled"
-                                                wire:confirm="{{ __('backups.restore_name_n_nthis_overwrites', ['name' => $backup['name']]) }}">
+                                                x-on:click="confirmRestore($el, '{{ $backup['name'] }}')" wire:loading.attr="disabled"
+                                                data-confirm="{{ str_replace('\n', "\n", __('backups.restore_name_n_nthis_overwrites', ['name' => $backup['name']])) }}">
                                             <i class="ri-history-line"></i>
                                         </button>
                                         <button type="button" class="btn btn-sm btn-light text-danger" title="{{ __('common.delete') }}"
@@ -82,15 +96,15 @@
                             <div class="rd-mini-head">
                                 <div class="min-width-0">
                                     <span class="rd-mini-title">{{ $backup['created_at']->format('Y-m-d H:i') }}</span>
-                                    <span class="rd-mini-sub">{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }} · v{{ $backup['manifest']['app_version'] ?? '?' }} · {{ $backup['triggerLabel'] }}</span>
+                                    <span class="rd-mini-sub">{{ \App\Services\Backups\BackupService::humanSize($backup['size']) }} · {{ str_ends_with($backup['name'], '.tar.enc') ? __('backups.encrypted') : 'v'.($backup['manifest']['app_version'] ?? '?') }} · {{ $backup['triggerLabel'] }}</span>
                                 </div>
                             </div>
                             @if ($canManage)
                                 <div class="d-flex gap-2 mt-2">
                                     <a class="btn btn-sm btn-light" href="{{ route('settings.backups.download', $backup['name']) }}"><i class="ri-download-2-line me-1"></i>{{ __('common.download') }}</a>
                                     <button type="button" class="btn btn-sm btn-light text-warning"
-                                            wire:click="restore('{{ $backup['name'] }}')"
-                                            wire:confirm="{{ __('backups.restore_name_n_nthis_overwrites', ['name' => $backup['name']]) }}">
+                                            x-on:click="confirmRestore($el, '{{ $backup['name'] }}')"
+                                            data-confirm="{{ str_replace('\n', "\n", __('backups.restore_name_n_nthis_overwrites', ['name' => $backup['name']])) }}">
                                         <i class="ri-history-line me-1"></i>{{ __('common.restore') }}
                                     </button>
                                     <button type="button" class="btn btn-sm btn-light text-danger"
@@ -126,14 +140,13 @@
                     <div class="alert alert-warning py-2 fs-13">
                         <i class="ri-alert-line me-1"></i><strong>{{ __('backups.restoring_overwrites_all_your_settings') }}</strong>{{ __('backups.users_devices_address_books_and') }}
                     </div>
-                    <form wire:submit="restoreUpload">
+                    <form x-on:submit.prevent="confirmRestore($el)" data-confirm="{{ str_replace('\n', "\n", __('backups.restore_from_uploaded_file_n')) }}">
                         <div class="mb-3">
-                            <input type="file" class="form-control @error('upload') is-invalid @enderror" wire:model="upload" accept=".tar" @disabled(! $canManage)>
+                            <input type="file" class="form-control @error('upload') is-invalid @enderror" wire:model="upload" accept=".tar,.enc" @disabled(! $canManage)>
                             @error('upload') <div class="invalid-feedback">{{ $message }}</div> @enderror
                             <div wire:loading wire:target="upload" class="form-text">{{ __('common.uploading') }}</div>
                         </div>
                         <button type="submit" class="btn btn-warning" wire:loading.attr="disabled"
-                                wire:confirm="{{ __('backups.restore_from_uploaded_file_n') }}"
                                 @disabled(! $canManage || ! $upload)>
                             <i class="ri-history-line me-1"></i>{{ __('backups.restore_from_file_2') }}
                         </button>

@@ -262,6 +262,14 @@ if (isset($archive['db/relay_node_credentials.ndjson.gz']) || isset($archive['fi
     throw new RuntimeException('Relay credential in backup.');
 }
 unset($archive);
+$service->verify($backup['path']);
+$service->delete($backup['name']);
+putenv('IDESK_BACKUP_PASSPHRASE='.bin2hex(random_bytes(32)));
+config(['idesk.backup_require_encryption' => true]);
+$backup = $service->create();
+if (! str_ends_with($backup['name'], '.tar.enc') || ! ($backup['manifest']['encrypted'] ?? false)) {
+    throw new RuntimeException('Expected an encrypted archive.');
+}
 App\Models\Setting::put('server_access_mode', 'open');
 $users()->update(['name' => 'After backup']);
 if ($users()->value('name') !== 'After backup') {
@@ -269,6 +277,18 @@ if ($users()->value('name') !== 'After backup') {
 }
 $peer = new PDO('sqlite:/data/idesk-server/db_v2.sqlite3');
 $peer->exec('CREATE TABLE after_backup (marker INTEGER)');
+$rejected = false;
+try {
+    $service->restore($backup['path'], bin2hex(random_bytes(32)));
+} catch (RuntimeException $e) {
+    $rejected = $e->getMessage() === 'Backup authentication failed.';
+}
+$verified = $service->verify($backup['path']);
+if (! $rejected || $verified['rows'] !== array_sum($backup['manifest']['tables'])
+    || $users()->value('name') !== 'After backup'
+    || Illuminate\Support\Facades\DB::table('pending_server_restores')->exists()) {
+    throw new RuntimeException('Failed encrypted backup verification or wrong-key protection.');
+}
 $result = $service->restore($backup['path']);
 if (! $result['restart_needed'] || ! in_array('db_v2.sqlite3', $result['files'], true)) {
     throw new RuntimeException('Restore did not report a staged peer database.');
@@ -284,6 +304,23 @@ if ($peer->query('SELECT COUNT(*) FROM after_backup')->fetchColumn() != 0) {
 }
 echo "Restore staged and verified.\n";
 PHP
+(
+    archive=$(mktemp)
+    trap 'rm -f "$archive"' EXIT
+    docker exec -u www-data "$container" sh -ec 'set -- /data/backups/*.tar.enc; test "$#" -eq 1; cat "$1"' >"$archive"
+    [[ "$(head -c 8 "$archive")" == IDESKBK2 ]]
+    if tar -tf "$archive" >/dev/null 2>&1; then
+        echo 'Encrypted archive is readable by tar.' >&2
+        exit 1
+    fi
+    if LC_ALL=C grep -aEq 'app_key|id_ed25519|server_secret' "$archive"; then
+        echo 'Encrypted archive exposes a sensitive member name.' >&2
+        exit 1
+    else
+        [[ $? == 1 ]]
+    fi
+    echo 'Encrypted archive, wrong-key rejection and dry run verified.'
+)
 docker stop "$container" >/dev/null
 # Exercise the image's ownership checks on disposable paths only.
 docker run --rm --network none -u root --entrypoint /bin/sh idesk-local:restore-test -ec '

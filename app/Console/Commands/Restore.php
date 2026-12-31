@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\ConsoleAudit;
+use App\Services\Backups\BackupCipher;
 use App\Services\Backups\BackupService;
 use Illuminate\Console\Command;
 use Throwable;
@@ -15,6 +16,9 @@ class Restore extends Command
 {
     protected $signature = 'idesk:restore
         {backup : A file name in the backup directory, or a path to an archive}
+        {--passphrase-file= : Read the archive key from a file}
+        {--ask-passphrase : Prompt for the archive key instead of using the configured key}
+        {--dry-run : Authenticate and count rows without changing the installation}
         {--force : Do not ask for confirmation}';
 
     protected $aliases = ['cortendesk:restore'];
@@ -33,9 +37,29 @@ class Restore extends Command
         }
 
         try {
-            $manifest = $backups->readManifest($path);
+            $passphrase = null;
+            if (BackupCipher::encrypted($path)) {
+                $file = $this->option('passphrase-file');
+                if ($file !== null) {
+                    $passphrase = BackupCipher::readKeyFile($file);
+                } elseif ($this->option('ask-passphrase') || ($this->input->isInteractive() && BackupCipher::configuredKey() === null)) {
+                    $passphrase = $this->secret('Backup passphrase', false);
+                    if (! is_string($passphrase) || $passphrase === '') {
+                        $this->error('A backup key is required.');
+
+                        return self::FAILURE;
+                    }
+                }
+            }
+            if ($this->option('dry-run')) {
+                $counts = $backups->verify($path, $passphrase);
+                $this->info("Verified {$counts['rows']} rows across {$counts['tables']} tables. No changes made.");
+
+                return self::SUCCESS;
+            }
+            $manifest = $backups->readManifest($path, $passphrase);
         } catch (Throwable) {
-            $this->error('Could not read the backup manifest.');
+            $this->error('Could not verify the backup. Check the archive and its key.');
 
             return self::FAILURE;
         }
@@ -48,7 +72,7 @@ class Restore extends Command
         }
 
         try {
-            $result = $backups->restore($path);
+            $result = $backups->restore($path, $passphrase);
         } catch (Throwable) {
             $this->error('Restore failed.');
 

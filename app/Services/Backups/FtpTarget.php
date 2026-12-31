@@ -74,6 +74,8 @@ final class FtpTarget implements RemoteTarget
      */
     public function put(string $localPath, string $name, ?int $partialSize = null): void
     {
+        BackupCipher::assertUploadAllowed($localPath, $name);
+
         // FTP cannot prove the origin of an existing final name. Never
         // restart a transfer over it, even if an upload receipt survives.
         if ($partialSize !== null) {

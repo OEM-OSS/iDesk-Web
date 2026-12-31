@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'encrypted' => 'Encrypted',
+    'restore_passphrase' => 'Backup passphrase (optional)',
+    'restore_key_hint' => 'Used once for the next restore from this list or an upload. Leave blank to use the configured key.',
     'access_key_id' => 'Access key ID',
     'all_three_apply_at_once' => 'All three apply at once: the newest :daily backups, the first backup of each of the last :weekly weeks, and the first of each of the last :monthly months. Everything else is deleted after each run. 0 turns a tier off.',
     'and_id_servers_key_pair' => 'and the ID server\'s key pair and peer database',
