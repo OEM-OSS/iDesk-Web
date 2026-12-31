@@ -60,6 +60,7 @@ check_local_relay() {
             base=${name%/comm}
             test "$(readlink "$base/cwd")" = /data/relay-local
             tr "\000" "\n" < "$base/environ" | grep -qx "IDESK_NODE_TOKEN_FILE=/data/relay-local/node_token"
+            tr "\000" "\n" < "$base/environ" | grep -qx "IDESK_RELAY_REJECT_ANONYMOUS=true"
             if tr "\000" "\n" < "$base/environ" | grep -Eq "^(KEY|IDESK_NODE_TOKEN|(IDESK|CORTENDESK)_(SERVER_SECRET|PRIVATE_KEY_FILE)|APP_KEY|DB_[A-Z_]+)="; then
                 echo "The local relay inherited private environment data." >&2
                 exit 1

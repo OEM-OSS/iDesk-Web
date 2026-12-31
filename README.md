@@ -56,6 +56,8 @@ existing users. Keep the console data volume even with an external database.
 | `IDESK_SERVER_SECRET` | Shared server link secret for policies and web tickets. An embedded deployment persists the generated secret in `/data`. |
 | `IDESK_WS_HOST`, `IDESK_WS_ID_URL`, `IDESK_WS_RELAY_URL` | Internal proxy destination and browser-visible WebSocket URLs. |
 | `IDESK_CLIENT_URL_SCHEME` | Defaults to `idesk`. A saved console preference takes priority. |
+| `IDESK_ONLINE_QUERY_POLICY` | Defaults to `open`. On supported ID servers `registered` requires a recently registered source IP or a bound device connection. |
+| `IDESK_RELAY_REJECT_ANONYMOUS` | Defaults to `false`. Set to `true` to reject pairs where both device IDs are empty. Set this separately on each external relay. |
 | `IDESK_CSP_REPORT_ONLY` | Set to `true` to preview a stricter same-origin policy in browser diagnostics. The enforced policy stays in effect. |
 | `IDESK_UPDATE_CHECK` | Off by default. Enable to check stable releases. |
 | `IDESK_DOWNLOADS_PATH`, `IDESK_BACKUPS_PATH` | Defaults in Docker are `/data/downloads` and `/data/backups`. |

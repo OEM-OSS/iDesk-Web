@@ -10,6 +10,7 @@ case "${1:-}" in
     *) exit 1 ;;
 esac
 exec env -i PATH=/usr/local/bin:/usr/bin:/bin RUST_LOG="${RUST_LOG:-info}" \
+    IDESK_RELAY_REJECT_ANONYMOUS="${IDESK_RELAY_REJECT_ANONYMOUS:-false}" \
     IDESK_NODE_URL="http://127.0.0.1:$IDESK_HTTP_PORT" \
     IDESK_NODE_UID="$IDESK_LOCAL_RELAY_UID" \
     IDESK_NODE_DATA_DIR=/data/relay-local \

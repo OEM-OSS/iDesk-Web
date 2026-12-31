@@ -4,7 +4,7 @@
 set -euo pipefail
 export IDESK_ADMIN_PASSWORD
 IDESK_ADMIN_PASSWORD=$(openssl rand -hex 24)
-container=$(docker run -d --network none -e IDESK_ADMIN_PASSWORD idesk-local:restore-test)
+container=$(docker run -d --network none -e IDESK_ADMIN_PASSWORD -e IDESK_RELAY_REJECT_ANONYMOUS=true idesk-local:restore-test)
 unset IDESK_ADMIN_PASSWORD
 trap 'docker rm -fv "$container" >/dev/null' EXIT
 
