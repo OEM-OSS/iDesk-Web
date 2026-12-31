@@ -49,7 +49,7 @@ function signedId(ed: sodium.KeyPair, box: sodium.KeyPair, dtlsFingerprint = '')
   return Message.encode({ union: { $case: 'signed_id', signed_id: { id: sodium.crypto_sign(idpk, ed.privateKey) } } }).finish();
 }
 
-function harness(webrtc?: { hairpinCidrs?: string[] }, route: Partial<RelayRoute> = {}) {
+function harness(webrtc?: { hairpinCidrs?: string[]; relayOnly?: boolean }, route: Partial<RelayRoute> = {}) {
   const events: SessionEvent[] = [];
   const signaling: Uint8Array[] = [];
   const sent: { via: string; bytes: Uint8Array }[] = [];
@@ -130,6 +130,18 @@ describe('WebRTC offer and candidates', () => {
     h.session.start({ endpoint: 'webrtc://offer', sessionKey: OFFER_KEY });
     const m = RendezvousMessage.decode(h.signaling[0]!);
     expect(m.union?.$case === 'punch_hole_request' && m.union.punch_hole_request.webrtc_sdp_offer).toBe('webrtc://offer');
+  });
+
+  it('only queues, sends and retries relay candidates in strict mode', () => {
+    const h = harness({ relayOnly: true });
+    h.session.start({ endpoint: 'webrtc://offer', sessionKey: OFFER_KEY });
+    const relay = JSON.stringify({ candidate: 'candidate:3 1 udp 2 203.0.113.7 7000 typ relay' });
+    h.session.onLocalCandidate(LOCAL);
+    h.session.onLocalCandidate(relay);
+    h.session.onSignalingBytes(relayResponse(h.ed.publicKey, ANSWER));
+    h.session.onLocalCandidate(JSON.stringify({ candidate: 'candidate:2 1 udp 2 192.0.2.8 5000 typ host' }));
+    vi.advanceTimersByTime(CANDIDATE_RESEND_MS);
+    expect(h.iceCandidates().map((c) => c.candidate)).toEqual([relay, relay]);
   });
 
   it('holds local candidates until the answer, then sends each twice', () => {

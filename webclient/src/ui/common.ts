@@ -20,8 +20,8 @@ export type RdGlobalConfig = RelayRoute & {
   workerUrl?: string;
   /** Each session runs in a separate worker without access to the page's translations. */
   messages?: Catalog;
-  /** RustDesk 1.5 WebRTC: present when the console allows it; iceServers in the client option's format, "" for the defaults. */
-  webrtc?: { iceServers: string; hairpinCidrs?: string[] } | null;
+  /** An older console may omit the opt-in for public STUN. */
+  webrtc?: { iceServers: string; allowPublicStun?: boolean; relayOnly?: boolean; hairpinCidrs?: string[] } | null;
   /** Share-link page (share.blade.php): the console's viewer slot for this page. */
   share?: ShareInfo;
   /**
@@ -227,7 +227,14 @@ export function buildSessionConfig(
     savedHashHex,
     ...(addressBook ? { addressBook } : {}),
     ...(connType ? { connType } : {}),
-    ...(g.webrtc && webRtcAvailable() ? { webrtc: { iceServers: iceServersFor(g.webrtc.iceServers), ...relayHold(), ...hairpin(g.webrtc) } } : {}),
+    ...(g.webrtc && webRtcAvailable() ? {
+      webrtc: {
+        iceServers: iceServersFor(g.webrtc.iceServers, g.webrtc.allowPublicStun),
+        relayOnly: g.webrtc.relayOnly === true,
+        ...relayHold(),
+        ...hairpin(g.webrtc),
+      },
+    } : {}),
   };
 }
 
@@ -254,10 +261,10 @@ export function webRtcAvailable(): boolean {
   return typeof RTCPeerConnection !== 'undefined';
 }
 
-function iceServersFor(list: string) {
+export function iceServersFor(list: string, allowPublicStun = false) {
   const servers = parseIceServers(list);
-  // Like the RustDesk client: without a STUN server of our own, keep public ones.
-  return servers.some((s) => s.urls.startsWith('stun')) ? servers : [...DEFAULT_ICE_SERVERS, ...servers];
+  if (allowPublicStun !== true || servers.some((s) => s.urls.startsWith('stun'))) return servers;
+  return [...DEFAULT_ICE_SERVERS, ...servers];
 }
 
 export function displayToRect(d: DisplayInfo): DisplayRect {

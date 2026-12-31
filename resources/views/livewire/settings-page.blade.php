@@ -129,7 +129,24 @@
                                     </div>
                                     <div class="form-text">{{ __('settings.webclient_webrtc_help') }}</div>
                                 </div>
-                                @if ($webClientWebRtc)
+                                @if ($webClientWebRtc || $errors->hasAny(['webClientWebRtcRelayOnly', 'webClientIceServers']))
+                                    <div class="mb-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="webClientPublicStun"
+                                                   wire:model="webClientPublicStun" @disabled(! $canManageSettings)>
+                                            <label class="form-check-label" for="webClientPublicStun">{{ __('settings.webclient_public_stun') }}</label>
+                                        </div>
+                                        <div class="form-text">{{ __('settings.webclient_public_stun_help') }}</div>
+                                    </div>
+                                    <div class="mb-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input @error('webClientWebRtcRelayOnly') is-invalid @enderror" type="checkbox" role="switch" id="webClientWebRtcRelayOnly"
+                                                   wire:model="webClientWebRtcRelayOnly" @disabled(! $canManageSettings)>
+                                            <label class="form-check-label" for="webClientWebRtcRelayOnly">{{ __('settings.webclient_relay_only') }}</label>
+                                            @error('webClientWebRtcRelayOnly') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                                        </div>
+                                        <div class="form-text">{{ __('settings.webclient_relay_only_help') }}</div>
+                                    </div>
                                     <div class="mb-3">
                                         <label class="form-label" for="webClientIceServers">{{ __('settings.webclient_ice_servers') }}</label>
                                         <div class="form-text">{{ $webClientIceServersSet ? __('settings.ice_configured') : __('settings.ice_default') }}</div>

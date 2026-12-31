@@ -123,9 +123,10 @@ export type CandidateInit = { candidate: string; sdpMid?: string | null; sdpMLin
  * ".local" host candidate can never be resolved there, and it does not use
  * TCP candidates. Both would only use up its 64-candidate queue.
  */
-export function shouldSendCandidate(c: CandidateInit): boolean {
-  if (!c.candidate) return false;
+export function shouldSendCandidate(c: CandidateInit, relayOnly = false): boolean {
+  if (typeof c?.candidate !== 'string' || !c.candidate || /[\r\n]/.test(c.candidate)) return false;
   const parts = c.candidate.split(' ');
+  if (relayOnly && (parts[6] !== 'typ' || parts[7] !== 'relay')) return false;
   // candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> ...
   const transport = (parts[2] ?? '').toLowerCase();
   // (Which public candidates go out is decided later: routeLocalCandidate.)
@@ -401,7 +402,7 @@ export function parseIceServers(list: string): IceServerConfig[] {
   return out;
 }
 
-/** What the browser uses when the console sets no ICE servers. */
+/** Public fallback used only when explicitly enabled and no custom STUN server is present. */
 export const DEFAULT_ICE_SERVERS: IceServerConfig[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },

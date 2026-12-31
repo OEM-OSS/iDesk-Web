@@ -471,7 +471,7 @@ export class Session {
     } catch {
       return;
     }
-    if (!shouldSendCandidate(c)) return;
+    if (!shouldSendCandidate(c, this.config.webrtc?.relayOnly)) return;
     // The device only knows our session key once it has the offer, so
     // nothing goes out before its answer is back.
     if (rtc.answered) this.sendCandidate(json);

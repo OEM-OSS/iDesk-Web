@@ -319,6 +319,18 @@ async function connectWithRelay(rig: Rig): Promise<void> {
 }
 
 describe('connect flow', () => {
+  it('passes the configured relay-only policy to the browser and accepts console relay fallback', async () => {
+    const rig = makeRig();
+    const iceServers = [{ urls: 'turn:relay.test:3478', username: 'user', credential: 'password' }];
+    rig.host.handle({ c: 'connectFile', config: { ...CONFIG, webrtc: { iceServers, relayOnly: true } } });
+    await tick();
+    expect(rig.posts).toContainEqual({ t: 'rtcOffer', iceServers, relayOnly: true });
+    rig.host.handle({ c: 'rtcOffer' });
+    await tick();
+    expect(rig.session().calls).toContainEqual(['start']);
+    rig.host.handle({ c: 'disconnect' });
+  });
+
   it.each([
     { count: 1, failed: 0, fast: false }, { count: 2, failed: 1, fast: false },
     { count: 3, failed: 1, fast: true }, { count: 4, failed: 2, fast: false },

@@ -214,11 +214,17 @@ it('hands the web client its WebRTC settings', function () {
     $user = User::factory()->create();
 
     $this->actingAs($user)->get('/webclient')->assertOk()
-        ->assertSee('webrtc: {"iceServers":""}', false);
+        ->assertSee('webrtc: {"iceServers":"","allowPublicStun":false,"relayOnly":false}', false);
 
     Setting::put('webclient_ice_servers', 'stun:stun.example.com:3478');
     $this->actingAs($user)->get('/webclient')->assertOk()
-        ->assertSee('webrtc: {"iceServers":"stun:stun.example.com:3478"}', false);
+        ->assertSee('webrtc: {"iceServers":"stun:stun.example.com:3478","allowPublicStun":false,"relayOnly":false}', false);
+
+    Setting::put('webclient_public_stun', '1');
+    Setting::put('webclient_webrtc_relay_only', '1');
+    Setting::put('webclient_ice_servers', 'turn://user:password@relay.test:3478');
+    $this->actingAs($user)->get('/webclient')->assertOk()
+        ->assertSee('"allowPublicStun":true,"relayOnly":true', false);
 
     Setting::put('webclient_webrtc', '0');
     $this->actingAs($user)->get('/webclient')->assertOk()
@@ -237,7 +243,7 @@ it('hands the web client the non-hairpinning networks', function () {
         ->assertSee('"hairpinCidrs":[', false);
 
     config(['idesk.webrtc_hairpin_cidrs' => '']);
-    expect(\App\Support\IceServers::forWebClient())->toBe(['iceServers' => '']);
+    expect(\App\Support\IceServers::forWebClient())->toBe(['iceServers' => '', 'allowPublicStun' => false, 'relayOnly' => false]);
 });
 
 it('saves the web client WebRTC settings and refuses an ICE server the client cannot use', function () {

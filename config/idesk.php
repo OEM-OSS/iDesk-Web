@@ -84,6 +84,7 @@ return [
     | "Connect" links in the device list.
     */
     'native_webclient' => filter_var(\App\Support\IDeskEnvironment::get('NATIVE_WEBCLIENT', true), FILTER_VALIDATE_BOOL),
+    'webclient_public_stun' => filter_var(env('IDESK_WEBCLIENT_PUBLIC_STUN', false), FILTER_VALIDATE_BOOL),
     'ws_id_url' => \App\Support\IDeskEnvironment::get('WS_ID_URL', ''),
     'ws_relay_url' => \App\Support\IDeskEnvironment::get('WS_RELAY_URL', ''),
 

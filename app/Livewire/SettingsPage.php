@@ -75,6 +75,10 @@ class SettingsPage extends Component
 
     public bool $webClientWebRtc = true;
 
+    public bool $webClientPublicStun = false;
+
+    public bool $webClientWebRtcRelayOnly = false;
+
     public string $webClientIceServers = '';
 
     #[Locked]
@@ -267,6 +271,8 @@ class SettingsPage extends Component
         $this->autoApproveSignedIn = DeviceEnrollment::autoApproveSignedIn();
         $this->newDevicesIncomingOnly = DeviceEnrollment::newDevicesIncomingOnly();
         $this->webClientWebRtc = Setting::get(IceServers::SETTING_WEB_CLIENT, '1') === '1';
+        $this->webClientPublicStun = IceServers::allowPublicStun();
+        $this->webClientWebRtcRelayOnly = IceServers::relayOnly();
         $this->webClientIceServersSet = trim((string) Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS, '')) !== '';
         $this->defaultDeviceGroupId = DeviceEnrollment::defaultGroup()?->id ?? 0;
         $this->serverAccessMode = ServerLink::mode();
@@ -428,7 +434,7 @@ class SettingsPage extends Component
             str_starts_with($root, 'apprise') => 'notifications',
             $root === 'logRetentionDays' => 'maintenance',
             in_array($root, ['twoFactorRequired', 'twoFactorRequiredAdmins', 'emailLoginVerification', 'emailTrustedDeviceDays'], true) => 'security',
-            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
+            in_array($root, ['idServer', 'relayServer', 'publicKey', 'onlineWindow', 'rdgenUrl', 'clientUrlScheme', 'downloadsOnLogin', 'relayServers', 'requireDeviceApproval', 'autoApproveSignedIn', 'newDevicesIncomingOnly', 'defaultDeviceGroupId', 'serverAccessMode', 'serverIpMatch', 'webClientWebRtc', 'webClientPublicStun', 'webClientWebRtcRelayOnly', 'webClientIceServers', 'clearWebClientIceServers'], true) => 'server',
             default => null,
         };
     }
@@ -494,6 +500,14 @@ class SettingsPage extends Component
             $this->addError('webClientIceServers', $bad === null
                 ? __('messages.ice_servers_too_many', ['max' => IceServers::MAX_ENTRIES])
                 : __('messages.ice_server_invalid', ['entry' => '***']));
+
+            return;
+        }
+
+        $replaceIceServers = $iceServers !== '' || $this->clearWebClientIceServers;
+        if ($this->webClientWebRtcRelayOnly && ! IceServers::hasTurn($replaceIceServers ? $iceServers : IceServers::savedServers())) {
+            $this->tab = 'server';
+            $this->addError('webClientWebRtcRelayOnly', __('settings.webclient_relay_needs_turn'));
 
             return;
         }
@@ -566,7 +580,9 @@ class SettingsPage extends Component
         Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
         Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
         Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
-        if ($iceServers !== '' || $this->clearWebClientIceServers) {
+        Setting::put(IceServers::SETTING_PUBLIC_STUN, $this->webClientPublicStun ? '1' : '0');
+        Setting::put(IceServers::SETTING_RELAY_ONLY, $this->webClientWebRtcRelayOnly ? '1' : '0');
+        if ($replaceIceServers) {
             Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $iceServers);
             $this->webClientIceServersSet = $iceServers !== '';
             $this->webClientIceServers = '';

@@ -33,19 +33,48 @@ final class IceServers
 
     public const SETTING_WEB_CLIENT_SERVERS = 'webclient_ice_servers';
 
-    /**
-     * What the web client page gets: null when WebRTC is off for it, else the
-     * ICE servers it should use ("" for the browser's built-in defaults).
-     *
-     * @return array{iceServers:string, hairpinCidrs?:array<int,string>}|null
-     */
+    public const SETTING_PUBLIC_STUN = 'webclient_public_stun';
+
+    public const SETTING_RELAY_ONLY = 'webclient_webrtc_relay_only';
+
+    public static function allowPublicStun(): bool
+    {
+        return Setting::get(self::SETTING_PUBLIC_STUN, config('idesk.webclient_public_stun', false) ? '1' : '0') === '1';
+    }
+
+    public static function relayOnly(): bool
+    {
+        return Setting::get(self::SETTING_RELAY_ONLY, '0') === '1';
+    }
+
+    public static function savedServers(): string
+    {
+        return self::normalize((string) Setting::get(self::SETTING_WEB_CLIENT_SERVERS, '')) ?? '';
+    }
+
+    public static function hasTurn(string $normalized): bool
+    {
+        return preg_match('~(?:^|,)turns?:~', $normalized) === 1;
+    }
+
+    /** @return array{iceServers:string, allowPublicStun:bool, relayOnly:bool, hairpinCidrs?:list<string>}|null */
     public static function forWebClient(): ?array
     {
         if (Setting::get(self::SETTING_WEB_CLIENT, '1') !== '1') {
             return null;
         }
 
-        return self::withHairpin(['iceServers' => self::normalize((string) Setting::get(self::SETTING_WEB_CLIENT_SERVERS, '')) ?? '']);
+        $config = [
+            'iceServers' => self::savedServers(),
+            'allowPublicStun' => self::allowPublicStun(),
+            'relayOnly' => self::relayOnly(),
+        ];
+        $cidrs = self::hairpinCidrs();
+        if ($cidrs !== []) {
+            $config['hairpinCidrs'] = $cidrs;
+        }
+
+        return $config;
     }
 
     /**
@@ -77,26 +106,12 @@ final class IceServers
     }
 
     /**
-     * @param  array{iceServers:string}  $config
-     * @return array{iceServers:string, hairpinCidrs?:array<int,string>}
-     */
-    private static function withHairpin(array $config): array
-    {
-        $cidrs = self::hairpinCidrs();
-        if ($cidrs !== []) {
-            $config['hairpinCidrs'] = $cidrs;
-        }
-
-        return $config;
-    }
-
-    /**
      * What a share link's viewer gets: the web client's list without its TURN
      * servers. Their credentials are static and the viewer has no account, so
      * handing them out would open the TURN server to anyone who ever held a
      * link. Without TURN the session still runs over the console's relay.
      *
-     * @return array{iceServers:string, hairpinCidrs?:array<int,string>}|null
+     * @return array{iceServers:string, allowPublicStun:bool, relayOnly:bool, hairpinCidrs?:list<string>}|null
      */
     public static function forShareViewer(): ?array
     {
@@ -106,7 +121,10 @@ final class IceServers
         }
         $stun = array_filter(self::entries($config['iceServers']), fn ($e) => preg_match('~^stuns?:~i', $e));
 
-        return self::withHairpin(['iceServers' => implode(',', $stun)]);
+        $config['iceServers'] = implode(',', $stun);
+        $config['relayOnly'] = false;
+
+        return $config;
     }
 
     /**

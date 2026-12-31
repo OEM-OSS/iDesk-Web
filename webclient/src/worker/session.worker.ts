@@ -46,7 +46,7 @@ export type WorkerOutMessage =
   // A line for the page's ?debug=1 log; the page drops it when debug is off.
   | { t: 'debug'; tag: string; data: unknown }
   // RustDesk 1.5 WebRTC, to the page that owns the peer connection.
-  | { t: 'rtcOffer'; iceServers: IceServerConfig[] }
+  | { t: 'rtcOffer'; iceServers: IceServerConfig[]; relayOnly: boolean }
   | { t: 'rtcAnswer'; sdp: string }
   | { t: 'rtcCandidate'; candidate: CandidateInit }
   | { t: 'rtcSend'; frags: ArrayBuffer[] }
@@ -720,7 +720,7 @@ export class WorkerHost {
       });
       // Attaching callbacks above may synchronously drain queued messages.
       if (this.tornDown || this.ws1 !== ws1) return;
-      const offer = config.webrtc ? await this.requestRtcOffer(config.webrtc.iceServers) : undefined;
+      const offer = config.webrtc ? await this.requestRtcOffer(config.webrtc) : undefined;
       if (this.tornDown || this.ws1 !== ws1) return;
       session.start(offer);
       if (this.session !== session) return;
@@ -945,7 +945,7 @@ export class WorkerHost {
 
   // ---- RustDesk 1.5 WebRTC ----
 
-  private requestRtcOffer(iceServers: IceServerConfig[]): Promise<WebRtcOffer | undefined> {
+  private requestRtcOffer({ iceServers, relayOnly }: NonNullable<SessionConfig['webrtc']>): Promise<WebRtcOffer | undefined> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.rtcOfferWaiter = null;
@@ -956,7 +956,7 @@ export class WorkerHost {
         this.rtcActive = offer !== undefined;
         resolve(offer);
       };
-      this.deps.post({ t: 'rtcOffer', iceServers });
+      this.deps.post({ t: 'rtcOffer', iceServers, relayOnly: relayOnly === true });
     });
   }
 

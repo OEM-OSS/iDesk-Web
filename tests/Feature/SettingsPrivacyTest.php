@@ -53,3 +53,51 @@ it('withholds saved ICE values from settings snapshots and limits runtime detail
         ->assertSet('clearWebClientIceServers', false);
     expect(Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS))->toBe('');
 })->with(['r', 'rw']);
+
+it('uses the public STUN environment default until an operator saves an explicit choice', function () {
+    config(['idesk.webclient_public_stun' => true]);
+    Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
+        ->assertSet('webClientPublicStun', true)
+        ->assertSet('webClientWebRtcRelayOnly', false)
+        ->set('webClientPublicStun', false)
+        ->call('save')->assertHasNoErrors();
+
+    expect(Setting::get(IceServers::SETTING_PUBLIC_STUN))->toBe('0')
+        ->and(IceServers::forWebClient()['allowPublicStun'])->toBeFalse()
+        ->and(IceServers::forShareViewer()['allowPublicStun'])->toBeFalse();
+});
+
+it('checks relay-only mode against the saved, replaced or explicitly cleared ICE list without exposing it', function () {
+    $saved = 'stun:stun.test,turns://user:private-password@relay.test:5349';
+    Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $saved);
+    $component = Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
+        ->set('webClientWebRtcRelayOnly', true)
+        ->call('save')->assertHasNoErrors()
+        ->assertSet('webClientIceServers', '')
+        ->assertDontSee('private-password');
+    expect(Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS))->toBe($saved)
+        ->and(IceServers::forWebClient()['relayOnly'])->toBeTrue();
+
+    $component->set('clearWebClientIceServers', true)
+        ->call('save')->assertHasErrors('webClientWebRtcRelayOnly')
+        ->assertSee(__('settings.webclient_relay_needs_turn'))
+        ->assertDontSee('private-password');
+    $component->set('clearWebClientIceServers', false)
+        ->set('webClientIceServers', 'stun:private.test')
+        ->call('save')->assertHasErrors('webClientWebRtcRelayOnly');
+    expect(Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS))->toBe($saved);
+});
+
+it('requires a TURN server when enabling relay-only mode', function (string $saved) {
+    Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $saved);
+    $component = Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
+        ->set('webClientWebRtcRelayOnly', true)
+        ->call('save')->assertHasErrors('webClientWebRtcRelayOnly')
+        ->assertSet('tab', 'server');
+    expect(IceServers::relayOnly())->toBeFalse();
+
+    $component->set('webClientIceServers', 'TURN://user:password@relay.test:3478')
+        ->call('save')->assertHasNoErrors()
+        ->assertSet('webClientIceServers', '');
+    expect(IceServers::relayOnly())->toBeTrue();
+})->with(['', 'stun:stun.test', 'turn:missing-credentials.test']);

@@ -5,7 +5,7 @@
 // candidates, the channel opening, its messages and its end.
 import type { UiCommand } from '../core/contracts';
 import type { WorkerOutMessage } from '../worker/session.worker';
-import { DATA_CHANNEL_LABEL, encodeEndpoint, sdpFingerprint, type CandidateInit, type IceServerConfig } from '../core/webrtc';
+import { DATA_CHANNEL_LABEL, encodeEndpoint, sdpFingerprint, shouldSendCandidate, type CandidateInit, type IceServerConfig } from '../core/webrtc';
 import { debugEnabled, debugMetrics, webRtcAvailable } from './common';
 
 /** ?debug=1 or window.__rdDebug: log the WebRTC exchange to the console. */
@@ -39,7 +39,7 @@ export class WebRtcHost {
   handle(ev: WorkerOutMessage): boolean {
     switch (ev.t) {
       case 'rtcOffer':
-        void this.offer(ev.iceServers);
+        void this.offer(ev.iceServers, ev.relayOnly);
         return true;
       case 'rtcAnswer': {
         const pc = this.pc;
@@ -81,13 +81,16 @@ export class WebRtcHost {
     }
   }
 
-  private async offer(iceServers: IceServerConfig[]): Promise<void> {
-    if (!webRtcAvailable()) {
+  private async offer(servers: IceServerConfig[], relayOnly: boolean): Promise<void> {
+    const iceServers = relayOnly ? servers.filter((s) => /^turns?:/i.test(s.urls)) : servers;
+    // A stale or malformed strict configuration must fall back to the console relay.
+    if (!webRtcAvailable() || (relayOnly && !iceServers.length)) {
       this.post({ c: 'rtcOffer' });
       return;
     }
     try {
-      const pc = new RTCPeerConnection({ iceServers });
+      const iceTransportPolicy = relayOnly ? 'relay' : 'all';
+      const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy });
       this.pc = pc;
       // Created before the offer, so it has a data channel section; the
       // device binds the first ordered, reliable channel it is offered.
@@ -95,7 +98,7 @@ export class WebRtcHost {
       dc.binaryType = 'arraybuffer';
       dc.bufferedAmountLowThreshold = BUFFERED_LOW;
       this.dc = dc;
-      dc.onopen = () => void this.opened();
+      dc.onopen = () => void this.opened(relayOnly);
       dc.onmessage = (e: MessageEvent<ArrayBuffer>) => {
         const data = e.data;
         if (this.traced++ < 8) dbg('in', { bytes: data.byteLength });
@@ -105,8 +108,14 @@ export class WebRtcHost {
       dc.onbufferedamountlow = () => this.reportBuffered();
       pc.onicecandidate = (e) => {
         if (!e.candidate || !e.candidate.candidate) return; // end of gathering is never signalled
+        const init = e.candidate.toJSON();
+        if (relayOnly) {
+          if (!shouldSendCandidate({ candidate: init.candidate ?? '' }, true)) return;
+          // Related addresses on a TURN candidate can still identify the client.
+          init.candidate = init.candidate?.replace(/ (?:raddr|rport) \S+/gi, '');
+        }
         dbg('local candidate');
-        this.post({ c: 'rtcLocalCandidate', json: JSON.stringify(e.candidate.toJSON()) });
+        this.post({ c: 'rtcLocalCandidate', json: JSON.stringify(init) });
       };
       pc.oniceconnectionstatechange = () => dbg('ice', { state: pc.iceConnectionState });
       pc.onconnectionstatechange = () => {
@@ -119,7 +128,7 @@ export class WebRtcHost {
       if (!sessionKey || this.closed) throw new Error('no offer');
       // The offer goes out before gathering starts, so it carries no
       // candidates; every candidate trickles through the ID server.
-      this.post({ c: 'rtcOffer', endpoint: encodeEndpoint({ type: 'offer', sdp, icePolicy: 'all' }), sessionKey });
+      this.post({ c: 'rtcOffer', endpoint: encodeEndpoint({ type: 'offer', sdp, icePolicy: iceTransportPolicy }), sessionKey });
       await pc.setLocalDescription(offer);
     } catch {
       this.close();
@@ -158,11 +167,11 @@ export class WebRtcHost {
     if (this.dc) this.post({ c: 'rtcBuffered', bytes: this.dc.bufferedAmount, taken: this.taken });
   }
 
-  private async opened(): Promise<void> {
-    const viaTurn = await this.viaTurn();
+  private async opened(relayOnly: boolean): Promise<void> {
+    const viaTurn = relayOnly || await this.viaTurn();
     dbg('open', { viaTurn });
     this.post({ c: 'rtcOpen', viaTurn });
-    if (!viaTurn) return;
+    if (!viaTurn || relayOnly) return;
     // The browser connects on the first pair that works, often TURN, and
     // moves to a better one when its check succeeds. A TURN connection waits
     // behind the relay, so tell the worker if a direct pair takes over while
