@@ -13,7 +13,9 @@ use Livewire\Livewire;
 /** @return array<string,string> bearer headers for the client API */
 function clientHeaders(User $user): array
 {
-    return ['Authorization' => 'Bearer '.ClientToken::issue($user)->token];
+    [, $plain] = ClientToken::issue($user);
+
+    return ['Authorization' => 'Bearer '.$plain];
 }
 
 function admin(): User

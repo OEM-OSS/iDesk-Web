@@ -329,12 +329,12 @@ it('restores device links and per-book rights without reviving a native grant', 
     $member = User::factory()->create();
     $device = \App\Models\Device::create(['rustdesk_id' => '654321', 'uuid' => 'backup-peer']);
     \App\Models\Device::create(['rustdesk_id' => '123456', 'uuid' => 'backup-caller']);
-    $token = ClientToken::issue($member, ['id' => '123456', 'uuid' => 'backup-caller']);
+    [, $plain] = ClientToken::issue($member, ['id' => '123456', 'uuid' => 'backup-caller']);
     $book = AddressBook::create(['name' => 'Restored group', 'owner_user_id' => $user->id]);
     $entry = $book->entries()->create(['rustdesk_id' => '654321', 'password_enc' => Crypt::encryptString('server-side')]);
     $rule = $book->rules()->create(['subject_type' => 'user', 'subject_id' => $member->id, 'permission' => 3,
         'can_connect' => true, 'can_use_credential' => true, 'can_delegate' => true, 'can_manage_credential' => true]);
-    $headers = ['Authorization' => 'Bearer '.$token->token];
+    $headers = ['Authorization' => 'Bearer '.$plain];
     $grant = $this->postJson('/api/ab/connect', ['id' => '654321', 'guid' => $book->guid], $headers)
         ->assertOk()->json('grant');
     $service = app(BackupService::class);

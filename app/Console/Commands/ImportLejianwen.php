@@ -574,7 +574,7 @@ class ImportLejianwen extends Command
             }
 
             $this->track('client_tokens', ClientToken::updateOrCreate(
-                ['token' => $token],
+                ['token_hash' => hash('sha256', $token)],
                 [
                     'user_id' => $userId,
                     'device_id' => trim((string) $row->device_id) ?: null,

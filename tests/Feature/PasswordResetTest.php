@@ -109,7 +109,7 @@ it('discards all unused recovery links on access revocation, password change or 
         'expires_at' => now()->subMinute(),
     ]);
     [, $other] = PasswordReset::issue(User::factory()->create());
-    $client = ClientToken::issue($user);
+    [$client] = ClientToken::issue($user);
     [$api] = ApiToken::issue($user, 'Automation', ['device' => 'r']);
 
     switch ($change) {

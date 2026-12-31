@@ -114,9 +114,9 @@ it('excludes pending devices from the group-tab peers endpoint', function () {
     enableGate();
     sysinfoRegister('300000006');
 
-    $token = ClientToken::issue($user);
+    [, $plain] = ClientToken::issue($user);
     $peers = $this->getJson('/api/peers?current=1&pageSize=100', [
-        'Authorization' => "Bearer {$token->token}", 'Accept' => 'application/json',
+        'Authorization' => 'Bearer '.$plain, 'Accept' => 'application/json',
     ])->assertOk()->json('data');
 
     expect($peers)->toBe([]);

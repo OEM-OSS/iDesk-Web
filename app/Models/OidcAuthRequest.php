@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
@@ -15,6 +16,7 @@ use Illuminate\Support\Str;
     'device_id', 'device_uuid', 'device_os', 'device_name', 'client_type',
     'expires_at',
 ])]
+#[Hidden(['access_token', 'verifier', 'nonce'])]
 class OidcAuthRequest extends Model
 {
     /** How long the app has to complete the browser flow. Client polls 180s. */

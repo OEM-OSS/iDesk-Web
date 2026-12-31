@@ -87,13 +87,14 @@ it('maps hashed access tokens to the device they were issued to', function () {
     $user = User::factory()->create();
     linkDevice('100000001');
     linkDevice('100000002');
-    $live = ClientToken::issue($user, ['id' => '100000001', 'uuid' => 'u-100000001']);
-    ClientToken::issue($user, ['id' => '100000002', 'uuid' => 'u-100000002'])->update(['expires_at' => now()->subDay()]);
+    [, $live] = ClientToken::issue($user, ['id' => '100000001', 'uuid' => 'u-100000001']);
+    [$expired] = ClientToken::issue($user, ['id' => '100000002', 'uuid' => 'u-100000002']);
+    $expired->update(['expires_at' => now()->subDay()]);
     ClientToken::issue($user);
 
     $tokens = $this->getJson('/api/server/policy', linkHeaders())->json('tokens');
 
-    expect($tokens)->toBe([hash('sha256', $live->token) => '100000001']);
+    expect($tokens)->toBe([hash('sha256', $live) => '100000001']);
 });
 
 it('filters stale, partial, disabled and recycled token bindings without losing incoming-only restrictions', function () {
@@ -102,7 +103,7 @@ it('filters stale, partial, disabled and recycled token bindings without losing 
     $off = User::factory()->create(['is_active' => false]);
     linkDevice('100000001', ['can_initiate' => false]);
     linkDevice('100000002')->delete();
-    $live = ClientToken::issue($user, ['id' => '100000001', 'uuid' => base64_encode('u-100000001')]);
+    [, $live] = ClientToken::issue($user, ['id' => '100000001', 'uuid' => base64_encode('u-100000001')]);
     ClientToken::issue($user, ['id' => '100000001']);
     ClientToken::issue($user, ['id' => '100000001', 'uuid' => 'wrong']);
     ClientToken::issue($user, ['id' => '100000002', 'uuid' => 'u-100000002']);
@@ -110,7 +111,7 @@ it('filters stale, partial, disabled and recycled token bindings without losing 
     ClientToken::issue($off, ['id' => '100000001', 'uuid' => 'u-100000001']);
 
     $policy = $this->getJson('/api/server/policy', linkHeaders())->assertOk()->json();
-    expect($policy['tokens'])->toBe([hash('sha256', $live->token) => '100000001'])
+    expect($policy['tokens'])->toBe([hash('sha256', $live) => '100000001'])
         ->and($policy['incoming_only'])->toBe(['100000001']);
 });
 

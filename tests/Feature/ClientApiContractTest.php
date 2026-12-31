@@ -34,9 +34,9 @@ function apiUser(array $attrs = []): User
 
 function bearerFor(User $user): array
 {
-    $token = ClientToken::issue($user);
+    [, $plain] = ClientToken::issue($user);
 
-    return ['Authorization' => "Bearer {$token->token}"];
+    return ['Authorization' => 'Bearer '.$plain];
 }
 
 // ---------------------------------------------------------------- auth ----
@@ -65,7 +65,15 @@ it('logs in with valid credentials and returns a complete AuthBody', function ()
         ->assertJsonPath('user.name', 'alice')
         ->assertJsonPath('user.is_admin', false);
 
-    expect(ClientToken::count())->toBe(1);
+    $plain = $response->json('access_token');
+    $token = ClientToken::sole();
+    expect($plain)->toBeString()->toHaveLength(48)
+        ->and($token->token)->toBeNull()
+        ->and($token->token_hash)->toBe(hash('sha256', $plain))
+        ->and($token->toArray())->not->toHaveKeys(['token', 'token_hash'])
+        ->and(ClientToken::findValid($plain)?->id)->toBe($token->id)
+        ->and(ClientToken::findValid($token->token_hash))->toBeNull();
+    $response->assertJsonMissingPath('token_hash')->assertDontSee($token->token_hash);
 });
 
 it('rejects bad credentials with an error key, not an HTTP error (spec §0.4)', function () {

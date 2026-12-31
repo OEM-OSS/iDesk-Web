@@ -94,12 +94,13 @@ class ServerLink
 
         $tokens = [];
         ClientToken::query()
+            ->whereNotNull('token_hash')
             ->whereNotNull('device_id')->where('device_id', '!=', '')
             ->whereHas('user', fn ($q) => $q->where('is_active', true))
             ->with('device:rustdesk_id,uuid,deleted_at')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderBy('id')
-            ->select(['id', 'token', 'device_id', 'device_uuid'])
+            ->select(['id', 'token_hash', 'device_id', 'device_uuid'])
             ->chunkById(750, function ($rows) use (&$tokens) {
                 foreach ($rows as $row) {
                     // Also check tokens issued before binding was enforced.
@@ -107,7 +108,7 @@ class ServerLink
                     if (! $row->matchesDevice($row->device)) {
                         continue;
                     }
-                    $tokens[hash('sha256', $row->token)] = (string) $row->device_id;
+                    $tokens[$row->token_hash] = (string) $row->device_id;
                 }
             });
         ksort($tokens);

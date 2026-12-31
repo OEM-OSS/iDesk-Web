@@ -28,9 +28,9 @@ function noteToken(?User $user = null, ?string $device = '999888777'): array
     if ($device !== null) {
         Device::firstOrCreate(['rustdesk_id' => $device], ['uuid' => 'controller']);
     }
-    $token = ClientToken::issue($user, $device === null ? [] : ['id' => $device, 'uuid' => 'controller']);
+    [, $plain] = ClientToken::issue($user, $device === null ? [] : ['id' => $device, 'uuid' => 'controller']);
 
-    return ['Authorization' => "Bearer {$token->token}"];
+    return ['Authorization' => 'Bearer '.$plain];
 }
 
 /** Controlled device 111 accepts controller 999888777, as the client posts it. */

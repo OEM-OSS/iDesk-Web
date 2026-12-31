@@ -99,13 +99,13 @@ test('device detail loads only permitted matching address books with bounded que
 
 test('shared address book profiles resolve group permissions with bounded queries', function () {
     [$user, , $directWriteBook, $deniedBook] = deviceDetailAddressBookFixture();
-    $token = ClientToken::issue($user);
+    [, $plain] = ClientToken::issue($user);
     $queries = [];
     DB::listen(function ($query) use (&$queries): void {
         $queries[] = $query->sql;
     });
 
-    $this->withToken($token->token)
+    $this->withToken($plain)
         ->postJson('/api/ab/shared/profiles?current=1&pageSize=100')
         ->assertOk()
         ->assertJsonPath('total', 26)

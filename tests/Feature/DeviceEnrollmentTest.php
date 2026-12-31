@@ -320,13 +320,13 @@ it('keeps account-only sign-in outside the device policy', function () {
 it('refuses an earlier token when its ID is registered to another UUID', function () {
     Setting::put('require_device_approval', '1');
     Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
-    $token = ClientToken::issue(enrollUser(), ['id' => '500', 'uuid' => 'previous']);
+    [, $plain] = ClientToken::issue(enrollUser(), ['id' => '500', 'uuid' => 'previous']);
     enrollSysinfo('500', 'current');
 
     expect(Device::sole()->isPending())->toBeTrue()
         ->and(Device::sole()->user_id)->toBeNull()
         ->and((array) app(ServerLink::class)->policy()['tokens'])->toBe([]);
-    $this->withToken($token->token)->postJson('/api/currentUser')->assertUnauthorized();
+    $this->withToken($plain)->postJson('/api/currentUser')->assertUnauthorized();
 });
 
 it('still asks a device registered at sign-in for its inventory', function () {
@@ -415,6 +415,7 @@ it('rejects a stale login before enrolling a device or issuing a token', functio
     expect(DeviceEnrollment::issueToken($user, $client, $version))->toBeNull()
         ->and(Device::where('rustdesk_id', $client['id'])->exists())->toBeFalse()
         ->and($user->clientTokens()->exists())->toBeFalse();
-    expect(DeviceEnrollment::issueToken($user, $client, $user->fresh()->browser_session_version))
-        ->toBeInstanceOf(ClientToken::class);
+    [$token, $plain] = DeviceEnrollment::issueToken($user, $client, $user->fresh()->browser_session_version);
+    expect($token)->toBeInstanceOf(ClientToken::class)
+        ->and(ClientToken::findValid($plain)?->id)->toBe($token->id);
 });

@@ -4,11 +4,13 @@ namespace App\Models;
 
 use App\Support\DeviceUuid;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 
-#[Fillable(['user_id', 'token', 'device_id', 'device_uuid', 'device_os', 'device_name', 'client_type', 'expires_at', 'last_used_at'])]
+#[Fillable(['user_id', 'token_hash', 'device_id', 'device_uuid', 'device_os', 'device_name', 'client_type', 'expires_at', 'last_used_at'])]
+#[Hidden(['token', 'token_hash'])]
 class ClientToken extends Model
 {
     /** Client tokens live this long without use before expiring. */
@@ -50,11 +52,13 @@ class ClientToken extends Model
         return $this->matchesDevice($this->device);
     }
 
-    public static function issue(User $user, array $deviceInfo = []): self
+    /** @return array{0: self, 1: string} */
+    public static function issue(User $user, array $deviceInfo = []): array
     {
-        return static::create([
+        $plain = Str::random(48);
+        $token = static::create([
             'user_id' => $user->id,
-            'token' => Str::random(48),
+            'token_hash' => hash('sha256', $plain),
             'device_id' => $deviceInfo['id'] ?? null,
             'device_uuid' => $deviceInfo['uuid'] ?? null,
             'device_os' => $deviceInfo['os'] ?? null,
@@ -62,10 +66,25 @@ class ClientToken extends Model
             'client_type' => $deviceInfo['type'] ?? null,
             'expires_at' => now()->addDays(self::LIFETIME_DAYS),
         ]);
+
+        return [$token, $plain];
+    }
+
+    public static function findValid(string $bearer): ?self
+    {
+        if ($bearer === '') {
+            return null;
+        }
+
+        $hash = hash('sha256', $bearer);
+        $token = static::query()->where('token_hash', $hash)->first();
+
+        return $token && hash_equals($token->token_hash, $hash) && $token->isValid() ? $token : null;
     }
 
     public function isValid(): bool
     {
-        return $this->expires_at === null || $this->expires_at->isFuture();
+        return strlen((string) $this->token_hash) === 64
+            && ($this->expires_at === null || $this->expires_at->isFuture());
     }
 }

@@ -69,9 +69,8 @@ final class BookConnectionController extends Controller
 
     private function boundSession(Request $request): ClientToken
     {
-        $token = ClientToken::with(['user', 'device'])->where('token', (string) $request->bearerToken())->first();
-        abort_unless($token && hash_equals($token->token, (string) $request->bearerToken())
-            && $token->isValid() && $token->user?->is_active && ! $token->user->isSsoPending(), 401);
+        $token = ClientToken::findValid((string) $request->bearerToken());
+        abort_unless($token && $token->user?->is_active && ! $token->user->isSsoPending(), 401);
         abort_unless($token->matchesDevice($token->device)
             && $token->device->status === Device::STATUS_ACTIVE && ! $token->device->isIncomingOnly(), 403);
 
@@ -95,7 +94,7 @@ final class BookConnectionController extends Controller
     {
         /** @var Repository $cache */
         $cache = Cache::store('file');
-        $key = 'book:pending:'.hash('sha256', $token->token);
+        $key = 'book:pending:'.$token->token_hash;
         $index = hash('sha256', $grant);
         $lock = $cache->lock($key.':lock', 5);
         abort_unless($lock->get(), 429);

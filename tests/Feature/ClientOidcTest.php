@@ -7,6 +7,7 @@ use App\Models\OidcAuthRequest;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 
@@ -224,7 +225,7 @@ it('retires the unclaimed client credential when SSO is disabled before polling'
     $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
     completeClientFlow($pending)->assertOk();
     $issued = ClientToken::sole();
-    $other = ClientToken::issue($user);
+    [$other] = ClientToken::issue($user);
     Setting::put('oidc_enabled', '0');
     $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
     $this->getJson($url)->assertOk()->assertExactJson(['error' => 'Single sign-on is not enabled on this server.']);
@@ -245,6 +246,13 @@ it('completes the flow and returns a usable AuthBody', function () {
         ->assertSee('You can close this tab and return to the client where you started signing in.')
         ->assertDontSee('return to iDesk');
 
+    $issued = ClientToken::sole();
+    $pending->refresh();
+    $encrypted = DB::table('oidc_auth_requests')->where('id', $pending->id)->value('access_token');
+    expect($issued->token)->toBeNull()
+        ->and($pending->client_token_id)->toBe($issued->id)
+        ->and($pending->toArray())->not->toHaveKey('access_token');
+
     $response = $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=123456789&uuid=bWFjaGluZQ==')
         ->assertOk();
 
@@ -255,7 +263,12 @@ it('completes the flow and returns a usable AuthBody', function () {
 
     $token = $response->json('access_token');
 
-    expect(ClientToken::query()->where('token', $token)->exists())->toBeTrue();
+    expect($token)->toHaveLength(48)
+        ->and($encrypted)->not->toContain($token)
+        ->and(Crypt::decryptString($encrypted))->toBe($token)
+        ->and($issued->token_hash)->toBe(hash('sha256', $token))
+        ->and(ClientToken::findValid($token)?->id)->toBe($issued->id)
+        ->and($pending->fresh())->toBeNull();
 
     // And the token actually works against the client API.
     $this->withToken($token)->postJson('/api/currentUser', [])->assertOk();
@@ -272,7 +285,7 @@ it('binds the issued token to the device that asked', function () {
     $token = $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=987654321&uuid=dXVpZA==')
         ->json('access_token');
 
-    $record = ClientToken::query()->where('token', $token)->first();
+    $record = ClientToken::findValid($token);
 
     expect($record->device_id)->toBe('987654321')
         ->and($record->device_uuid)->toBe('dXVpZA==')
@@ -344,7 +357,7 @@ it('returns no credential if another poll consumes the result after this poll re
     User::factory()->create(['email' => 'ssouser@example.com']);
     $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
     completeClientFlow($pending)->assertOk();
-    $token = ClientToken::sole()->token;
+    $hash = ClientToken::sole()->token_hash;
 
     // Deterministic interleaving on all three databases. The competing poll
     // wins the DELETE while this controller still holds the authorized model.
@@ -355,7 +368,7 @@ it('returns no credential if another poll consumes the result after this poll re
     });
     $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
         ->assertOk()->assertExactJson(['error' => 'No authed oidc is found']);
-    expect(ClientToken::sole()->token)->toBe($token);
+    expect(ClientToken::sole()->token_hash)->toBe($hash);
 });
 
 it('rejects a delayed poll after the account or its client token became unavailable', function (string $change) {
@@ -369,14 +382,19 @@ it('rejects a delayed poll after the account or its client token became unavaila
     match ($change) {
         'disabled' => $user->update(['is_active' => false]),
         'revoked' => $token->delete(),
+        'corrupt' => $pending->forceFill(['access_token' => 'invalid'])->save(),
+        'swapped' => $pending->forceFill(['access_token' => Crypt::encryptString(str_repeat('x', 48))])->save(),
         'expired' => $token->update(['expires_at' => now()->subMinute()]),
     };
 
+    if ($change === 'revoked') {
+        expect($pending->fresh()->client_token_id)->toBeNull();
+    }
     $url = '/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u';
     $this->getJson($url)->assertOk()->assertExactJson(['error' => 'That account is no longer available.']);
     $this->getJson($url)->assertExactJson(['error' => 'No authed oidc is found']);
     expect(ClientToken::count())->toBe(0);
-})->with(['disabled', 'revoked', 'expired']);
+})->with(['disabled', 'revoked', 'expired', 'corrupt', 'swapped']);
 
 it('does not let a repeated browser callback replace a completed result', function () {
     configureOidc();
@@ -384,7 +402,7 @@ it('does not let a repeated browser callback replace a completed result', functi
     User::factory()->create(['email' => 'ssouser@example.com']);
     $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
     completeClientFlow($pending)->assertOk();
-    $token = ClientToken::sole()->token;
+    $token = Crypt::decryptString($pending->fresh()->access_token);
 
     $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'denied']))
         ->assertStatus(400)

@@ -52,7 +52,7 @@ it('transfers all devices and shared books atomically while retaining the privat
 });
 
 it('rolls back transfer and revocation together if the final audit write fails', function () {
-    $token = ClientToken::issue($this->source);
+    [$token] = ClientToken::issue($this->source);
     ConsoleAudit::creating(function (ConsoleAudit $event) {
         if ($event->action === 'user.offboard') {
             throw new RuntimeException('abort after transfer');
@@ -79,7 +79,7 @@ it('refuses self revocation, inactive successors and tokens without all required
 
 it('revokes client and browser sessions, teams, links, automation and pending logins in one action', function () {
     $user = $this->source;
-    $token = ClientToken::issue($user);
+    [$token, $plain] = ClientToken::issue($user);
     [, $api] = ApiToken::issue($user, 'Old access', ['device' => 'r']);
     $version = $user->browser_session_version;
     $trusted = TrustedDevice::remember($user, request());
@@ -114,7 +114,7 @@ it('revokes client and browser sessions, teams, links, automation and pending lo
         ->and($share->fresh()->revoked_at)->not->toBeNull()
         ->and(ConsoleAudit::where('action', 'user.offboard')->sole()->summary)->not->toContain('change me');
     Auth::forgetGuards();
-    $this->postJson('/api/ab/shared/profiles', [], ['Authorization' => 'Bearer '.$token->token])->assertUnauthorized();
+    $this->postJson('/api/ab/shared/profiles', [], ['Authorization' => 'Bearer '.$plain])->assertUnauthorized();
 });
 
 it('allows the console administrator to hand over and revoke with a credential rotation reminder', function () {

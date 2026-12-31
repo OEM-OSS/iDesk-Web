@@ -99,15 +99,15 @@ class AppServiceProvider extends ServiceProvider
         ]);
 
         // Guard for the RustDesk client API: Authorization: Bearer <token>
-        // issued by POST /api/login and stored in client_tokens.
+        // issued by POST /api/login and verified against the stored digest.
         Auth::viaRequest('client-token', function (Request $request) {
             $bearer = $request->bearerToken();
             if (! $bearer) {
                 return null;
             }
 
-            $token = ClientToken::query()->where('token', $bearer)->first();
-            if (! $token || ! hash_equals($token->token, $bearer) || ! $token->isValid() || ! $token->hasCurrentBinding()) {
+            $token = ClientToken::findValid($bearer);
+            if (! $token || ! $token->hasCurrentBinding()) {
                 return null;
             }
 

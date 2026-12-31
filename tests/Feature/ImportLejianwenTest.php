@@ -385,16 +385,18 @@ it('carries over unexpired client session tokens and drops expired ones', functi
 
     $this->artisan('idesk:import-lejianwen', ['path' => $path])->assertSuccessful();
 
-    // The live token survives verbatim, bound to the remapped user...
-    $token = ClientToken::where('token', 'live-token-abc')->first();
+    // The original bearer still works, bound to the remapped user.
+    $token = ClientToken::findValid('live-token-abc');
     expect($token)->not->toBeNull()
+        ->and($token->token)->toBeNull()
+        ->and($token->token_hash)->toBe(hash('sha256', 'live-token-abc'))
         ->and($token->device_id)->toBe('123456789')
         ->and($token->isValid())->toBeTrue()
         ->and($token->user->username)->toBe('alice');
 
     // ...while expired and orphaned (unknown user) tokens are dropped.
-    expect(ClientToken::where('token', 'dead-token-xyz')->exists())->toBeFalse()
-        ->and(ClientToken::where('token', 'orphan-token')->exists())->toBeFalse();
+    expect(ClientToken::where('token_hash', hash('sha256', 'dead-token-xyz'))->exists())->toBeFalse()
+        ->and(ClientToken::where('token_hash', hash('sha256', 'orphan-token'))->exists())->toBeFalse();
 });
 
 it('retires recovery links with an imported mailbox change only when the transaction commits', function () {

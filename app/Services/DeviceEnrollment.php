@@ -43,8 +43,12 @@ class DeviceEnrollment
         return trim(DeviceId::fromInput($id)) !== '' && DeviceUuid::fromInput($uuid) !== null;
     }
 
-    /** Both password and OIDC logins must bind the same identity before issuing a token. */
-    public static function issueToken(User $user, array $client, ?string $sessionVersion, ?string $ip = null): ?ClientToken
+    /**
+     * Both password and OIDC logins must bind the same identity before issuing a token.
+     *
+     * @return array{0: ClientToken, 1: string}|null
+     */
+    public static function issueToken(User $user, array $client, ?string $sessionVersion, ?string $ip = null): ?array
     {
         if (! self::validIdentity($client['id'] ?? null, $client['uuid'] ?? null)) {
             return null;

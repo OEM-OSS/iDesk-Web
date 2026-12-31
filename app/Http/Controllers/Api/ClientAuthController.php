@@ -348,23 +348,24 @@ class ClientAuthController extends Controller
     {
         $deviceInfo = (array) $request->input('deviceInfo', []);
 
-        $token = DeviceEnrollment::issueToken($user, [
+        $issued = DeviceEnrollment::issueToken($user, [
             'id' => $request->input('id'),
             'uuid' => $request->input('uuid'),
             'os' => $deviceInfo['os'] ?? null,
             'name' => $deviceInfo['name'] ?? null,
             'type' => $deviceInfo['type'] ?? null,
         ], $sessionVersion, $request->ip());
-        if ($token === null) {
+        if ($issued === null) {
             $this->log($request, $user->username, null, false, 'device enrollment failed');
 
             return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
         }
+        [, $plain] = $issued;
         $this->log($request, $user->username, $user, true);
 
         // AuthBody: access_token, type and user are required by the client.
         return response()->json([
-            'access_token' => $token->token,
+            'access_token' => $plain,
             'type' => 'access_token',
             'tfa_type' => '',
             'secret' => '',

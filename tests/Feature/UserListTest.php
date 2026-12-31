@@ -96,12 +96,7 @@ it('keeps the password when editing with a blank password', function () {
 it('force logout revokes client tokens, sessions and remember token', function () {
     $admin = User::factory()->admin()->create();
     $user = User::factory()->create(['remember_token' => 'old-remember']);
-    \App\Models\ClientToken::create([
-        'user_id' => $user->id,
-        'token' => 'tok-123',
-        'device_id' => '111222333',
-        'device_uuid' => 'uuid-1',
-    ]);
+    [, $plain] = \App\Models\ClientToken::issue($user, ['id' => '111222333', 'uuid' => 'uuid-1']);
     \Illuminate\Support\Facades\DB::table('sessions')->insert([
         'id' => 'sess-1', 'user_id' => $user->id, 'ip_address' => '127.0.0.1',
         'user_agent' => 't', 'payload' => base64_encode('x'), 'last_activity' => time(),
@@ -109,7 +104,8 @@ it('force logout revokes client tokens, sessions and remember token', function (
 
     Livewire::actingAs($admin)->test(UserList::class)->call('forceLogout', $user->id);
 
-    expect(\App\Models\ClientToken::where('user_id', $user->id)->count())->toBe(0)
+    expect(\App\Models\ClientToken::findValid($plain))->toBeNull()
+        ->and(\App\Models\ClientToken::where('user_id', $user->id)->count())->toBe(0)
         ->and(\Illuminate\Support\Facades\DB::table('sessions')->where('user_id', $user->id)->count())->toBe(0)
         ->and($user->fresh()->remember_token)->not->toBe('old-remember');
 });
@@ -117,10 +113,7 @@ it('force logout revokes client tokens, sessions and remember token', function (
 it('disabling a user revokes access immediately', function () {
     $admin = User::factory()->admin()->create();
     $user = User::factory()->create();
-    \App\Models\ClientToken::create([
-        'user_id' => $user->id, 'token' => 'tok-456',
-        'device_id' => '444555666', 'device_uuid' => 'uuid-2',
-    ]);
+    \App\Models\ClientToken::issue($user, ['id' => '444555666', 'uuid' => 'uuid-2']);
 
     $list = Livewire::actingAs($admin)->test(UserList::class);
     $list->call('setActive', $user->id, false, $list->viewData('activeVersions')[$user->id])->assertHasNoErrors();

@@ -11,8 +11,10 @@ use App\Services\DeviceEnrollment;
 use App\Services\OidcException;
 use App\Services\OidcService;
 use App\Services\OidcUserResolver;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -121,6 +123,8 @@ class ClientOidcController extends Controller
         $claimed = OidcAuthRequest::query()
             ->whereKey($pending->id)
             ->where('expires_at', '>', now())
+            ->where('user_id', $pending->user_id)
+            ->where('client_token_id', $pending->client_token_id)
             ->where('access_token', $pending->access_token)
             ->where('failure', $pending->failure)
             ->delete();
@@ -130,8 +134,8 @@ class ClientOidcController extends Controller
 
         // Retire only the undelivered credential owned by this winning poll.
         if ($disabled || ! $this->oidc->isEnabled()) {
-            if ($pending->isAuthorized()) {
-                ClientToken::where('user_id', $pending->user_id)->where('token', $pending->access_token)->delete();
+            if ($pending->isAuthorized() && $pending->client_token_id !== null) {
+                ClientToken::whereKey($pending->client_token_id)->where('user_id', $pending->user_id)->delete();
             }
 
             return response()->json(['error' => self::DISABLED]);
@@ -146,11 +150,23 @@ class ClientOidcController extends Controller
         $user = $pending->user()->lockForUpdate()->first();
         $token = ClientToken::query()
             ->where('user_id', $pending->user_id)
-            ->where('token', $pending->access_token)
-            ->lockForUpdate()->first();
+            ->lockForUpdate()->find($pending->client_token_id);
         if (! $user || ! $user->is_active || $user->isSsoPending() || ! $token?->isValid()
             || ! $token->hasCurrentBinding() || ! $pending->belongsToDevice($token->device_id, $token->device_uuid)) {
             $token?->delete();
+
+            return response()->json(['error' => 'That account is no longer available.']);
+        }
+
+        // A valid ciphertext must belong to this exact session. A stale key,
+        // corrupt payload or swapped ciphertext cannot yield a credential.
+        try {
+            $plain = Crypt::decryptString($pending->access_token);
+        } catch (DecryptException) {
+            $plain = '';
+        }
+        if ($plain === '' || ! hash_equals((string) $token->token_hash, hash('sha256', $plain))) {
+            $token->delete();
 
             return response()->json(['error' => 'That account is no longer available.']);
         }
@@ -159,7 +175,7 @@ class ClientOidcController extends Controller
         // and user.info must be present or Rust deserialization fails and the
         // client silently hangs until its timeout.
         return response()->json([
-            'access_token' => $token->token,
+            'access_token' => $plain,
             'type' => 'access_token',
             'tfa_type' => '',
             'secret' => '',
@@ -290,20 +306,26 @@ class ClientOidcController extends Controller
                 return false;
             }
 
-            $token = DeviceEnrollment::issueToken($user, [
+            $issued = DeviceEnrollment::issueToken($user, [
                 'id' => $pending->device_id,
                 'uuid' => $pending->device_uuid,
                 'os' => $pending->device_os,
                 'name' => $pending->device_name,
                 'type' => $pending->client_type,
             ], $sessionVersion);
-            if ($token === null) {
-                $pending->forceFill(['failure' => DeviceEnrollment::INVALID_DEVICE])->saveOrFail();
+            if ($issued === null) {
+                OidcAuthRequest::whereKey($pending->id)->update(['failure' => DeviceEnrollment::INVALID_DEVICE]);
                 $this->logAttempt($pending, $user->username, false);
 
                 return null;
             }
-            $pending->forceFill(['access_token' => $token->token])->saveOrFail();
+            [$token, $plain] = $issued;
+            // finishPending holds this row. Write both values on every
+            // transaction retry without retaining dirty state in the model.
+            OidcAuthRequest::whereKey($pending->id)->update([
+                'client_token_id' => $token->id,
+                'access_token' => Crypt::encryptString($plain),
+            ]);
             $this->logAttempt($pending, $user->username, true);
 
             return true;

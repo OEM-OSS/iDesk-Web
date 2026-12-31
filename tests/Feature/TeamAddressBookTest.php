@@ -28,8 +28,8 @@ beforeEach(function () {
     $this->rule = $this->book->rules()->create([
         'subject_type' => 'user', 'subject_id' => $this->member->id, 'permission' => AddressBookRule::PERM_READ,
     ]);
-    $this->session = ClientToken::issue($this->member, ['id' => '100001', 'uuid' => 'caller']);
-    $this->headers = ['Authorization' => 'Bearer '.$this->session->token];
+    [$this->session, $this->plain] = ClientToken::issue($this->member, ['id' => '100001', 'uuid' => 'caller']);
+    $this->headers = ['Authorization' => 'Bearer '.$this->plain];
     $this->body = ['guid' => $this->book->guid, 'id' => '200002'];
     $this->challenge = ['id' => '200002', 'salt' => 'salt', 'challenge' => 'once'];
 });
@@ -63,8 +63,8 @@ it('uses a grant once for one client session and returns only the challenge resp
     $this->rule->update(['can_connect' => true, 'can_use_credential' => true]);
     $grant = teamConnection();
     $body = $this->challenge + ['grant' => $grant];
-    $another = ClientToken::issue($this->member, ['id' => '100001', 'uuid' => 'caller']);
-    $this->postJson('/api/ab/credential', $body, ['Authorization' => 'Bearer '.$another->token])->assertConflict();
+    [, $another] = ClientToken::issue($this->member, ['id' => '100001', 'uuid' => 'caller']);
+    $this->postJson('/api/ab/credential', $body, ['Authorization' => 'Bearer '.$another])->assertConflict();
     $h1 = hash('sha256', $this->password.'salt', true);
     $proof = hash('sha256', $h1.'once');
     $response = $this->postJson('/api/ab/credential', $body, $this->headers)
@@ -74,7 +74,7 @@ it('uses a grant once for one client session and returns only the challenge resp
     $audit = ConsoleAudit::where('action', 'address-book.password-use')->sole();
     expect($audit->user_id)->toBe($this->member->id)
         ->and($audit->target_id)->toBe('200002');
-    foreach ([$this->password, $grant, $proof, bin2hex($h1), $this->session->token] as $value) {
+    foreach ([$this->password, $grant, $proof, bin2hex($h1), $this->plain, $this->session->token_hash] as $value) {
         expect(ConsoleAudit::all()->toJson())->not->toContain($value);
     }
     $this->postJson('/api/ab/credential', $this->challenge + ['grant' => teamConnection(), 'use_credential' => false], $this->headers)
@@ -112,8 +112,9 @@ it('denies an account-only token and rechecks membership after the grant is issu
     $this->member->groups()->attach($group->id);
     $this->rule->update(['subject_type' => 'group', 'subject_id' => $group->id,
         'can_connect' => true, 'can_use_credential' => true]);
+    [, $accountOnly] = ClientToken::issue($this->member);
     $this->postJson('/api/ab/connect', $this->body,
-        ['Authorization' => 'Bearer '.ClientToken::issue($this->member)->token])->assertForbidden();
+        ['Authorization' => 'Bearer '.$accountOnly])->assertForbidden();
     $body = $this->challenge + ['grant' => teamConnection()];
     $this->member->groups()->detach();
     $this->postJson('/api/ab/credential', $body, $this->headers)->assertForbidden();
