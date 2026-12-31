@@ -87,7 +87,7 @@ class SettingsPage extends Component
 
     public bool $webClientWebRtc = true;
 
-    public bool $webClientPublicStun = false;
+    public bool $webClientPublicStun = true;
 
     public bool $webClientWebRtcRelayOnly = false;
 

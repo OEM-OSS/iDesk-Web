@@ -39,7 +39,7 @@ final class IceServers
 
     public static function allowPublicStun(): bool
     {
-        return Setting::get(self::SETTING_PUBLIC_STUN, config('idesk.webclient_public_stun', false) ? '1' : '0') === '1';
+        return Setting::get(self::SETTING_PUBLIC_STUN, config('idesk.webclient_public_stun', true) ? '1' : '0') === '1';
     }
 
     public static function relayOnly(): bool

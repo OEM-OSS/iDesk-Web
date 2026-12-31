@@ -402,8 +402,10 @@ export function parseIceServers(list: string): IceServerConfig[] {
   return out;
 }
 
-/** Public fallback used only when explicitly enabled and no custom STUN server is present. */
+/** Public fallback matching the native client's four built-in STUN servers. */
 export const DEFAULT_ICE_SERVERS: IceServerConfig[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.antisip.com:3478' },
+  { urls: 'stun:stun.nextcloud.com:443' },
 ];

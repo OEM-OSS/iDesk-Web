@@ -175,19 +175,19 @@ it('gives a share viewer the STUN servers but not the TURN credentials', functio
 
     startShare($token)->assertOk()
         ->assertJsonPath('client.webrtc.iceServers', 'stun:stun.example.com:3478')
-        ->assertJsonPath('client.webrtc.allowPublicStun', false)
+        ->assertJsonPath('client.webrtc.allowPublicStun', true)
         ->assertJsonPath('client.webrtc.relayOnly', false)
         ->assertDontSee('turn.example.com');
 });
 
 it('passes the explicit public STUN policy to a share viewer without TURN servers', function () {
-    Setting::put(IceServers::SETTING_PUBLIC_STUN, '1');
+    Setting::put(IceServers::SETTING_PUBLIC_STUN, '0');
     Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, 'turns://user:private-secret@relay.test:5349');
     [, $token] = makeShare($this->admin, $this->device);
 
     startShare($token)->assertOk()
         ->assertJsonPath('client.webrtc.iceServers', '')
-        ->assertJsonPath('client.webrtc.allowPublicStun', true)
+        ->assertJsonPath('client.webrtc.allowPublicStun', false)
         ->assertJsonPath('client.webrtc.relayOnly', false)
         ->assertDontSee('private-secret');
 });

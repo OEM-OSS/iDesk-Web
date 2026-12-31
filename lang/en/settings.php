@@ -210,7 +210,7 @@ return [
     'webclient_webrtc' => 'Web client uses WebRTC',
     'webclient_webrtc_help' => 'WebRTC can connect the browser and device directly, revealing their IP addresses to each other. The console relay remains available as a fallback.',
     'webclient_public_stun' => 'Allow public STUN servers',
-    'webclient_public_stun_help' => 'If no STUN server is configured, the web client and share viewers may send their IP addresses to Google and Cloudflare.',
+    'webclient_public_stun_help' => 'If no STUN server is configured, the web client and share viewers may send their IP addresses to the built-in public STUN servers (Cloudflare, Google, Antisip and Nextcloud).',
     'webclient_relay_only' => 'Require TURN for WebRTC in the web client',
     'webclient_relay_only_help' => 'The web client sends only relay candidates. Share viewers receive no TURN credentials and may still connect directly.',
     'webclient_relay_needs_turn' => 'Configure a TURN or TURNS server with credentials before enabling relay-only mode.',

@@ -14,6 +14,15 @@ const page: RdGlobalConfig = {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('ICE server privacy', () => {
+  it('matches the native client four built-in public STUN servers', () => {
+    expect(DEFAULT_ICE_SERVERS).toEqual([
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.antisip.com:3478' },
+      { urls: 'stun:stun.nextcloud.com:443' },
+    ]);
+  });
+
   it('never adds a public endpoint by default, including to a TURN-only list', () => {
     expect(iceServersFor('')).toEqual([]);
     expect(iceServersFor('', false)).toEqual([]);

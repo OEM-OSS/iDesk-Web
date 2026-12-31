@@ -210,7 +210,7 @@ return [
     'webclient_webrtc' => 'Web 客户端使用 WebRTC',
     'webclient_webrtc_help' => 'WebRTC 直连时浏览器与设备会得知彼此的 IP 地址。无法直连时仍可使用控制台中继。',
     'webclient_public_stun' => '允许使用公共 STUN 服务器',
-    'webclient_public_stun_help' => '未配置 STUN 服务器时，Web 客户端和分享页可能会向 Google 和 Cloudflare 发送浏览器的 IP 地址。',
+    'webclient_public_stun_help' => '未配置 STUN 服务器时，Web 客户端和分享页可能会向内置公共 STUN 服务器（Cloudflare、Google、Antisip 和 Nextcloud）发送浏览器的 IP 地址。',
     'webclient_relay_only' => 'Web 客户端仅通过 TURN 建立 WebRTC 连接',
     'webclient_relay_only_help' => 'Web 客户端仅发送中继候选地址。分享页不接收 TURN 凭据，仍可直连。',
     'webclient_relay_needs_turn' => '仅中继模式需要带凭据的 TURN 或 TURNS 服务器，请先配置或保留现有节点。',

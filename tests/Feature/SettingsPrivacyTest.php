@@ -55,10 +55,20 @@ it('withholds saved ICE values from settings snapshots and limits runtime detail
 })->with(['r', 'rw']);
 
 it('uses the public STUN environment default until an operator saves an explicit choice', function () {
-    config(['idesk.webclient_public_stun' => true]);
+    expect(IceServers::allowPublicStun())->toBeTrue();
+    config(['idesk.webclient_public_stun' => false]);
+    Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
+        ->assertSet('webClientPublicStun', false)
+        ->assertSet('webClientWebRtcRelayOnly', false)
+        ->set('webClientPublicStun', true)
+        ->call('save')->assertHasNoErrors();
+
+    expect(Setting::get(IceServers::SETTING_PUBLIC_STUN))->toBe('1')
+        ->and(IceServers::forWebClient()['allowPublicStun'])->toBeTrue()
+        ->and(IceServers::forShareViewer()['allowPublicStun'])->toBeTrue();
+
     Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
         ->assertSet('webClientPublicStun', true)
-        ->assertSet('webClientWebRtcRelayOnly', false)
         ->set('webClientPublicStun', false)
         ->call('save')->assertHasNoErrors();
 
