@@ -10,7 +10,9 @@ use App\Models\Strategy;
 use App\Services\AppriseNotifications;
 use App\Services\DeviceEnrollment;
 use App\Support\DeviceId;
+use App\Support\DeviceIntroductionLimit;
 use App\Support\DeviceUuid;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
@@ -35,6 +37,10 @@ class SyncController extends Controller
 
         // Unknown device: ask it to introduce itself via /api/sysinfo.
         if ($device === null) {
+            if (! DeviceIntroductionLimit::allows($request->ip(), $id)) {
+                return response()->json((object) []);
+            }
+
             return response()->json(['sysinfo' => 1]);
         }
 
@@ -97,9 +103,10 @@ class SyncController extends Controller
 
     /**
      * POST /api/sysinfo — spec §9. Tokenless. Plain-text response strings
-     * are exact: SYSINFO_UPDATED | ID_NOT_FOUND.
+     * are exact: SYSINFO_UPDATED | ID_NOT_FOUND. Excess introductions
+     * receive the same empty object as a suppressed heartbeat.
      */
-    public function sysinfo(Request $request): Response
+    public function sysinfo(Request $request): Response|JsonResponse
     {
         $id = DeviceId::fromInput($request->input('id'));
         $uuid = DeviceUuid::fromInput($request->input('uuid'));
@@ -123,25 +130,30 @@ class SyncController extends Controller
                 : '';
         }
 
-        // The device ID is unique. If another request inserts it first, check
-        // the existing row's binding just as we would on a normal update.
-        $device = Device::withTrashed()->firstOrCreate(['rustdesk_id' => $id], function () use ($attributes, $uuid) {
+        $device = Device::withTrashed()->where('rustdesk_id', $id)->first();
+        if ($device === null) {
+            // Sysinfo can arrive without a preceding heartbeat.
+            $pending = Device::approvalGateEnabled();
+            if (! DeviceIntroductionLimit::allows($request->ip(), $id, $pending)) {
+                return response()->json((object) []);
+            }
+
+            $initial = $attributes;
             // Deployment approval gate (PLAN B3): when enabled, a first-seen
             // id+uuid is quarantined as 'pending' — registered but excluded from
             // scoping/address books/group tab/device list until an operator
             // approves it on the Devices → Pending tab. The plain-text ack stays
             // identical so the client sees no difference.
-            $attributes['status'] = Device::approvalGateEnabled()
-                ? Device::STATUS_PENDING
-                : Device::STATUS_ACTIVE;
+            $initial['status'] = $pending ? Device::STATUS_PENDING : Device::STATUS_ACTIVE;
 
             // Where the device FIRST appeared from — set here and never on
             // update, so later heartbeats cannot rewrite history (issue #46).
-            $attributes['registered_ip'] = $attributes['last_online_ip'];
-            $attributes['uuid'] = $uuid;
+            $initial['registered_ip'] = $attributes['last_online_ip'];
+            $initial['uuid'] = $uuid;
 
-            return DeviceEnrollment::defaultsForNew($attributes);
-        });
+            // If a concurrent insert wins, validate its binding below.
+            $device = Device::withTrashed()->createOrFirst(['rustdesk_id' => $id], DeviceEnrollment::defaultsForNew($initial));
+        }
 
         if ($device->wasRecentlyCreated) {
             // The client may already be signed in to this console (the user
