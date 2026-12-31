@@ -6,12 +6,12 @@
 import type { UiCommand } from '../core/contracts';
 import type { WorkerOutMessage } from '../worker/session.worker';
 import { DATA_CHANNEL_LABEL, encodeEndpoint, sdpFingerprint, type CandidateInit, type IceServerConfig } from '../core/webrtc';
-import { debugEnabled, webRtcAvailable } from './common';
+import { debugEnabled, debugMetrics, webRtcAvailable } from './common';
 
 /** ?debug=1 or window.__rdDebug: log the WebRTC exchange to the console. */
 function dbg(what: string, data?: unknown): void {
   if (typeof location === 'undefined' || !debugEnabled(location.search, globalThis)) return;
-  console.log(`[rd:webrtc] ${what}`, typeof data === 'object' && data !== null && !(data instanceof Error) ? JSON.stringify(data) : (data ?? ''));
+  console.log(`[rd:webrtc] ${what}`, debugMetrics(data));
 }
 
 type Post = (cmd: UiCommand, transfer?: Transferable[]) => void;
@@ -43,10 +43,10 @@ export class WebRtcHost {
         return true;
       case 'rtcAnswer': {
         const pc = this.pc;
-        dbg('answer', ev.sdp);
+        dbg('answer');
         if (pc) {
-          this.remote = pc.setRemoteDescription({ type: 'answer', sdp: ev.sdp }).catch((e: unknown) => {
-            dbg('answer refused', e);
+          this.remote = pc.setRemoteDescription({ type: 'answer', sdp: ev.sdp }).catch(() => {
+            dbg('answer refused');
             this.end();
           });
         }
@@ -67,7 +67,7 @@ export class WebRtcHost {
   }
 
   close(): void {
-    if (!this.closed && this.pc) dbg('close', this.pc.connectionState);
+    if (!this.closed && this.pc) dbg('close', { state: this.pc.connectionState });
     this.closed = true;
     if (this.reportTimer !== undefined) clearTimeout(this.reportTimer);
     this.reportTimer = undefined;
@@ -98,19 +98,19 @@ export class WebRtcHost {
       dc.onopen = () => void this.opened();
       dc.onmessage = (e: MessageEvent<ArrayBuffer>) => {
         const data = e.data;
-        if (this.traced++ < 8) dbg('in', { bytes: data.byteLength, head: Array.from(new Uint8Array(data, 0, Math.min(8, data.byteLength))) });
+        if (this.traced++ < 8) dbg('in', { bytes: data.byteLength });
         this.post({ c: 'rtcData', data }, [data]);
       };
       dc.onclose = () => this.end();
       dc.onbufferedamountlow = () => this.reportBuffered();
       pc.onicecandidate = (e) => {
         if (!e.candidate || !e.candidate.candidate) return; // end of gathering is never signalled
-        dbg('local candidate', e.candidate.candidate);
+        dbg('local candidate');
         this.post({ c: 'rtcLocalCandidate', json: JSON.stringify(e.candidate.toJSON()) });
       };
-      pc.oniceconnectionstatechange = () => dbg('ice', pc.iceConnectionState);
+      pc.oniceconnectionstatechange = () => dbg('ice', { state: pc.iceConnectionState });
       pc.onconnectionstatechange = () => {
-        dbg('connection', pc.connectionState);
+        dbg('connection', { state: pc.connectionState });
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.end();
       };
       const offer = await pc.createOffer();
@@ -131,15 +131,15 @@ export class WebRtcHost {
     const pc = this.pc;
     if (!pc) return;
     // After the answer, in order. One bad candidate is no reason to stop.
-    dbg('remote candidate', c.candidate);
-    this.remote = this.remote.then(() => pc.addIceCandidate(c)).catch((e: unknown) => dbg('remote candidate refused', e));
+    dbg('remote candidate');
+    this.remote = this.remote.then(() => pc.addIceCandidate(c)).catch(() => dbg('remote candidate refused'));
   }
 
   private send(frags: ArrayBuffer[]): void {
     for (const f of frags) this.taken += f.byteLength;
     const dc = this.dc;
     if (!dc || dc.readyState !== 'open') return;
-    if (this.traced++ < 8) dbg('out', frags.map((f) => ({ bytes: f.byteLength, head: Array.from(new Uint8Array(f, 0, Math.min(8, f.byteLength))) })));
+    if (this.traced++ < 8) dbg('out', { fragments: frags.length, bytes: frags.reduce((n, f) => n + f.byteLength, 0) });
     try {
       for (const f of frags) dc.send(f);
     } catch {
@@ -185,13 +185,14 @@ export class WebRtcHost {
     if (!pc || typeof location === 'undefined' || !debugEnabled(location.search, globalThis)) return;
     try {
       const stats = await pc.getStats();
-      const cand = (id?: string) => {
-        const c = id ? (stats.get(id) as { candidateType?: string; address?: string; port?: number; protocol?: string } | undefined) : undefined;
-        return c ? `${c.candidateType} ${c.address}:${c.port}` : '?';
-      };
+      const cand = (id?: string) => id ? (stats.get(id) as { candidateType?: string } | undefined)?.candidateType : undefined;
       stats.forEach((s: { type: string; state?: string; localCandidateId?: string; remoteCandidateId?: string; requestsSent?: number; responsesReceived?: number; requestsReceived?: number; responsesSent?: number }) => {
         if (s.type !== 'candidate-pair') return;
-        dbg('pair', `${cand(s.localCandidateId)} -> ${cand(s.remoteCandidateId)} ${s.state} req ${s.requestsSent ?? 0}/${s.responsesReceived ?? 0} in ${s.requestsReceived ?? 0}/${s.responsesSent ?? 0}`);
+        dbg('pair', {
+          local: cand(s.localCandidateId), remote: cand(s.remoteCandidateId), state: s.state,
+          requestsSent: s.requestsSent, responsesReceived: s.responsesReceived,
+          requestsReceived: s.requestsReceived, responsesSent: s.responsesSent,
+        });
       });
     } catch {
       // diagnostics only
@@ -217,7 +218,7 @@ export class WebRtcHost {
       if (!pair) return false;
       const typeOf = (id?: string) => (id ? (stats.get(id) as { candidateType?: string } | undefined)?.candidateType : undefined);
       const label = `${typeOf(pair.localCandidateId)} -> ${typeOf(pair.remoteCandidateId)}`;
-      if (label !== this.lastPair) dbg('selected pair', label);
+      if (label !== this.lastPair) dbg('selected pair', { local: typeOf(pair.localCandidateId), remote: typeOf(pair.remoteCandidateId) });
       this.lastPair = label;
       return typeOf(pair.localCandidateId) === 'relay' || typeOf(pair.remoteCandidateId) === 'relay';
     } catch {

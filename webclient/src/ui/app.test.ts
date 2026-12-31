@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { debugMetrics } from './common';
 import {
   QUALITY,
   STATE_LABEL,
@@ -458,6 +459,18 @@ describe('normalizePeerId', () => {
   it('returns empty for whitespace-only input', () => {
     expect(normalizePeerId('   ')).toBe('');
   });
+});
+
+it('exports only bounded diagnostic fields, never raw session data', () => {
+  const raw = 'candidate: private.example.test 192.0.2.42 token=private';
+  expect(debugMetrics({
+    sdp: raw, candidate: raw, error: new Error(raw), signalToken: raw, csrfToken: raw,
+    ticket: raw, password: raw, credential: raw, head: [12, 34], current: raw, local: raw,
+    state: 'connected', remote: 'relay', bytes: 15, viaTurn: true, queued: Infinity,
+  })).toEqual({ state: 'connected', remote: 'relay', bytes: 15, viaTurn: true });
+  for (const data of [raw, new Error(raw), new Uint8Array([12, 34]), { nested: { error: raw } }]) {
+    expect(debugMetrics(data)).toEqual({});
+  }
 });
 
 describe('debugEnabled', () => {

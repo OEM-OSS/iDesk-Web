@@ -292,6 +292,33 @@ export function placePopover(
   return { left: Math.round(left), top: Math.round(top), maxHeight };
 }
 
+// Worker events and browser exceptions can include peer-supplied text.
+// Copy only measurements and known state names to DevTools.
+const debugMeasurements = new Set([
+  'bytes', 'fragments', 'current', 'screens', 'width', 'height', 'streak', 'queued',
+  'requestsSent', 'responsesReceived', 'requestsReceived', 'responsesSent',
+]);
+const debugFlags = new Set(['viaTurn', 'upgraded', 'software']);
+const debugStates = new Set([
+  'host', 'srflx', 'prflx', 'relay', 'new', 'checking', 'connecting', 'connected',
+  'completed', 'disconnected', 'failed', 'closed', 'waiting', 'frozen', 'in-progress',
+  'succeeded', 'webrtc', 'direct', 'vp8', 'vp9', 'av1', 'h264', 'h265',
+]);
+export function debugMetrics(data: unknown): Record<string, number | boolean | string> {
+  const result: Record<string, number | boolean | string> = {};
+  if (!data || typeof data !== 'object' || Array.isArray(data) || ArrayBuffer.isView(data)) return result;
+  for (const [key, value] of Object.entries(data)) {
+    if (debugMeasurements.has(key) && typeof value === 'number' && Number.isSafeInteger(value)) {
+      result[key] = value;
+    } else if (debugFlags.has(key) && typeof value === 'boolean') {
+      result[key] = value;
+    } else if (['state', 'local', 'remote', 'codec'].includes(key) && typeof value === 'string' && debugStates.has(value)) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
 /**
  * Is diagnostic logging on?
  *

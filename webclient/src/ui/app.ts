@@ -69,6 +69,7 @@ import {
   clearSavedHash,
   cursorCss,
   debugEnabled,
+  debugMetrics,
   addressBookReady,
   applySwitchDisplay,
   displayToRect,
@@ -2792,7 +2793,7 @@ export class RdApp {
     this.keyboardBeforeReconnect = this.softKeyboardFocused();
     flow.deadlineTimer = setTimeout(() => this.expireRestartFlow(flow), this.reconnectTimeout(flow));
     this.restartFlow = flow;
-    this.dbg('reconnect', { detail });
+    this.dbg('reconnect');
     this.scheduleRestartReconnect(detail);
   }
 
@@ -2973,9 +2974,9 @@ export class RdApp {
    * session from the console — the interesting failures only exist once a
    * session is running, and a reload throws them away.
    */
-  private dbg(tag: string, data: unknown): void {
+  private dbg(tag: string, data?: unknown): void {
     if (!debugEnabled(location.search, window)) return;
-    console.log(`[rd:${tag}]`, data);
+    console.log(`[rd:${tag}]`, debugMetrics(data));
   }
 
   /** Throttle for the per-event input log, which would otherwise flood. */
@@ -3004,17 +3005,7 @@ export class RdApp {
       const now = Date.now();
       if (now - this.lastDbgMouseMs > 1000) {
         this.lastDbgMouseMs = now;
-        // The whole question in one line: the coordinate actually leaving the
-        // client, the display index it was mapped against, and that display's
-        // origin. If x/y sit inside display 0 while current is 1, the mapping
-        // is using the wrong rect; if current is still 0, the switch never
-        // reached us.
-        this.dbg('mouse', {
-          sent: { x: cmd.x, y: cmd.y },
-          current: this.current,
-          rect: this.currentRect(),
-          displays: this.displays.map((d) => ({ x: d.x, y: d.y, w: d.width, h: d.height })),
-        });
+        this.dbg('mouse', { current: this.current, screens: this.displays.length });
       }
     }
     if (inputChannel && !remoteInputAllowed(this.viewOnly, inputChannel)) return false;
@@ -3333,7 +3324,7 @@ export class RdApp {
         this.firstFrame();
         break;
       case 'peerInfo': {
-        this.dbg('peerInfo', { current: ev.current, displays: ev.displays });
+        this.dbg('peerInfo', { current: ev.current, screens: ev.displays.length });
         // Login: start at Fit; a later refresh (resolution change) keeps the zoom.
         const firstInfo = ev.current !== undefined;
         queueMicrotask(() => (firstInfo ? this.resetView() : this.updateView()));
@@ -3397,11 +3388,11 @@ export class RdApp {
         this.onStats(ev.stats);
         break;
       case 'debug':
-        this.dbg(ev.tag, ev.data);
+        if (ev.tag === 'video') this.dbg('video', ev.data);
         break;
       case 'transport':
         this.el.statTransport.textContent = tl(`transport_${ev.kind.replace('-', '_')}`);
-        this.dbg('transport', ev.kind);
+        this.dbg('transport', { state: ev.kind });
         break;
       case 'audioPcm':
         if (this.remoteAudioEnabled && this.permissions.Audio !== false) {
