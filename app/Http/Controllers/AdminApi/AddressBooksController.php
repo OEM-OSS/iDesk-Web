@@ -96,7 +96,11 @@ class AddressBooksController extends AdminApiController
 
     public function destroy(AddressBook $addressBook): JsonResponse
     {
-        $addressBook->assertCanDelete($this->token(request())->user);
+        $actor = $this->token(request())->user;
+        if ($addressBook->is_personal && ! $actor->is_admin) {
+            return $this->fail('A personal address book cannot be deleted.', 403);
+        }
+        $addressBook->assertCanDelete($actor);
         $guid = $addressBook->guid;
         $addressBook->entries()->delete();
         $addressBook->tags()->delete();

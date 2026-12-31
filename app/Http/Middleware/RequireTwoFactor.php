@@ -39,7 +39,7 @@ class RequireTwoFactor
         }
 
         if ($user && ! $user->hasTwoFactorEnabled() && self::isRequiredFor($user)
-            && ! $request->routeIs('account.two-factor', 'logout')) {
+            && ! $request->routeIs('password.change', 'password.change.save', 'account.two-factor', 'logout')) {
             return redirect()->route('account.two-factor')->with(
                 'twofactor_enforced',
                 __('messages.twofactor_required_setup'),

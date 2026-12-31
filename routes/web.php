@@ -11,6 +11,7 @@ use App\Http\Controllers\DiagnosticsController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\OidcController;
+use App\Http\Controllers\PasswordChangeController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\RelayNodeEventsController;
 use App\Http\Controllers\ShareController;
@@ -75,6 +76,10 @@ Route::middleware('guest')->group(function () {
 Route::get('/login/oidc/client-callback',
     [ClientOidcController::class, 'browserCallback'])
     ->name('login.oidc.client-callback');
+Route::get('/login/oidc/client-approve', [ClientOidcController::class, 'showApproval'])
+    ->name('login.oidc.client-approve');
+Route::post('/login/oidc/client-approve', [ClientOidcController::class, 'approve'])
+    ->name('login.oidc.client-approve.save');
 
 // Custom client installers. Outside both guest and auth groups on purpose: the
 // page is meant to be linked to somebody who has no console account, and a
@@ -98,6 +103,8 @@ Route::post('/s/end', [ShareController::class, 'end'])->middleware('throttle:60,
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+    Route::get('/password/change', [PasswordChangeController::class, 'show'])->name('password.change');
+    Route::post('/password/change', [PasswordChangeController::class, 'update'])->name('password.change.save');
 
     // My Account — own profile, password and 2FA, for every user (PLAN A6).
     Route::view('/account', 'account.index')->name('account');

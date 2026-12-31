@@ -170,6 +170,11 @@ class ClientAuthController extends Controller
             return response()->json(['error' => __('messages.awaiting_approval')]);
         }
 
+        $user->flagDefaultPassword($password);
+        if ($user->needsNewPassword()) {
+            return response()->json(['error' => 'This account needs a new password. Sign in to the web console to set it, then sign in here again.']);
+        }
+
         // Like the console's RequireEmailAddress, require an address even
         // when an authenticator would otherwise take precedence.
         if (LoginEmailVerification::isActive() && trim((string) $user->email) === '') {
@@ -271,6 +276,7 @@ class ClientAuthController extends Controller
 
         // Bound to the device that gave the password.
         if (! $user || ! $user->is_active || $user->isSsoPending() || $user->isSsoProvisioned()
+            || $user->needsNewPassword()
             || ($pending['expires'] ?? 0) <= now()->timestamp
             || $pending['device_id'] !== (string) $request->input('id', '')
             || ($pending['device_uuid'] ?? null) !== (string) $request->input('uuid', '')

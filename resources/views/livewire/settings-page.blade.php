@@ -680,6 +680,12 @@
                                 {{ __('settings.used_for_user_invitations_and') }}
                             </p>
 
+                            @if ($appUrlIsLocal)
+                                <div class="alert alert-warning fs-13">
+                                    {{ __('settings.reset_links_use_app_url', ['url' => $apiUrl ?: '-']) }}
+                                </div>
+                            @endif
+
                             <form wire:submit="save">
                                 <div class="mb-3">
                                     <div class="form-check form-switch">

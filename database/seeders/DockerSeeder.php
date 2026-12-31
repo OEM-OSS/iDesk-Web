@@ -31,10 +31,11 @@ class DockerSeeder extends Seeder
             throw new \RuntimeException('Set IDESK_ADMIN_PASSWORD for the first start.');
         }
 
-        User::create([
+        User::forceCreate([
             'username' => \App\Support\IDeskEnvironment::get('ADMIN_USER', 'admin'),
             'name' => 'Administrator',
             'password' => $password,
+            'must_change_password' => $password === User::DEFAULT_PASSWORD,
             'is_admin' => true,
         ]);
     }

@@ -138,7 +138,7 @@ class PasswordResetController extends Controller
             $this->mail->apply();
             Mail::to($user->email)->send(new PasswordResetLink(
                 $user,
-                route('password.reset', ['token' => $plain]),
+                $this->resetUrl($plain),
                 PasswordReset::TTL_MINUTES,
                 $request->ip(),
             ));
@@ -148,6 +148,13 @@ class PasswordResetController extends Controller
             $reset->claim();
             Log::warning('Password reset email failed', ['user' => $user->username, 'error' => $e->getMessage()]);
         }
+    }
+
+    /** The caller of the public reset form must never choose the link's host. */
+    private function resetUrl(string $plain): string
+    {
+        return rtrim((string) config('app.url'), '/')
+            .route('password.reset', ['token' => $plain], false);
     }
 
     /**

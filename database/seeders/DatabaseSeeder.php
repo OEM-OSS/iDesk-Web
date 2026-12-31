@@ -11,10 +11,11 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        User::create([
+        User::forceCreate([
             'username' => 'admin',
             'name' => 'Administrator',
-            'password' => 'changeme',
+            'password' => User::DEFAULT_PASSWORD,
+            'must_change_password' => true,
             'is_admin' => true,
         ]);
 

@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\DeviceEnrollment;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 
 /*
 |--------------------------------------------------------------------------
@@ -21,13 +22,23 @@ use Illuminate\Support\Facades\DB;
 | Shares fixtures with OidcTest (configureOidc/fakeProvider/oidcIdToken).
 */
 
-/**
- * Run the browser half for a pending row, as the IdP redirect would.
- *
- * The ID token has to carry THIS row's nonce — the client flow keeps its nonce
- * on the row rather than in a session, and rejects anything else.
- */
-function completeClientFlow(OidcAuthRequest $pending): \Illuminate\Testing\TestResponse
+function completeClientFlow(OidcAuthRequest $pending): TestResponse
+{
+    $response = reachClientApproval($pending);
+
+    return $response->isRedirect(route('login.oidc.client-approve')) ? answerClientApproval('approve') : $response;
+}
+
+function answerClientApproval(string $decision, ?string $token = null): TestResponse
+{
+    return test()->post(route('login.oidc.client-approve'), [
+        'decision' => $decision,
+        'token' => $token ?? session('oidc_client_approval.token'),
+    ]);
+}
+
+/** The browser has authenticated with the provider but has not approved a device. */
+function reachClientApproval(OidcAuthRequest $pending): TestResponse
 {
     // The shared fixture signs a fixed nonce, so align the row with it. The
     // real check (row nonce vs token nonce) still runs — see the mismatch test.
@@ -283,14 +294,15 @@ it('registers the device that signed in through SSO (issue #110)', function () {
         ->os->toBe('android');
 });
 
-it('checks device ownership again at the browser callback and reports a failed binding to the poller', function () {
+it('checks device ownership again at approval and reports a failed binding to the poller', function () {
     configureOidc();
     fakeProvider();
     User::factory()->create(['email' => 'ssouser@example.com']);
     Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, '1');
     $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'wrong']);
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'));
     $device = Device::create(['rustdesk_id' => '1', 'uuid' => 'real', 'status' => Device::STATUS_PENDING]);
-    completeClientFlow($pending)->assertForbidden();
+    answerClientApproval('approve')->assertForbidden();
     $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=wrong')
         ->assertOk()->assertExactJson(['error' => DeviceEnrollment::INVALID_DEVICE]);
     expect(ClientToken::count())->toBe(0)
@@ -396,6 +408,107 @@ it('logs the client SSO sign-in', function () {
     expect((bool) $log->successful)->toBeTrue()
         ->and($log->username)->toBe('ssouser')
         ->and($log->device_id)->toBe('55');
+});
+
+// --- Browser approval -------------------------------------------------------
+
+it('shows the device and account without enrolling or issuing before approval', function () {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '424242', 'uuid' => 'u', 'os' => 'windows', 'name' => 'DESK-42']);
+
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'))
+        ->assertSessionHas('oidc_client_approval.browser_session_version', $user->browser_session_version);
+    $page = $this->get(route('login.oidc.client-approve'))->assertOk()
+        ->assertSee('DESK-42')->assertSee('windows')->assertSee('424242')
+        ->assertSee(__('auth.client_wants_to_sign_in', ['name' => $user->refresh()->displayName()]))
+        ->assertHeader('X-Frame-Options', 'DENY')
+        ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+    expect($page->headers->get('Cache-Control'))->toContain('no-store')
+        ->and(ClientToken::count())->toBe(0)->and(Device::count())->toBe(0);
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=424242&uuid=u')
+        ->assertExactJson(['error' => 'No authed oidc is found']);
+});
+
+it('records a denial once and delivers the refusal to the client', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'));
+    $approval = session('oidc_client_approval');
+    answerClientApproval('deny')->assertForbidden();
+    $this->withSession(['oidc_client_approval' => $approval]);
+    answerClientApproval('approve')->assertStatus(400);
+    expect(ClientToken::count())->toBe(0)->and(Device::count())->toBe(0)
+        ->and(LoginLog::sole()->successful)->toBeFalsy();
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertExactJson(['error' => 'The sign-in was rejected.']);
+});
+
+it('requires the matching browser session and approval token', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    $this->get(route('login.oidc.client-approve'))->assertStatus(400);
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'));
+    answerClientApproval('approve', 'wrong')->assertStatus(400);
+    $token = session('oidc_client_approval.token');
+    $this->flushSession();
+    answerClientApproval('approve', $token)->assertStatus(400);
+    expect(ClientToken::count())->toBe(0)->and(Device::count())->toBe(0);
+});
+
+it('refuses approval after a change to the sign-in or account', function (string $change) {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'));
+    match ($change) {
+        'expired' => $pending->refresh()->forceFill(['expires_at' => now()->subMinute()])->save(),
+        'logout' => $user->refresh()->revokeAllAccess(),
+        'disabled' => $user->update(['is_active' => false]),
+        'password' => $user->forceFill(['must_change_password' => true])->save(),
+        'provider' => Setting::put('oidc_enabled', '0'),
+    };
+    answerClientApproval('approve')->assertStatus(400);
+    expect(ClientToken::count())->toBe(0)->and(Device::count())->toBe(0);
+})->with(['expired', 'logout', 'disabled', 'password', 'provider']);
+
+it('keeps a duplicate callback from superseding the original browser approval', function () {
+    configureOidc();
+    fakeProvider();
+    $user = User::factory()->create(['email' => 'ssouser@example.com']);
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    reachClientApproval($pending)->assertRedirect(route('login.oidc.client-approve'));
+    $approval = session('oidc_client_approval');
+    $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'denied']))
+        ->assertStatus(400);
+    expect(session('oidc_client_approval'))->toBe($approval)
+        ->and($pending->refresh()->user_id)->toBe($user->id)->and($pending->failure)->toBeNull();
+    answerClientApproval('approve')->assertOk();
+    $this->withSession(['oidc_client_approval' => $approval]);
+    answerClientApproval('approve')->assertStatus(400);
+    expect(ClientToken::count())->toBe(1);
+});
+
+it('cannot claim a pending identity already bound during the provider exchange', function () {
+    configureOidc();
+    fakeProvider();
+    User::factory()->create(['email' => 'ssouser@example.com']);
+    $winner = User::factory()->create();
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    OidcAuthRequest::retrieved(function (OidcAuthRequest $row) use ($pending, $winner) {
+        if ($row->id === $pending->id && $row->user_id === null) {
+            OidcAuthRequest::query()->whereKey($row->id)->update(['user_id' => $winner->id]);
+        }
+    });
+    reachClientApproval($pending)->assertStatus(400)->assertSessionMissing('oidc_client_approval');
+    expect($pending->refresh()->user_id)->toBe($winner->id)
+        ->and(ClientToken::count())->toBe(0)->and(Device::count())->toBe(0);
 });
 
 // --- Browser-half failures --------------------------------------------------

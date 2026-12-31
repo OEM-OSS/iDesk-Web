@@ -10,10 +10,12 @@ use App\Models\OidcAuthRequest;
 use App\Services\DeviceEnrollment;
 use App\Services\OidcException;
 use App\Services\OidcService;
+use App\Services\OidcUserResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * SSO for the RustDesk client itself (PLAN D3, client half; spec §6–7).
@@ -41,6 +43,8 @@ class ClientOidcController extends Controller
     private const PENDING = 'No authed oidc is found';
 
     private const DISABLED = 'Single sign-on is not enabled on this server.';
+
+    private const APPROVAL = 'oidc_client_approval';
 
     public function __construct(private readonly OidcService $oidc) {}
 
@@ -163,19 +167,15 @@ class ClientOidcController extends Controller
         ]);
     }
 
-    /**
-     * Complete the browser half: called by the IdP redirect, not by the app.
-     *
-     * Runs in the browser the client opened, so there is no console session
-     * involved — everything needed was persisted when the flow started.
-     */
-    public function browserCallback(Request $request, \App\Services\OidcUserResolver $resolver)
+    /** Bind the identity to this browser. Only explicit approval may enroll the device. */
+    public function browserCallback(Request $request, OidcUserResolver $resolver)
     {
         $pending = OidcAuthRequest::query()
             ->where('state', (string) $request->query('state', ''))
             ->first();
 
-        if (! $pending || $pending->isExpired() || $pending->isAuthorized() || $pending->failure) {
+        if (! $pending || $pending->isExpired() || $pending->user_id !== null
+            || $pending->authorized_at !== null || $pending->failure !== null) {
             return $this->expired();
         }
 
@@ -209,13 +209,84 @@ class ClientOidcController extends Controller
         }
 
         $user = $outcome['user'];
-        $sessionVersion = $user->browser_session_version;
+        if ($user->needsNewPassword()) {
+            $this->logAttempt($pending, $user->username, false);
 
-        // Do not hold database locks during the IdP exchange. Claim the
-        // still-pending row before issuing a token or enrolling a device.
+            return $this->fail($pending, __('messages.client_sign_in_denied'));
+        }
+
+        // Another callback can claim this state while we talk to the provider.
+        if ($this->finishPending($pending, ['user_id' => $user->id]) !== 1) {
+            return $this->expired();
+        }
+        $request->session()->put(self::APPROVAL, [
+            'id' => $pending->id,
+            'user_id' => $user->id,
+            'browser_session_version' => $user->browser_session_version,
+            'token' => Str::random(40),
+        ]);
+
+        return redirect()->route('login.oidc.client-approve');
+    }
+
+    public function showApproval(Request $request)
+    {
+        $approval = (array) $request->session()->get(self::APPROVAL);
+        $pending = $this->awaitingApproval($approval);
+        if (! $pending) {
+            return $this->expired();
+        }
+
+        return $this->page('auth.oidc-client-approve', [
+            'pending' => $pending,
+            'token' => $approval['token'],
+        ]);
+    }
+
+    private function awaitingApproval(array $approval): ?OidcAuthRequest
+    {
+        if (! isset($approval['id'], $approval['user_id'], $approval['browser_session_version'], $approval['token'])
+            || ! $this->oidc->isEnabled()) {
+            return null;
+        }
+
+        $pending = OidcAuthRequest::query()->with('user')
+            ->where('user_id', $approval['user_id'])
+            ->whereNull('authorized_at')->whereNull('failure')
+            ->where('expires_at', '>', now())->find($approval['id']);
+        $user = $pending?->user;
+        if (! $user || ! $user->is_active || $user->isSsoPending() || $user->needsNewPassword()
+            || $user->browser_session_version !== $approval['browser_session_version']) {
+            return null;
+        }
+
+        return $pending;
+    }
+
+    public function approve(Request $request)
+    {
+        $approval = (array) $request->session()->get(self::APPROVAL);
+        $token = $request->input('token');
+        if (! isset($approval['token']) || ! is_string($token) || ! hash_equals($approval['token'], $token)) {
+            return $this->expired();
+        }
+        $request->session()->forget(self::APPROVAL);
+        $pending = $this->awaitingApproval($approval);
+        if (! $pending) {
+            return $this->expired();
+        }
+        $user = $pending->user;
+        if ($request->input('decision') !== 'approve') {
+            $this->logAttempt($pending, $user->username, false);
+
+            return $this->fail($pending, __('messages.client_sign_in_denied'));
+        }
+
+        // Enrollment rechecks the original version with the user row locked.
+        $sessionVersion = $approval['browser_session_version'];
         $completed = DB::transaction(function () use ($pending, $user, $sessionVersion) {
             if (! $this->oidc->isEnabled()
-                || $this->finishPending($pending, ['user_id' => $user->id, 'authorized_at' => now()]) !== 1) {
+                || $this->finishPending($pending, ['authorized_at' => now()]) !== 1) {
                 return false;
             }
 
@@ -232,13 +303,13 @@ class ClientOidcController extends Controller
 
                 return null;
             }
-            $pending->forceFill(['user_id' => $user->id, 'access_token' => $token->token])->saveOrFail();
+            $pending->forceFill(['access_token' => $token->token])->saveOrFail();
             $this->logAttempt($pending, $user->username, true);
 
             return true;
         }, 3);
         if ($completed === null) {
-            return response()->view('auth.oidc-client-result', [
+            return $this->page('auth.oidc-client-result', [
                 'ok' => false,
                 'message' => DeviceEnrollment::INVALID_DEVICE,
             ], 403);
@@ -247,7 +318,7 @@ class ClientOidcController extends Controller
             return $this->expired();
         }
 
-        return response()->view('auth.oidc-client-result', [
+        return $this->page('auth.oidc-client-result', [
             'ok' => true,
             'message' => __('messages.signed_in_as', ['name' => $user->displayName()]),
         ]);
@@ -260,7 +331,7 @@ class ClientOidcController extends Controller
             return $this->expired();
         }
 
-        return response()->view('auth.oidc-client-result', [
+        return $this->page('auth.oidc-client-result', [
             'ok' => false,
             'message' => $message,
         ], 403);
@@ -269,6 +340,7 @@ class ClientOidcController extends Controller
     private function finishPending(OidcAuthRequest $pending, array $attributes): int
     {
         return OidcAuthRequest::query()->whereKey($pending->id)
+            ->where('user_id', $pending->user_id)
             ->whereNull('authorized_at')->whereNull('failure')
             ->where('expires_at', '>', now())
             ->update($attributes);
@@ -276,10 +348,18 @@ class ClientOidcController extends Controller
 
     private function expired()
     {
-        return response()->view('auth.oidc-client-result', [
+        return $this->page('auth.oidc-client-result', [
             'ok' => false,
             'message' => __('messages.oidc_request_expired'),
         ], 400);
+    }
+
+    private function page(string $view, array $data, int $status = 200)
+    {
+        return response()->view($view, $data, $status, [
+            'X-Frame-Options' => 'DENY',
+            'Cache-Control' => 'no-store',
+        ]);
     }
 
     private function logAttempt(OidcAuthRequest $pending, ?string $username, bool $ok): void

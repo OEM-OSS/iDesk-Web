@@ -6,6 +6,7 @@ use App\Livewire\Concerns\AuthorizesConsole;
 use App\Models\AddressBook;
 use App\Models\ApiToken;
 use App\Models\ConsoleAudit;
+use App\Services\DeviceAddressBooks;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -148,7 +149,7 @@ class ApiTokenManager extends Component
             'levels' => ApiToken::LEVELS,
             // Only shared books, and only for someone who may manage them (ApiToken::clampAddBooks).
             'sharedBooks' => $this->showModal && auth()->user()->consoleAllows('address_book', 'rw')
-                ? AddressBook::query()->visibleTo(auth()->user())->where('is_personal', false)->orderBy('name')->get(['id', 'name'])
+                ? DeviceAddressBooks::writableBooks(auth()->user())->where('is_personal', false)->values()
                 : collect(),
             'bookNames' => AddressBook::query()->visibleTo(auth()->user())
                 ->whereIn('id', $tokens->flatMap(fn (ApiToken $t) => $t->address_book_add ?? [])->unique()->all())

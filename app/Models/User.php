@@ -27,6 +27,8 @@ class User extends Authenticatable
 
     public const BROWSER_SESSION = 'browser_session_version';
 
+    public const DEFAULT_PASSWORD = 'changeme';
+
     // Mirror the DB default so a freshly constructed (unsaved/unrefreshed)
     // model doesn't read as disabled (null) — EnsureUserIsActive depends on it.
     protected $attributes = [
@@ -48,6 +50,27 @@ class User extends Authenticatable
     public function themePreference(): string
     {
         return in_array($this->theme, self::THEMES, true) ? $this->theme : 'dark';
+    }
+
+    public function needsNewPassword(): bool
+    {
+        return $this->must_change_password && config('idesk.force_password_change');
+    }
+
+    /** Called only after verifying the supplied password. */
+    public function flagDefaultPassword(string $plain): void
+    {
+        if ($plain !== self::DEFAULT_PASSWORD || $this->must_change_password) {
+            return;
+        }
+
+        // A concurrent password change must not put the new credentials back on hold.
+        static::whereKey($this->id)
+            ->where('password', $this->getRawOriginal('password'))
+            ->where('browser_session_version', $this->browser_session_version)
+            ->update(['must_change_password' => true]);
+        $this->must_change_password = true;
+        $this->syncOriginalAttribute('must_change_password');
     }
 
     /**
@@ -118,6 +141,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_admin' => 'boolean',
             'is_active' => 'boolean',
+            'must_change_password' => 'boolean',
             // App-key AES encryption at rest for the TOTP secret (PLAN B6).
             'totp_secret' => 'encrypted',
             'totp_enabled' => 'boolean',
@@ -139,6 +163,12 @@ class User extends Authenticatable
      */
     protected static function booted(): void
     {
+        static::saving(function (User $user) {
+            if ($user->must_change_password && $user->isDirty('password') && ! $user->isDirty('must_change_password')) {
+                $user->must_change_password = false;
+            }
+        });
+
         static::creating(function (User $user) {
             $user->account_uid = (string) Str::uuid();
             if (! is_string($user->browser_session_version) || $user->browser_session_version === '') {

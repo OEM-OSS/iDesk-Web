@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\DeviceAddressBooks;
 use App\Support\Permissions;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -123,8 +124,8 @@ class ApiToken extends Model
             return [];
         }
 
-        return AddressBook::query()->visibleTo($creator)->where('is_personal', false)
-            ->whereIn('id', array_map('intval', $ids))->orderBy('id')->pluck('id')->all();
+        return DeviceAddressBooks::writableBooks($creator)->where('is_personal', false)
+            ->whereIn('id', array_map('intval', $ids))->sortBy('id')->pluck('id')->all();
     }
 
     /** May this token add entries to $bookId through its add-only grant? */

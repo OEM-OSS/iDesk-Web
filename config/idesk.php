@@ -17,6 +17,7 @@ return [
     'build_sha' => preg_match('/^[0-9a-f]{40}$/D', $revision) ? $revision : null,
     'released_at' => $date && $date->format('Y-m-d') === $published ? $published : null,
     'install_mode' => \App\Support\IDeskEnvironment::get('INSTALL_MODE', 'auto'),
+    'force_password_change' => filter_var(\App\Support\IDeskEnvironment::get('FORCE_PASSWORD_CHANGE', true), FILTER_VALIDATE_BOOL),
 
     /*
     |--------------------------------------------------------------------------

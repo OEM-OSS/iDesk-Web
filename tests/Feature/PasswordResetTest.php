@@ -73,6 +73,28 @@ it('retires only unused pre-upgrade links and never revives them on rollback', f
         ->and($used->fresh()->used_at)->not->toBeNull();
 });
 
+it('uses the configured public URL for reset links regardless of the request host', function () {
+    config(['app.url' => 'https://console.example.com:8443/support/']);
+    User::factory()->create(['username' => 'alice', 'email' => 'alice@example.com']);
+
+    $this->post('http://other.example.net/forgot-password', ['login' => 'alice'], [
+        'X-Forwarded-Host' => 'other.example.net',
+    ]);
+
+    Mail::assertSent(PasswordResetLink::class, fn ($mail) => str_starts_with(
+        $mail->resetUrl, 'https://console.example.com:8443/support/reset-password/',
+    ));
+});
+
+it('warns about local reset link addresses in email settings', function (string $url) {
+    $this->actingAs(User::factory()->admin()->create());
+    config(['app.url' => $url]);
+    $this->get(route('settings', ['tab' => 'email']))->assertOk()->assertSee('Password reset links are built from APP_URL');
+
+    config(['app.url' => 'https://console.example.com']);
+    $this->get(route('settings', ['tab' => 'email']))->assertOk()->assertDontSee('Password reset links are built from APP_URL');
+})->with(['http://localhost', 'http://127.0.0.1:8080', 'http://[::1]']);
+
 // --- Availability ----------------------------------------------------------
 
 it('discards all unused recovery links on access revocation, password change or mailbox replacement', function (string $change) {

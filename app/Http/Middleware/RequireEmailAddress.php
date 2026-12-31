@@ -44,7 +44,7 @@ class RequireEmailAddress
         if ($user
             && trim((string) $user->email) === ''
             && LoginEmailVerification::isActive()
-            && ! $request->routeIs('account', 'account.two-factor', 'logout')) {
+            && ! $request->routeIs('password.change', 'password.change.save', 'account', 'account.two-factor', 'logout')) {
             return redirect()->route('account')->with(
                 'email_required',
                 __('messages.email_required'),

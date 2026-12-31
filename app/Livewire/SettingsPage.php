@@ -928,6 +928,14 @@ class SettingsPage extends Component
         }
     }
 
+    private static function appUrlIsLocal(): bool
+    {
+        $host = strtolower(trim((string) parse_url((string) config('app.url'), PHP_URL_HOST), '[].'));
+
+        return $host === '' || $host === 'localhost' || $host === '::1'
+            || (str_starts_with($host, '127.') && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4));
+    }
+
     public function render()
     {
         $isAdmin = (bool) auth()->user()?->is_admin;
@@ -942,6 +950,7 @@ class SettingsPage extends Component
         $pool = app(RelayPool::class);
 
         return view('livewire.settings-page', [
+            'appUrlIsLocal' => self::appUrlIsLocal(),
             'apiUrl' => rtrim(config('app.url'), '/'),
             'defaultIdServer' => trim((string) config('idesk.id_server')),
             'effectiveIdServer' => Setting::server('id_server'),
