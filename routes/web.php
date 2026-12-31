@@ -17,10 +17,15 @@ use App\Http\Controllers\RelayNodeEventsController;
 use App\Http\Controllers\ShareController;
 use App\Http\Controllers\WebClientPageController;
 use App\Http\Controllers\WebClientPasswordController;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // Web-client bootstrap script (loaded by the static V1 web client pre-login)
-Route::get('/webclient-config/index.js', [WebClientController::class, 'configJs']);
+Route::get('/webclient-config/index.js', function (Request $request, WebClientController $controller) {
+    abort_if(trim((string) config('idesk.webclient_url')) === '', 404);
+
+    return $controller->configJs($request);
+});
 
 // The language menu works signed out too (sign-in page) and signed in (top bar).
 Route::post('/locale', [LocaleController::class, 'update'])

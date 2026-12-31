@@ -23,3 +23,22 @@ it('shows no repository, sponsor or unconfigured release links', function (bool 
         ->assertDontSee('Release notes for')
         ->assertDontSee('https://cortendesk.com/sponsor', false);
 })->with(['admin' => true, 'regular user' => false]);
+
+it('does not publish installation metadata or unused endpoints', function (string $path) {
+    $this->get($path)->assertNotFound();
+})->with([
+    '/up', '/idesk-license.txt', '/assets/fonts/figtree/OFL.txt',
+    '/assets/vendor/apexcharts/LICENSE', '/assets/vendor/bootstrap/LICENSE', '/assets/vendor/remixicon/LICENSE',
+]);
+
+it('keeps public pages and static sources free of repository and framework references', function () {
+    $pattern = '~github\.com/|OEM-OSS|CortenDesk|AGPL-3\.0|idesk-license\.txt|Laravel|LEGAL\.txt~i';
+    foreach (['/login', '/s'] as $page) {
+        expect($this->get($page)->assertOk()->getContent())->not->toMatch($pattern);
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(public_path('assets'))) as $file) {
+        if ($file->isFile() && in_array($file->getExtension(), ['css', 'js', 'svg'], true)) {
+            expect(file_get_contents($file->getPathname()))->not->toMatch($pattern);
+        }
+    }
+});

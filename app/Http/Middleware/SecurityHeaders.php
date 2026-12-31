@@ -19,6 +19,7 @@ class SecurityHeaders
         // frame-ancestors in preference to X-Frame-Options.
         $ancestors = $headers->get('X-Frame-Options') === 'DENY' ? "'none'" : "'self'";
         foreach ([
+            'X-Robots-Tag' => 'noindex, nofollow',
             'X-Frame-Options' => 'SAMEORIGIN',
             'X-Content-Type-Options' => 'nosniff',
             'Permissions-Policy' => self::PERMISSIONS_POLICY,
@@ -28,6 +29,14 @@ class SecurityHeaders
             if (! $headers->has($name)) {
                 $headers->set($name, $value);
             }
+        }
+
+        if (($request->hasSession() || $request->is('api/*')) && ! $headers->has('ETag')
+            && ! $headers->hasCacheControlDirective('no-store')) {
+            $headers->set('Cache-Control', 'private, no-store');
+        }
+        if (config('idesk.csp_report_only') && ! $headers->has('Content-Security-Policy-Report-Only')) {
+            $headers->set('Content-Security-Policy-Report-Only', "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors {$ancestors}");
         }
 
         return $response;

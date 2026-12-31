@@ -15,20 +15,24 @@ use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\ThrottleHealthProbe;
 use App\Http\Middleware\TrustConfiguredProxies;
 use App\Models\TrustedDevice;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
-        health: '/up',
         then: function (): void {
             // These public probes intentionally bypass the web middleware group.
             // Their dedicated limiter explicitly uses the persistent file cache,
@@ -90,5 +94,25 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($e->getStatusCode() === 419 && SessionCookieFollowsScheme::blocksSignIn($request) && ! $request->expectsJson()) {
                 return redirect()->route('login');
             }
+        });
+
+        $exceptions->render(function (Throwable $e, Request $request) {
+            // Leave form errors, sign-in redirects and explicit application responses intact.
+            if (! app()->environment('production') || $e instanceof ValidationException
+                || $e instanceof AuthenticationException || $e instanceof HttpResponseException) {
+                return null;
+            }
+
+            $status = $e instanceof HttpExceptionInterface ? $e->getStatusCode() : 500;
+            $headers = $e instanceof HttpExceptionInterface ? $e->getHeaders() : [];
+            $message = Response::$statusTexts[$status] ?? 'Request failed';
+            $headers['Cache-Control'] = 'private, no-store';
+            $headers['X-Robots-Tag'] = 'noindex, nofollow';
+
+            if ($request->expectsJson() || $request->is('api/*', 'webclient/address-book-password', 'webclient/ticket')) {
+                return response()->json(['message' => $message], $status, $headers);
+            }
+
+            return response("<!doctype html><title>{$status} {$message}</title><h1>{$status} {$message}</h1>", $status, $headers);
         });
     })->create();

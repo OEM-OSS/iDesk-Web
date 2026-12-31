@@ -70,6 +70,7 @@ return [
     | app). Must be plain http — browsers block ws:// connections to
     | hbbs/hbbr from an https page. Empty hides the sidebar link.
     */
+    'csp_report_only' => filter_var(\App\Support\IDeskEnvironment::get('CSP_REPORT_ONLY', false), FILTER_VALIDATE_BOOL),
     'webclient_url' => \App\Support\IDeskEnvironment::get('WEBCLIENT_URL', ''),
 
     /*

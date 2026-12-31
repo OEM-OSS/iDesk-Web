@@ -4,7 +4,7 @@
 
 iDesk Web brings together a management console, the client HTTP API and
 a [browser remote desktop](webclient/) at `/webclient`. The all-in-one
-`oemoss/idesk` image includes [iDesk Server](https://github.com/OEM-OSS/iDesk-Server)
+`oemoss/idesk` image includes iDesk Server
 for ID registration and relay. You can also run the server separately.
 
 - Manage users, device groups, roles, address books, access policies, audit
@@ -15,8 +15,7 @@ for ID registration and relay. You can also run the server separately.
   without overlaps. Open sessions are counted separately. Group and owner
   totals use current assignments. CSV and Excel exports include up to 10,000
   session rows each.
-- Use the [iDesk client](https://github.com/OEM-OSS/iDesk) or a compatible
-  RustDesk client on the same service, with the correct server key and permissions.
+- Use the iDesk client on the same service, with the correct server key and permissions.
 - Connect from the device list, or issue a time-limited share link. Browser
   sessions support remote control, file transfers and a terminal where the
   remote device allows them. Video uses WebCodecs where available. WebRTC
@@ -56,8 +55,9 @@ existing users. Keep the console data volume even with an external database.
 | `IDESK_PRIVATE_KEY_FILE` | Optional read-only mounted key for the embedded server. It must agree with any existing or staged identity. |
 | `IDESK_SERVER_SECRET` | Shared server link secret for policies and web tickets. An embedded deployment persists the generated secret in `/data`. |
 | `IDESK_WS_HOST`, `IDESK_WS_ID_URL`, `IDESK_WS_RELAY_URL` | Internal proxy destination and browser-visible WebSocket URLs. |
-| `IDESK_CLIENT_URL_SCHEME` | Defaults to `idesk`. Choose `rustdesk` for the original desktop app. A saved console preference takes priority. |
-| `IDESK_UPDATE_CHECK` | Off by default. Enable to check stable releases from OEM-OSS/iDesk-Web on GitHub. |
+| `IDESK_CLIENT_URL_SCHEME` | Defaults to `idesk`. A saved console preference takes priority. |
+| `IDESK_CSP_REPORT_ONLY` | Set to `true` to preview a stricter same-origin policy in browser diagnostics. The enforced policy stays in effect. |
+| `IDESK_UPDATE_CHECK` | Off by default. Enable to check stable releases. |
 | `IDESK_DOWNLOADS_PATH`, `IDESK_BACKUPS_PATH` | Defaults in Docker are `/data/downloads` and `/data/backups`. |
 
 By default, expose TCP 21115–21117 and UDP 21116 for native clients. The built-in nginx
@@ -195,8 +195,7 @@ explicit conflicting override before upgrading.
 **After signing in**, review Settings → Server. Older versions could save
 the installer builder and client protocol when an unrelated option changed.
 If the builder points to `rdgen.crayoneater.org`, clear the URL to hide
-the menu entry or enter your own service. Keep `rustdesk` for the original
-client or enter `idesk` to open iDesk. The console displays reminders
+the menu entry or enter your own service. Enter `idesk` to open iDesk. The console displays reminders
 without changing custom settings. Also review the saved SMTP sender name
 and footer before sending a test message.
 
@@ -257,7 +256,7 @@ credentials stop the operation before replacing live data.
 
 Use a release checkout with the matching `idesk-webclient` artifact from
 GitHub Actions. Extract its contents into `public/rdclient/`, including
-`chunks/` and license files. Use PHP 8.3+ with the Composer dependencies,
+`chunks/`. Use PHP 8.3+ with the Composer dependencies,
 SQLite or MySQL/MariaDB, and a separate ID server and relay. Serve only
 `public/`. Start with `.env.example`, set `APP_ENV=production`, `APP_DEBUG=false`,
 `APP_URL`, credentials, server settings, mail and a persistent application key.
@@ -360,7 +359,7 @@ SQLite, MySQL and MariaDB, languages, TypeScript and the browser bundle.
 [Docker image](.github/workflows/docker-release.yml) runs those jobs before
 assembling linux/amd64 and linux/arm64 images. The browser bundle comes
 from the locked sources at the same revision. Generated bundles are excluded
-from Git. Keep the license files with the matching artifact.
+from Git.
 
 Publish Server before Web. Manual runs on `test` pull `oemoss/idesk-server:test`
 and replace only `oemoss/idesk:test`. Manual runs on `main` and stable releases
@@ -377,18 +376,11 @@ for the restore test and the final image. Inspect `IDESK_SERVER_REF` in the
 container to identify the bundled Server. Pull and recreate the container
 when updating a moving tag. Keep the data volume attached.
 
-The About dialog shows the Web build tag, channel and API version.
+For settings administrators the About dialog shows the Web build tag, channel and API version.
 Each GitHub build sets `IDESK_BUILD_VERSION`, `IDESK_BUILD_CHANNEL` and
 `IDESK_BUILD_SHA`. Only a stable release shows the publication date from
 `IDESK_RELEASED_AT`. Candidates and prereleases skip stable update comparisons.
 Manual deployments can supply the same metadata with a full 40-character
-commit SHA to derive the cache key, or rely on file modification times.
-`GET /api/version` still reports the compatibility version from `VERSION`
+commit SHA to derive the cache key, or rely on asset content hashes.
+`GET /api/version` still reports the compatibility baseline `1.24.4`
 or the `IDESK_API_VERSION` override.
-
-## Attribution
-
-iDesk Web is derived from [CortenDesk 1.24.2](https://github.com/marcpope/cortendesk/tree/v1.24.2)
-by Marc Pope and contributors. It is distributed under [AGPL-3.0-only](LICENSE).
-See [NOTICE](NOTICE) for third-party assets and the RustDesk protocol
-definitions. This project is independent of RustDesk and Purslane Ltd.

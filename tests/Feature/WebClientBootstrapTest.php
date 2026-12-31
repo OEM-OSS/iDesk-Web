@@ -5,7 +5,13 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\RelayPool;
 
-it('serves the webclient bootstrap script without auth', function () {
+it('disables the external bootstrap when no external client is configured', function () {
+    config(['idesk.webclient_url' => '  ']);
+    $this->get('/webclient-config/index.js')->assertNotFound();
+});
+
+it('serves the configured webclient bootstrap script without auth', function () {
+    config(['idesk.webclient_url' => 'https://client.example.test']);
     $this->get('/webclient-config/index.js')
         ->assertOk()
         ->assertHeader('Content-Type', 'application/javascript')

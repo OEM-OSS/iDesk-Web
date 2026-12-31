@@ -4,7 +4,7 @@
     "type": "project",
     "description": "iDesk Web console, client API and browser remote desktop.",
     "keywords": ["idesk", "remote-desktop", "laravel"],
-    "license": "AGPL-3.0-only",
+    "license": "proprietary",
     "require": {
         "php": "^8.3",
         "bacon/bacon-qr-code": "^3.1",

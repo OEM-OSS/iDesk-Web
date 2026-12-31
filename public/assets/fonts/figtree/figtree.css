@@ -1,10 +1,3 @@
-/* Figtree, the console's UI typeface. Copyright 2022 The Figtree Project
-   Authors, SIL Open Font License 1.1 (OFL.txt). Font files from Google Fonts.
-
-   Both files hold the variable font. The 300-700 range is the span the
-   console uses; asking for heavier (the sign-in wordmark's 800) renders at
-   700, as it always has. */
-
 @font-face {
     font-family: "Figtree";
     font-style: normal;

@@ -2115,10 +2115,6 @@ a.rd-mini-sub:hover {
     --bs-pagination-padding-y: 0.25rem;
 }
 
-/* Laravel's bootstrap paginator prints its own "Showing 1 to 20 of 87 results"
-   line beside the links from sm up, which is the same sentence the footer
-   already carries on the left. Ours stays (it is there at every width); the
-   paginator's copy goes. */
 .rd-tablefoot nav p.small {
     display: none;
 }

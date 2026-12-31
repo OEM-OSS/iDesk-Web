@@ -10,15 +10,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
-/**
- * Bootstrap endpoints for the self-hosted V1 web client (AGPL flutter build,
- * served as static files by nginx at /webclient/ — not part of this app).
- *
- * Contract mirrors lejianwen/rustdesk-api (MIT, referenced for protocol
- * behavior only): the web client loads /webclient-config/index.js before
- * login, then POSTs /api/server-config with its bearer token to obtain the
- * ID server, public key, and the user's personal address book as peer cards.
- */
 class WebClientController extends Controller
 {
     /**

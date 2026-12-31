@@ -32,7 +32,7 @@ const shared = {
   platform: 'browser',
   sourcemap: dev,
   minify: !dev,
-  legalComments: 'linked',
+  legalComments: dev ? 'linked' : 'none',
   logLevel: 'info',
   loader: {
     '.wasm': 'binary',

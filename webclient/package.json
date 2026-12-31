@@ -2,8 +2,8 @@
   "name": "idesk-webclient",
   "version": "0.1.0",
   "private": true,
-  "description": "iDesk web client for remote desktop sessions over WebRTC or relay, with WebCodecs video and RustDesk protocol compatibility.",
-  "license": "AGPL-3.0-only",
+  "description": "iDesk web client for remote desktop sessions over WebRTC or relay, with WebCodecs video.",
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
     "node": ">=22.12"

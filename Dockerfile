@@ -10,11 +10,11 @@ WORKDIR /work/webclient
 COPY webclient/package.json webclient/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY webclient/ ./
+COPY public/assets/ /work/public/assets/
 COPY public/rdclient/*.png public/rdclient/manifest.webmanifest /work/public/rdclient/
+RUN node clean-assets.mjs
 RUN npm run build && cd ../public/rdclient \
     && test -s app.js && test -s app.css && test -s session.worker.js \
-    && test -s app.css.LEGAL.txt && test -s chunks/xterm-*.js.LEGAL.txt \
-    && test -s chunks/addon-fit-*.js.LEGAL.txt \
     && test -s apple-touch-icon.png && test -s maskable-512.png \
     && test -s icon-192.png && test -s icon-512.png \
     && test -s logo.png && test -s manifest.webmanifest && ls chunks/*.js >/dev/null
@@ -25,6 +25,8 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
 COPY . .
+COPY --from=webclient /work/public/assets/ /app/public/assets/
+RUN rm -rf /app/webclient
 # The storage/cache skeleton must exist for artisan package:discover (git
 # doesn't track empty directories, so don't trust the checkout).
 RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/testing \
@@ -65,8 +67,9 @@ RUN v="$(nginx -v 2>&1 | sed 's|.*nginx/||')" \
 
 WORKDIR /app
 COPY --from=deps /app /app
-COPY LICENSE /app/public/idesk-license.txt
 COPY --from=webclient /work/public/rdclient/ /app/public/rdclient/
+RUN test -z "$(find /app/public -type f \( -iname LICENSE -o -iname NOTICE -o -iname OFL.txt \
+    -o -iname '*.LEGAL.txt' -o -iname '*.map' -o -iname 'idesk-license.txt' \) -print -quit)"
 # Both generations expose the legacy paths. Give them one stable name in
 # the runtime image regardless of which server version was selected.
 COPY --from=server /usr/bin/hbbs /usr/bin/idesk-hbbs

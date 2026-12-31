@@ -51,6 +51,8 @@ http {
         server_name _;
         root /app/public;
         index index.php;
+        fastcgi_hide_header X-Robots-Tag;
+        add_header X-Robots-Tag "noindex, nofollow" always;
         fastcgi_hide_header X-Frame-Options;
         fastcgi_hide_header X-Content-Type-Options;
         fastcgi_hide_header Referrer-Policy;

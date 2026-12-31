@@ -4,7 +4,7 @@ The console serves `/webclient` and share pages. The TypeScript sources
 in [src](src/) build into `public/rdclient/` alongside the tracked icons
 and manifest. The [Web tests workflow](../.github/workflows/tests.yml)
 checks the locked dependencies, types, tests and browser assets.
-Deploy the matching main module, worker, styles, chunks and licenses together.
+Deploy the matching main module, worker, styles and chunks together.
 
 ## Regenerating protobuf types
 

@@ -49,6 +49,7 @@ check_headers() {
     for expected in "X-Frame-Options: $frame" "X-Content-Type-Options: nosniff" \
         "Referrer-Policy: $referrer" \
         "Permissions-Policy: accelerometer=(), bluetooth=(), camera=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), midi=(), payment=(), serial=(), usb=()" \
+        "X-Robots-Tag: noindex, nofollow" \
         "Content-Security-Policy: frame-ancestors '$ancestors'; object-src 'none'; base-uri 'self'"; do
         if [[ $(grep -Ficx "$expected" <<<"$headers") != 1 ]]; then
             echo "Unexpected header for /$path. Expected one $expected" >&2
@@ -89,16 +90,26 @@ if [[ -n ${GITHUB_SHA:-} ]]; then
         test "$(docker exec "$container" printenv IDESK_BUILD_VERSION)" = "test-${GITHUB_SHA:0:12}"
     fi
 fi
+forbidden='github\.com/|OEM-OSS|CortenDesk|AGPL-3\.0|idesk-license\.txt|Laravel|LEGAL\.txt'
 for page in login s; do
     html=$(docker exec "$container" curl -fsS --noproxy '*' --max-time 8 "http://127.0.0.1:8080/$page")
-    if grep -Eiq 'github\.com/|OEM-OSS|idesk-license\.txt|AGPL-3\.0' <<<"$html"; then
+    if grep -Eiq "$forbidden" <<<"$html"; then
         echo "Unexpected repository or license reference in /$page" >&2
         exit 1
     fi
 done
-docker exec "$container" curl -fsS --noproxy '*' --max-time 8 http://127.0.0.1:8080/idesk-license.txt \
-    | grep -F 'GNU AFFERO GENERAL PUBLIC LICENSE' >/dev/null
-echo "Web build identity, local licence and public pages verified"
+for path in up idesk-license.txt assets/fonts/figtree/OFL.txt assets/vendor/{apexcharts,bootstrap,remixicon}/LICENSE; do
+    status=$(docker exec "$container" curl -sS --noproxy '*' --max-time 8 -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080/$path")
+    [[ $status == 404 ]] || { echo "Unexpected HTTP $status for /$path" >&2; exit 1; }
+done
+docker exec "$container" sh -ec '
+    test -z "$(find /app/public -type f \( -iname LICENSE -o -iname NOTICE -o -iname OFL.txt -o -iname "*.LEGAL.txt" \) -print -quit)"
+    find /app/public/assets /app/public/rdclient -type f \( -name "*.css" -o -name "*.js" -o -name "*.svg" \) |
+        while IFS= read -r file; do
+            if grep -Eiq "$1" "$file"; then echo "Unexpected reference in $file" >&2; exit 1; fi
+        done
+' sh "$forbidden"
+echo "Web build identity and public pages verified"
 check_headers login SAMEORIGIN same-origin self
 check_headers rdclient/app.js SAMEORIGIN same-origin self
 check_headers s DENY no-referrer none
