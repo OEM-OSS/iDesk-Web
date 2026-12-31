@@ -102,14 +102,6 @@ export const DEFAULT_PREFS: Readonly<SessionPrefs> = Object.freeze({
 
 export const PREFS_KEY = 'idesk.rdprefs.v1';
 
-// Only these two UI preferences may be imported. Never scan unrelated storage
-// or reuse credentials from a different product.
-export function previousPreferenceKey(name: 'rdprefs' | 'rdhomescreenhint'): string {
-  return [['corten', 'desk'].join(''), name, 'v1'].join('.');
-}
-
-const LEGACY_PREFS_KEY = previousPreferenceKey('rdprefs');
-
 type PrefsStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 let memory: SessionPrefs | undefined;
@@ -168,23 +160,15 @@ export function validatePrefs(raw: unknown): SessionPrefs {
 }
 
 export function loadPrefs(store: PrefsStore | undefined = defaultStore()): SessionPrefs {
-  let raw: string | null = null;
-  let legacy = false;
+  let raw: string | null;
   try {
     raw = store?.getItem(PREFS_KEY) ?? null;
-    if (raw === null && !memory) {
-      raw = store?.getItem(LEGACY_PREFS_KEY) ?? null;
-      legacy = raw !== null;
-    }
   } catch {
     raw = null;
   }
   if (raw === null) return { ...(memory ?? DEFAULT_PREFS) };
   try {
-    // Copy only the known UI fields, leaving the old preferences for rollback.
-    const prefs = validatePrefs(JSON.parse(raw));
-    if (legacy) savePrefs(prefs, store);
-    return prefs;
+    return validatePrefs(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_PREFS }; // corrupt JSON
   }
@@ -203,9 +187,7 @@ export function savePrefs(prefs: SessionPrefs, store: PrefsStore | undefined = d
 export function resetPrefs(store: PrefsStore | undefined = defaultStore()): SessionPrefs {
   memory = undefined;
   try {
-    // Keep an explicit default when removing the key would re-import old prefs.
-    if (store?.getItem(LEGACY_PREFS_KEY) != null) savePrefs(DEFAULT_PREFS, store);
-    else store?.removeItem(PREFS_KEY);
+    store?.removeItem(PREFS_KEY);
   } catch {
     /* non-fatal */
   }
