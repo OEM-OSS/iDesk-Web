@@ -8,6 +8,7 @@
 use App\Http\Controllers\Api\AddressBookController;
 use App\Models\AddressBook;
 use App\Models\AddressBookRule;
+use App\Models\AlarmLog;
 use App\Models\AuditConnection;
 use App\Models\AuditFileTransfer;
 use App\Models\ClientToken;
@@ -247,6 +248,62 @@ it('keeps recycled devices invisible: heartbeat swallowed, sysinfo acked without
 });
 
 // ------------------------------------------------------------- audits ----
+
+it('acknowledges malformed audit fields without storing a record or claiming a nonce', function () {
+    Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);
+    $sender = ['id' => '111', 'uuid' => 'u', 'conn_id' => 5, 'nonce' => 'retry'];
+    foreach ([
+        'file' => [
+            ['info' => ['invalid']], ['info' => (object) ['name' => 'nested']],
+            ['peer_id' => ['222']], ['path' => ['/tmp']],
+            ['info' => '{"name":[]}'], ['info' => '{"ip":{}}'], ['info' => '{"num":[]}'],
+        ],
+        'conn' => [
+            ['action' => ['close'], 'peer' => ['222', 'Desk']], ['action' => 'new', 'ip' => ['127.0.0.1']],
+            ['action' => 'new', 'uuid' => ['u']], ['action' => 'new', 'session_id' => [1]],
+            ['action' => 'new', 'conn_id' => [5]], ['peer' => [['222'], 'Desk']],
+            ['peer' => ['222', ['Desk']]], ['peer' => ['222', 'Desk'], 'type' => [0]],
+        ],
+        'alarm' => [
+            ['typ' => 1, 'info' => ['bad']], ['typ' => [1]], ['conn_id' => [5]],
+        ],
+    ] as $endpoint => $cases) {
+        foreach ($cases as $fields) {
+            $this->postJson('/api/audit/'.$endpoint, $fields + $sender)->assertOk()->assertContent('');
+        }
+    }
+    expect(AuditConnection::count())->toBe(0)
+        ->and(AuditFileTransfer::count())->toBe(0)
+        ->and(AlarmLog::count())->toBe(0);
+
+    $this->postJson('/api/audit/conn', $sender + ['action' => 'new'])->assertOk()->assertContent('');
+    $this->postJson('/api/audit/file', $sender + ['info' => '{}'])->assertOk()->assertContent('');
+    $this->postJson('/api/audit/alarm', $sender + ['typ' => 2])->assertOk()->assertContent('');
+    expect(AuditConnection::count())->toBe(1)
+        ->and(AuditFileTransfer::count())->toBe(1)
+        ->and(AlarmLog::count())->toBe(1);
+});
+
+it('ignores all pending device audits and accepts the same reports after approval', function () {
+    $device = Device::create(['rustdesk_id' => '111', 'uuid' => 'u', 'status' => Device::STATUS_PENDING]);
+    $sender = ['id' => '111', 'uuid' => 'u', 'conn_id' => 5, 'nonce' => 'pending'];
+    $report = function () use ($sender) {
+        $this->postJson('/api/audit/conn', $sender + ['action' => 'new'])->assertOk()->assertContent('');
+        $this->postJson('/api/audit/file', $sender + ['info' => '{}'])->assertOk()->assertContent('');
+        $this->postJson('/api/audit/alarm', $sender + ['typ' => 2])->assertOk()->assertContent('');
+    };
+
+    $report();
+    expect(AuditConnection::count())->toBe(0)
+        ->and(AuditFileTransfer::count())->toBe(0)
+        ->and(AlarmLog::count())->toBe(0);
+
+    $device->update(['status' => Device::STATUS_ACTIVE]);
+    $report();
+    expect(AuditConnection::count())->toBe(1)
+        ->and(AuditFileTransfer::count())->toBe(1)
+        ->and(AlarmLog::count())->toBe(1);
+});
 
 it('records the full connection audit lifecycle: new, authorized (peer tuple), close', function () {
     Device::create(['rustdesk_id' => '111', 'uuid' => 'u']);

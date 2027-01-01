@@ -93,6 +93,39 @@ it('refuses retired languages in both menus and never redirects off the host', f
         ->assertRedirect(route('login'));
 });
 
+it('rejects ambiguous and off-origin locale return URLs even on validation failure', function () {
+    foreach ([
+        'https://evil.com\\@localhost/account',
+        'https://evil.com@localhost/account',
+        'http://evil.com\\@localhost/account',
+        'http://evil.com@localhost/account',
+        'http://user:pass@localhost/account',
+        'http://localhost/account\\settings',
+        "http://localhost/account\tsettings",
+        '//evil.com',
+        'javascript:alert(1)',
+        'ftp://localhost/account',
+        'https://localhost/account',
+        'http://localhost:8080/account',
+        'http://localhost:80oops/account',
+        'http://localhost//evil.com',
+    ] as $referer) {
+        $this->post('/locale', ['locale' => 'zh'], ['Referer' => $referer])
+            ->assertRedirect(route('login'));
+    }
+
+    $this->post('/locale', ['locale' => 'invalid'], ['Referer' => 'http://evil.com\\@localhost/'])
+        ->assertSessionHasErrors('locale')->assertRedirect(route('login'));
+});
+
+it('rebuilds the locale return URL from the current origin, path and query', function () {
+    $path = '/account?tab=devices&search=a%2Fb';
+    $this->post('/locale', ['locale' => 'en'], ['Referer' => 'HTTP://LOCALHOST:80'.$path.'#ignored'])
+        ->assertRedirect('http://localhost'.$path);
+    $this->post('http://localhost:8080/locale', ['locale' => 'zh'], ['Referer' => 'http://localhost:8080'.$path])
+        ->assertRedirect('http://localhost:8080'.$path);
+});
+
 it('uses matching singular and plural rules in both catalogs', function () {
     expect(LangCheck::pluralForms('en'))->toBe(2)
         ->and(LangCheck::pluralForms('zh'))->toBe(1);

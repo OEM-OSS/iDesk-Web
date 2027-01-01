@@ -310,6 +310,18 @@ it('redirects to the provider with PKCE, state and nonce', function () {
 
 // --- Callback security -----------------------------------------------------
 
+it('rejects array-valued console callback fields before contacting the provider', function () {
+    configureOidc();
+    Http::fake();
+
+    foreach (['state', 'code', 'error'] as $field) {
+        callbackWith([$field => ['bad']])->assertRedirect(route('login'))->assertSessionHasErrors('username');
+    }
+
+    Http::assertNothingSent();
+    $this->assertGuest();
+});
+
 it('rejects a callback whose state does not match the session', function () {
     configureOidc();
     fakeProvider();

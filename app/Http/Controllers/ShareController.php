@@ -48,7 +48,7 @@ class ShareController extends Controller
     public function start(Request $request): JsonResponse
     {
         abort_unless(config('idesk.share_links'), 404);
-        $share = DeviceShare::findUsableByToken((string) $request->input('token', ''));
+        $share = DeviceShare::findUsableByToken($this->linkInput($request, 'token'));
         if (! $share) {
             return $this->refuse(404, 'link_invalid');
         }
@@ -197,11 +197,21 @@ class ShareController extends Controller
         }, 3);
     }
 
+    private function linkInput(Request $request, string $field): string
+    {
+        $value = $request->input($field);
+        if (! is_string($value)) {
+            abort($this->refuse(404, 'link_invalid'));
+        }
+
+        return $value;
+    }
+
     /** The open session for this token and session key, or null. */
     private function session(Request $request): ?DeviceShareSession
     {
-        $token = (string) $request->input('token', '');
-        $key = (string) $request->input('session', '');
+        $token = $this->linkInput($request, 'token');
+        $key = $this->linkInput($request, 'session');
         if (! DeviceShare::validTokenFormat($token) || $key === '') {
             return null;
         }

@@ -172,20 +172,22 @@ class OidcService
         $nonce = $request->session()->pull(self::SESSION_NONCE);
         $verifier = $request->session()->pull(self::SESSION_VERIFIER);
 
-        if ($request->query('error')) {
+        $error = $request->query('error', '');
+        if (! is_string($error) || $error !== '') {
             throw new OidcException(__('messages.idp_rejected'));
         }
 
-        $code = (string) $request->query('code', '');
-        $state = (string) $request->query('state', '');
+        $code = $request->query('code');
+        $state = $request->query('state');
 
-        if ($code === '') {
+        if (! is_string($code) || $code === '') {
             throw new OidcException(__('messages.oidc_no_code'));
         }
 
         // Constant-time compare, and treat a missing session value as a failure
         // rather than a match — this is the CSRF guard for the callback.
-        if (! is_string($expectedState) || $expectedState === '' || ! hash_equals($expectedState, $state)) {
+        if (! is_string($state) || ! is_string($expectedState)
+            || $expectedState === '' || ! hash_equals($expectedState, $state)) {
             throw new OidcException(__('messages.oidc_state_invalid'));
         }
 

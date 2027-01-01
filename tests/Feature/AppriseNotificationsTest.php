@@ -268,7 +268,7 @@ it('only records matching devices and only notifies for active devices and clien
     }
 
     Http::assertNothingSent();
-    expect(AlarmLog::sole()->rustdesk_id)->toBe('101')
+    expect(AlarmLog::count())->toBe(0)
         ->and(Device::where('rustdesk_id', '103')->value('uuid'))->toBe('');
 });
 

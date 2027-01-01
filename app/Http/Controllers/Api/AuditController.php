@@ -45,7 +45,8 @@ class AuditController extends Controller
 
         $device = Device::query()->where('rustdesk_id', $id)->first();
 
-        return $device !== null && $device->rustdesk_id === $id && DeviceUuid::matches($device->uuid, $uuid)
+        return $device !== null && ! $device->isPending()
+            && $device->rustdesk_id === $id && DeviceUuid::matches($device->uuid, $uuid)
             ? $device : null;
     }
 
@@ -63,29 +64,52 @@ class AuditController extends Controller
      */
     public function connection(Request $request): Response|JsonResponse
     {
-        $action = $request->input('action');
         $id = DeviceId::fromInput($request->input('id'));
-        $connId = (int) $request->input('conn_id', 0);
-        $sessionId = $this->clip($this->sessionId($request));
-
-        if ($request->has('note') && ! $request->has('conn_id')) {
-            return $this->once($request, 'note', $id, fn () => $this->legacyNote($id, $sessionId, $request->input('note')));
-        }
-
-        if ($connId === 0 || $this->reportingDevice($id, $request->input('uuid')) === null) {
+        $sessionId = $this->sessionId($request);
+        if ($sessionId === null) {
             return $this->stored();
         }
 
-        return $this->once($request, 'conn', $id, function () use ($request, $action, $id, $connId, $sessionId) {
+        if ($request->has('note') && ! $request->has('conn_id')) {
+            $note = $request->input('note');
+            if ($note !== null && ! is_string($note)) {
+                return $this->stored();
+            }
+
+            return $this->once($request, 'note', $id, fn () => $this->legacyNote($id, $sessionId, $note));
+        }
+
+        $uuid = $request->input('uuid');
+        $connId = $this->unsigned($request->input('conn_id'));
+        $action = $this->text($request->input('action'));
+        $ip = $this->text($request->input('ip', $request->ip()));
+        $type = $this->unsigned($request->input('type') ?? 0, 255);
+        $peer = $request->input('peer') ?? [];
+        if (! $connId || ! in_array($action, ['new', 'close', ''], true)
+            || $ip === null || $type === null || ! is_array($peer)
+            || ($action === '' && (! array_is_list($peer) || count($peer) !== 2))
+            || $this->reportingDevice($id, $uuid) === null) {
+            return $this->stored();
+        }
+
+        $fromPeer = $this->text($peer[0] ?? null);
+        $fromName = $this->text($peer[1] ?? null);
+        if ($fromPeer === null || $fromName === null) {
+            return $this->stored();
+        }
+
+        return $this->once($request, 'conn', $id, function () use (
+            $request, $action, $id, $connId, $sessionId, $ip, $uuid, $fromPeer, $fromName, $type
+        ) {
             if ($action === 'new') {
                 if (! $this->isRetriedNew($id, $connId)) {
                     $row = AuditConnection::create([
                         'action' => 'new',
                         'conn_id' => $connId,
                         'rustdesk_id' => $id,
-                        'ip' => $this->clip((string) $request->input('ip', $request->ip()), 45),
+                        'ip' => $this->clip($ip, 45),
                         'session_id' => $sessionId,
-                        'uuid' => $this->clip((string) $request->input('uuid', '')),
+                        'uuid' => $uuid,
                         // How hbbs set it up, echoed by 1.5+ devices (issue #130).
                         'path' => ConnectionPath::fromTag($request->input('conn_audit_ref')),
                     ]);
@@ -111,12 +135,11 @@ class AuditController extends Controller
             }
 
             // Authorized: no action key; peer is a 2-element [id, name] array.
-            $peer = (array) $request->input('peer', []);
             $attributes = [
                 'action' => 'authorized',
-                'from_peer' => $this->clip((string) ($peer[0] ?? '')),
-                'from_name' => $this->clip((string) ($peer[1] ?? '')),
-                'conn_type' => (int) $request->input('type', 0),
+                'from_peer' => $this->clip($fromPeer),
+                'from_name' => $this->clip($fromName),
+                'conn_type' => $type,
             ];
 
             // The controlling client looks its session up by this value.
@@ -131,7 +154,7 @@ class AuditController extends Controller
                     'conn_id' => $connId,
                     'rustdesk_id' => $id,
                     'session_id' => $sessionId,
-                    'uuid' => $this->clip((string) $request->input('uuid', '')),
+                    'uuid' => $uuid,
                     'ip' => $request->ip(),
                 ]);
             }
@@ -143,25 +166,37 @@ class AuditController extends Controller
     public function file(Request $request): Response|JsonResponse
     {
         $id = DeviceId::fromInput($request->input('id'));
-        if ($this->reportingDevice($id, $request->input('uuid')) === null) {
+        $uuid = $request->input('uuid');
+        $info = $this->text($request->input('info'));
+        $peerId = $this->text($request->input('peer_id'));
+        $path = $this->text($request->input('path'));
+        $direction = $this->unsigned($request->input('type') ?? 0, 255);
+        $isFile = $request->input('is_file') ?? false;
+        if ($info === null || $peerId === null || $path === null || $direction === null
+            || ! is_scalar($isFile) || $this->reportingDevice($id, $uuid) === null) {
             return $this->stored();
         }
 
-        $info = (string) $request->input('info', '');
         $decoded = json_decode($info, true);
         $decoded = is_array($decoded) ? $decoded : [];
+        $name = $this->text($decoded['name'] ?? null);
+        $ip = $this->text($decoded['ip'] ?? $request->ip());
+        $count = $this->unsigned($decoded['num'] ?? 0, 4294967295);
+        if ($name === null || $ip === null || $count === null) {
+            return $this->stored();
+        }
 
         return $this->once($request, 'file', $id, fn () => AuditFileTransfer::create([
             'rustdesk_id' => $id,
-            'from_peer' => $this->clip((string) $request->input('peer_id', '')),
-            'from_name' => $this->clip((string) ($decoded['name'] ?? '')),
-            'path' => $this->clipText((string) $request->input('path', '')),
+            'from_peer' => $this->clip($peerId),
+            'from_name' => $this->clip($name),
+            'path' => $this->clipText($path),
             'info' => $this->clipText($info),
-            'is_file' => (bool) $request->input('is_file', false),
-            'direction' => (int) $request->input('type', 0),
-            'file_count' => (int) ($decoded['num'] ?? 0),
-            'ip' => $this->clip((string) ($decoded['ip'] ?? $request->ip()), 45),
-            'uuid' => $this->clip((string) $request->input('uuid', '')),
+            'is_file' => (bool) $isFile,
+            'direction' => $direction,
+            'file_count' => $count,
+            'ip' => $this->clip($ip, 45),
+            'uuid' => $uuid,
         ]));
     }
 
@@ -171,19 +206,21 @@ class AuditController extends Controller
         $id = DeviceId::fromInput($request->input('id'));
         $reportedUuid = $request->input('uuid');
         $device = $this->reportingDevice($id, $reportedUuid);
-        $type = (int) $request->input('typ', 0);
-        if ($device === null || $id === AlarmLog::CONSOLE_SOURCE || $type < 0 || $type >= 100) {
+        $type = $this->unsigned($request->input('typ', 0), 99);
+        $info = $this->text($request->input('info'));
+        $connId = $this->unsigned($request->input('conn_id') ?? 0);
+        if ($device === null || $id === AlarmLog::CONSOLE_SOURCE || $type === null || $info === null || $connId === null) {
             return $this->stored();
         }
 
         $alarm = null;
-        $response = $this->once($request, 'alarm', $id, function () use ($request, $id, $reportedUuid, $type, &$alarm) {
+        $response = $this->once($request, 'alarm', $id, function () use ($id, $reportedUuid, $type, $info, $connId, &$alarm) {
             $alarm = AlarmLog::create([
                 'rustdesk_id' => $id,
                 'uuid' => $reportedUuid,
                 'typ' => $type,
-                'info' => $this->clipText((string) $request->input('info', '')),
-                'conn_id' => (int) $request->input('conn_id', 0) ?: null,
+                'info' => $this->clipText($info),
+                'conn_id' => $connId ?: null,
             ]);
         });
 
@@ -192,7 +229,6 @@ class AuditController extends Controller
             return $response;
         }
 
-        // Keep the audit trail of pending devices without notifying externally.
         if ($device->status !== Device::STATUS_ACTIVE || ! isset(AlarmLog::TYPES[$alarm->typ])) {
             return $response;
         }
@@ -236,8 +272,8 @@ class AuditController extends Controller
      */
     public function activeConnection(Request $request): JsonResponse
     {
-        $id = (string) $request->query('id', '');
-        $sessionId = (string) $request->query('session_id', '');
+        $id = DeviceId::fromInput($request->query('id'));
+        $sessionId = $this->text($request->query('session_id')) ?? '';
         $device = $this->tokenDevice($request);
 
         if ($id === '' || $sessionId === '' || $sessionId === '0' || $device === '') {
@@ -276,7 +312,7 @@ class AuditController extends Controller
      */
     public function note(Request $request): JsonResponse
     {
-        $guid = (string) $request->input('guid', '');
+        $guid = $this->text($request->input('guid')) ?? '';
         $note = $this->cleanNote($request->input('note'));
 
         if ($guid === '' || $note === null) {
@@ -309,22 +345,27 @@ class AuditController extends Controller
      * device. Only remote-control sessions have the button. It may clear the
      * note, and never replaces one written by a signed-in user.
      */
-    private function legacyNote(string $id, string $sessionId, mixed $note): void
+    private function legacyNote(string $id, string $sessionId, ?string $note): void
     {
         if ($id === '' || $sessionId === '' || $sessionId === '0') {
             return;
         }
 
-        $row = AuditConnection::query()
+        $rowId = AuditConnection::query()
             ->where('rustdesk_id', $id)
             ->where('session_id', $sessionId)
             ->where('conn_type', 0)
+            ->whereNull('closed_at')
             ->latest('id')
-            ->first();
+            ->value('id');
 
-        if ($row !== null && $row->note_user_id === null) {
+        if ($rowId !== null) {
             $clean = $this->cleanNote($note);
-            $row->update(['note' => $clean, 'noted_at' => $clean === null ? null : now()]);
+            // The session can close or receive a signed note between lookup and write.
+            AuditConnection::whereKey($rowId)
+                ->whereNull('closed_at')
+                ->whereNull('note_user_id')
+                ->update(['note' => $clean, 'noted_at' => $clean === null ? null : now()]);
         }
     }
 
@@ -402,7 +443,7 @@ class AuditController extends Controller
      * PHP_INT_MAX as floats and loses digits, so it is read again from the
      * raw body with big integers kept as strings.
      */
-    private function sessionId(Request $request): string
+    private function sessionId(Request $request): ?string
     {
         $value = $request->input('session_id', '');
 
@@ -413,7 +454,28 @@ class AuditController extends Controller
             }
         }
 
-        return is_int($value) || is_string($value) ? (string) $value : '';
+        $value ??= '';
+
+        return is_int($value) || is_string($value) ? $this->clip((string) $value) : null;
+    }
+
+    /** Empty form fields become null. Reject structured values before claiming a nonce. */
+    private function text(mixed $value): ?string
+    {
+        $value ??= '';
+
+        return is_scalar($value) ? (string) $value : null;
+    }
+
+    private function unsigned(mixed $value, int $max = PHP_INT_MAX): ?int
+    {
+        if (! is_int($value) && ! is_string($value)) {
+            return null;
+        }
+
+        $number = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => $max]]);
+
+        return $number === false ? null : $number;
     }
 
     /** The device id the bearer token signed in from, or "". */

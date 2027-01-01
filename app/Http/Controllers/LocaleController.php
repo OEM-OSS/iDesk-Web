@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * POST /locale: the language menu in the top bar and on the sign-in page.
@@ -18,18 +19,42 @@ class LocaleController extends Controller
 {
     public function update(Request $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'locale' => ['required', 'string', Rule::in(array_keys(User::LOCALES))],
-        ]);
+        $back = $this->returnUrl($request);
+        try {
+            $validated = $request->validate([
+                'locale' => ['required', 'string', Rule::in(array_keys(User::LOCALES))],
+            ]);
+        } catch (ValidationException $e) {
+            // Validation redirects must use the same safe destination.
+            throw $e->redirectTo($back);
+        }
 
         $request->session()->put('locale', $validated['locale']);
         $request->user()?->forceFill(['locale' => $validated['locale']])->save();
 
-        // Back to the page the menu was on, but only on this host: the Referer
-        // header is the client's to set.
-        $back = url()->previous();
-        $sameHost = parse_url($back, PHP_URL_HOST) === $request->getHost();
+        return redirect()->to($back);
+    }
 
-        return redirect()->to($sameHost ? $back : route('login'));
+    private function returnUrl(Request $request): string
+    {
+        $referer = $request->headers->get('referer');
+        if (! is_string($referer) || preg_match('~[\\\\@\x00-\x20\x7f]~', $referer)
+            || ! preg_match('~\A(https?://[^/?#]+)(/[^?#]*)(\?[^#]*)?(?:#.*)?\z~i', $referer, $parts)) {
+            return route('login');
+        }
+
+        // Compare the entire authority, allowing an explicit default port.
+        $origin = $request->getSchemeAndHttpHost();
+        $withPort = $request->getScheme().'://'.$request->getHost().':'.$request->getPort();
+        if (strcasecmp($parts[1], $origin) !== 0 && strcasecmp($parts[1], $withPort) !== 0) {
+            return route('login');
+        }
+
+        $path = $parts[2];
+        if (str_starts_with($path, '//')) {
+            return route('login');
+        }
+
+        return $origin.$path.($parts[3] ?? '');
     }
 }

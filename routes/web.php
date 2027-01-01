@@ -80,11 +80,11 @@ Route::middleware('guest')->group(function () {
 // The `state` parameter is the CSRF guard, matched against the pending row.
 Route::get('/login/oidc/client-callback',
     [ClientOidcController::class, 'browserCallback'])
-    ->name('login.oidc.client-callback');
+    ->middleware('throttle:30,1,client-oidc-callback')->name('login.oidc.client-callback');
 Route::get('/login/oidc/client-approve', [ClientOidcController::class, 'showApproval'])
-    ->name('login.oidc.client-approve');
+    ->middleware('throttle:30,1,client-oidc-approve')->name('login.oidc.client-approve');
 Route::post('/login/oidc/client-approve', [ClientOidcController::class, 'approve'])
-    ->name('login.oidc.client-approve.save');
+    ->middleware('throttle:30,1,client-oidc-approve')->name('login.oidc.client-approve.save');
 
 // Custom client installers. Outside both guest and auth groups on purpose: the
 // page is meant to be linked to somebody who has no console account, and a

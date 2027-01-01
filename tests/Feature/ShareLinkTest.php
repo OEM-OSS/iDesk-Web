@@ -215,6 +215,25 @@ it('can revoke the oldest of 21 live links and ends its open viewer on the next 
     pingShare($token, $session)->assertStatus(410);
 });
 
+it('rejects non-string share credentials without changing the live viewer slot', function () {
+    [$share, $token] = makeShare($this->admin, $this->device);
+    $key = startShare($token)->assertOk()->json('session');
+
+    foreach ([[$token], ['nested' => $token], 123, false, null] as $invalid) {
+        $this->postJson('/s/start', ['token' => $invalid])
+            ->assertNotFound()->assertJsonPath('reason', 'link_invalid');
+        foreach (['/s/ping', '/s/end'] as $url) {
+            $this->postJson($url, ['token' => $invalid, 'session' => $key])
+                ->assertNotFound()->assertJsonPath('reason', 'link_invalid');
+            $this->postJson($url, ['token' => $token, 'session' => $invalid])
+                ->assertNotFound()->assertJsonPath('reason', 'link_invalid');
+        }
+    }
+
+    expect($share->sessions()->sole()->ended_at)->toBeNull();
+    pingShare($token, $key)->assertOk();
+});
+
 it('refuses unknown, expired and ended links', function () {
     startShare(str_repeat('a', 64))->assertNotFound()->assertJsonPath('reason', 'link_invalid');
     startShare('not-a-token')->assertNotFound();

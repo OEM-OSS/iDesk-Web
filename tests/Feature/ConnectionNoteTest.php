@@ -156,6 +156,34 @@ it('stores the tokenless in-session note from the Note button', function () {
     expect($row->fresh()->note)->toBe('Signed note');
 });
 
+it('only lets the tokenless Note button change a valid note while the session is open', function () {
+    $row = openNoteSession();
+    $session = ['id' => '111', 'session_id' => NOTE_SESSION];
+    $send = fn ($note) => $this->postJson('/api/audit/conn', $session + ['note' => $note])->assertOk()->assertContent('');
+
+    $send('Initial');
+    $send('');
+    expect($row->refresh()->note)->toBeNull();
+    $send('Final');
+    $send(['invalid']);
+    expect($row->refresh()->note)->toBe('Final');
+
+    $this->postJson('/api/audit/conn', $session + ['action' => 'close', 'conn_id' => 5, 'uuid' => 'u'])->assertOk();
+    expect($row->refresh()->closed_at)->not->toBeNull();
+    $send('Overwrite');
+    expect($row->refresh()->note)->toBe('Final');
+    $send('');
+    expect($row->refresh()->note)->toBe('Final');
+});
+
+it('ignores array identifiers on the signed note endpoints', function () {
+    $row = openNoteSession();
+    $this->getJson('/api/audit/conn/active?id[]=111&session_id='.NOTE_SESSION, noteToken())->assertOk()->assertContent('""');
+    $this->getJson('/api/audit/conn/active?id=111&session_id[]=1', noteToken())->assertOk()->assertContent('""');
+    $this->putJson('/api/audit', ['guid' => [$row->guid], 'note' => 'invalid'], noteToken())->assertOk();
+    expect($row->fresh()->note)->toBeNull();
+});
+
 it('shows the note in the connection log, its search and its CSV export', function () {
     $row = openNoteSession();
     $row->update(['note' => 'Installed updates', 'note_user_id' => User::factory()->create(['username' => 'tech2'])->id]);

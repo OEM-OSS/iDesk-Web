@@ -58,19 +58,26 @@ class ClientOidcController extends Controller
             return response()->json(['error' => self::DISABLED]);
         }
 
-        if (! DeviceEnrollment::validIdentity($request->input('id'), $request->input('uuid'))) {
+        $id = $request->input('id');
+        $uuid = $request->input('uuid');
+        $op = $request->input('op');
+        $deviceInfo = $request->input('deviceInfo') ?? [];
+        if (! $this->validIdentity($id, $uuid) || ! is_array($deviceInfo)
+            || ($deviceInfo !== [] && array_is_list($deviceInfo))
+            || ! $this->optionalString($op, 64)
+            || ! $this->optionalString($deviceInfo['os'] ?? null, 255)
+            || ! $this->optionalString($deviceInfo['name'] ?? null, 255)
+            || ! $this->optionalString($deviceInfo['type'] ?? null, 32)) {
             return response()->json(['error' => DeviceEnrollment::INVALID_DEVICE]);
         }
 
-        $deviceInfo = (array) $request->input('deviceInfo', []);
-
         $pending = OidcAuthRequest::start([
-            'id' => $request->input('id'),
-            'uuid' => $request->input('uuid'),
+            'id' => $id,
+            'uuid' => $uuid,
             'os' => $deviceInfo['os'] ?? null,
             'name' => $deviceInfo['name'] ?? null,
             'type' => $deviceInfo['type'] ?? null,
-        ], (string) $request->input('op') ?: null);
+        ], $op ?: null);
 
         try {
             $url = $this->oidc->buildAuthorizationUrl(
@@ -90,22 +97,33 @@ class ClientOidcController extends Controller
         return response()->json(['code' => $pending->code, 'url' => $url]);
     }
 
+    private function optionalString(mixed $value, int $limit): bool
+    {
+        return $value === null || (is_string($value) && mb_strlen($value) <= $limit);
+    }
+
+    private function validIdentity(mixed $id, mixed $uuid): bool
+    {
+        return ($id === null || is_string($id)) && ($uuid === null || is_string($uuid))
+            && DeviceEnrollment::validIdentity($id, $uuid);
+    }
+
     /** GET /api/oidc/auth-query — spec §7. Polled once a second for 180s. */
     public function authQuery(Request $request): JsonResponse
     {
-        $pending = OidcAuthRequest::query()
-            ->where('code', (string) $request->query('code', ''))
-            ->first();
+        $code = $request->query('code');
+        $id = $request->query('id');
+        $uuid = $request->query('uuid');
+        if (! is_string($code) || $code === '' || ! $this->validIdentity($id, $uuid)) {
+            return $this->pending();
+        }
+
+        $pending = OidcAuthRequest::query()->where('code', $code)->first();
 
         // An unknown or expired code reads as "still pending" rather than a
         // hard error: a hard error would abort a client that is merely slow,
         // and it avoids confirming which codes exist.
-        if (! $pending || $pending->isExpired()) {
-            return $this->pending();
-        }
-
-        if (! DeviceEnrollment::validIdentity($request->query('id'), $request->query('uuid'))
-            || ! $pending->belongsToDevice($request->query('id'), $request->query('uuid'))) {
+        if (! $pending || $pending->isExpired() || ! $pending->belongsToDevice($id, $uuid)) {
             return $this->pending();
         }
 
@@ -188,22 +206,28 @@ class ClientOidcController extends Controller
     /** Bind the identity to this browser. Only explicit approval may enroll the device. */
     public function browserCallback(Request $request, OidcUserResolver $resolver)
     {
-        $pending = OidcAuthRequest::query()
-            ->where('state', (string) $request->query('state', ''))
-            ->first();
+        $state = $request->query('state');
+        $code = $request->query('code', '');
+        $error = $request->query('error', '');
+        if (! is_string($state) || $state === '' || ! is_string($code) || ! is_string($error)
+            || ($code === '' && $error === '')) {
+            return $this->expired();
+        }
+
+        $pending = OidcAuthRequest::query()->where('state', $state)->first();
 
         if (! $pending || $pending->isExpired() || $pending->user_id !== null
             || $pending->authorized_at !== null || $pending->failure !== null) {
             return $this->expired();
         }
 
-        if (! $this->oidc->isEnabled() || $request->query('error')) {
+        if (! $this->oidc->isEnabled() || $error !== '') {
             return $this->fail($pending, __('messages.idp_rejected'));
         }
 
         try {
             $result = $this->oidc->exchangeCode(
-                (string) $request->query('code', ''),
+                $code,
                 route('login.oidc.client-callback'),
                 $pending->verifier,
                 $pending->nonce,

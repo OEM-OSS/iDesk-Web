@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\DeviceEnrollment;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 
 /*
@@ -133,6 +134,24 @@ it('reports an error body when SSO is off', function () {
         ->assertJsonStructure(['error']);
 });
 
+it('rejects malformed client sign-in fields before starting a flow', function () {
+    configureOidc();
+    Http::fake();
+
+    foreach ([
+        ['id' => ['1']], ['uuid' => ['u']], ['op' => ['sso']], ['deviceInfo' => 'text'], ['deviceInfo' => ['x']],
+        ['deviceInfo' => ['os' => ['android']]], ['deviceInfo' => ['name' => ['desk']]],
+        ['deviceInfo' => ['type' => ['client']]], ['deviceInfo' => ['type' => str_repeat('x', 33)]],
+        ['op' => str_repeat('x', 65)],
+    ] as $input) {
+        $this->postJson('/api/oidc/auth', $input + ['id' => '1', 'uuid' => 'u'])
+            ->assertOk()->assertExactJson(['error' => DeviceEnrollment::INVALID_DEVICE]);
+    }
+
+    Http::assertNothingSent();
+    expect(OidcAuthRequest::count())->toBe(0);
+});
+
 it('does not leave a pending row when the provider is unreachable', function () {
     configureOidc();
     Illuminate\Support\Facades\Http::fake([OIDC_ISSUER.'/.well-known/*' => Illuminate\Support\Facades\Http::response(null, 500)]);
@@ -160,6 +179,23 @@ it('treats an unknown code as pending rather than an error', function () {
     $this->getJson('/api/oidc/auth-query?code=nope&id=1&uuid=u')
         ->assertOk()
         ->assertJsonPath('error', 'No authed oidc is found');
+});
+
+it('keeps malformed polls pending without consuming a result', function () {
+    configureOidc();
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    $pending->forceFill(['failure' => 'Cancelled'])->save();
+    $url = '/api/oidc/auth-query?code=';
+
+    foreach ([
+        '/api/oidc/auth-query?code[]=x&id=1&uuid=u',
+        $url.$pending->code.'&id[]=1&uuid=u',
+        $url.$pending->code.'&id=1&uuid[]=u',
+    ] as $poll) {
+        $this->getJson($poll)->assertOk()->assertExactJson(['error' => 'No authed oidc is found']);
+    }
+
+    $this->getJson($url.$pending->code.'&id=1&uuid=u')->assertExactJson(['error' => 'Cancelled']);
 });
 
 it('treats an expired code as pending', function () {
@@ -213,6 +249,8 @@ it('cuts off an in-flight client flow when SSO is switched off before callback',
     Setting::put('oidc_enabled', '0');
     completeClientFlow($pending)->assertForbidden();
     Illuminate\Support\Facades\Http::assertNothingSent();
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => 'Single sign-on is not enabled on this server.']);
     expect($user->fresh()->oidc_sub)->toBeNull()
         ->and(ClientToken::count())->toBe(0)
         ->and(Device::count())->toBe(0);
@@ -532,6 +570,50 @@ it('cannot claim a pending identity already bound during the provider exchange',
 });
 
 // --- Browser-half failures --------------------------------------------------
+
+it('rejects array-valued callback fields without contacting the provider or consuming state', function () {
+    configureOidc();
+    Http::fake();
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    $callback = '/login/oidc/client-callback?';
+
+    foreach ([
+        'state[]=x', 'state[]=x&code=x',
+        'state='.$pending->state.'&code[]=x',
+        'state='.$pending->state.'&error[]=x',
+    ] as $query) {
+        $this->get($callback.$query)->assertStatus(400)->assertSee(__('messages.oidc_request_expired'));
+    }
+
+    Http::assertNothingSent();
+    expect($pending->refresh()->failure)->toBeNull()->and($pending->user_id)->toBeNull();
+});
+
+it('delivers a provider refusal without a code to the polling client', function () {
+    configureOidc();
+    Http::fake();
+    $pending = OidcAuthRequest::start(['id' => '1', 'uuid' => 'u']);
+    $this->get(route('login.oidc.client-callback', ['state' => $pending->state, 'error' => 'access_denied']))
+        ->assertForbidden();
+    $this->getJson('/api/oidc/auth-query?code='.$pending->code.'&id=1&uuid=u')
+        ->assertOk()->assertExactJson(['error' => __('messages.idp_rejected')]);
+    Http::assertNothingSent();
+});
+
+it('limits client callbacks separately from approval pages and submissions', function () {
+    $callback = route('login.oidc.client-callback');
+    $approval = route('login.oidc.client-approve');
+    foreach (range(1, 30) as $_) {
+        $this->get($callback)->assertStatus(400);
+    }
+    $this->get($callback)->assertStatus(429);
+
+    foreach (range(1, 29) as $_) {
+        $this->get($approval)->assertStatus(400);
+    }
+    $this->post($approval)->assertStatus(400);
+    $this->post($approval)->assertStatus(429);
+});
 
 it('reports a rejected identity to the polling client', function () {
     // deny policy + no matching account = refused.
