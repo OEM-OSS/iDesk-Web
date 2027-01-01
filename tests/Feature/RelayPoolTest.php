@@ -165,6 +165,11 @@ it('reports unknown with only pending nodes even after hbbs confirms the empty p
 it('uses an ordered full bitmap on 304, invalidates it on change and keeps health independent', function () {
     $this->migration->migrate();
     $health = app(FleetDiagnostics::class);
+    $pending = $health->readiness();
+    expect($pending['ready'])->toBeFalse()->and($pending['relay_pool']['status'])->toBe('unknown');
+    $url = '/api/server/policy';
+    $this->getJson($url, $this->policyHeaders)->assertOk()->assertJsonPath('relay_pool.nodes', []);
+    expect(ServerLink::status()['legacy_hbbs'])->toBeFalse();
     expect($health->readiness()['relay_pool']['status'])->toBe('empty');
     $manager = app(RelayNodeManager::class);
     $c = $manager->createLegacy(['name' => 'C', 'advertise_host' => 'c.example', 'sort_order' => 5]);
@@ -172,7 +177,6 @@ it('uses an ordered full bitmap on 304, invalidates it on change and keeps healt
         'native_enabled' => false, 'ws_url' => 'wss://a.example/ws/relay']);
     $b = $manager->createLegacy(['name' => 'B', 'advertise_host' => 'b.example', 'sort_order' => 2]);
     $manager->setWeb($a);
-    $url = '/api/server/policy';
     $response = $this->getJson($url, $this->policyHeaders)->assertOk();
     expect(array_column($response->json('relay_pool.nodes'), 'uid'))->toBe([$a->node_uid, $b->node_uid, $c->node_uid])
         ->and($this->pool->webRoute()['ws_relay_url'])->toBeNull();

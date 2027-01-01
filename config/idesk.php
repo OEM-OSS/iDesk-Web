@@ -196,7 +196,7 @@ return [
     // Internal nginx location that serves IDESK_DOWNLOADS_PATH (the Docker
     // image sets it). Empty: files stream through PHP.
     'downloads_accel' => \App\Support\IDeskEnvironment::get('DOWNLOADS_ACCEL', ''),
-    'downloads_on_login' => filter_var(\App\Support\IDeskEnvironment::get('DOWNLOADS_ON_LOGIN', true), FILTER_VALIDATE_BOOL),
+    'downloads_on_login' => filter_var(\App\Support\IDeskEnvironment::get('DOWNLOADS_ON_LOGIN', false), FILTER_VALIDATE_BOOL),
 
     /*
     |--------------------------------------------------------------------------

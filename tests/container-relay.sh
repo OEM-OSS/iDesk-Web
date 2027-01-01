@@ -43,7 +43,16 @@ wait_route() {
     return 1
 }
 
+check_required_tickets() {
+    docker exec -u www-data "$1" php -r '
+        $snapshot = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        exit(($snapshot["config"]["relay_ticket_mode"] ?? null) === "required" ? 0 : 1);
+    ' "$2/node_snapshot.json"
+    echo "Required relay tickets verified in $2."
+}
+
 check_local_relay() {
+    check_required_tickets "$container" /data/relay-local
     docker exec -u www-data "$container" sh -ec '
         test "$(stat -c %U:%G:%a /app/storage/framework/relay_runtime)" = www-data:www-data:700
         cd /data/relay-local
@@ -138,6 +147,7 @@ PHP
     wait_registered managed
     wait_route 127.0.0.1:24117
     docker exec "$relay" sh -ec 'test -s /data/relay/node_snapshot.json && test ! -e /data/idesk-server'
+    check_required_tickets "$relay" /data/relay
     laravel_check 'Limits updated.' <<'PHP'
 <?php
 require 'vendor/autoload.php';
@@ -148,6 +158,7 @@ app(App\Services\RelayNodeManager::class)->update($node, ['limits' => ['total' =
 echo "Limits updated.\n";
 PHP
     wait_registered managed
+    check_required_tickets "$relay" /data/relay
     docker exec "$relay" php -r '
         $snapshot = json_decode(file_get_contents("/data/relay/node_snapshot.json"), true);
         exit(($snapshot["config"]["limits"]["total"] ?? null) === 512 ? 0 : 1);

@@ -16,7 +16,7 @@ class RelayNodeManager
 
     public static function ticketMode(): string
     {
-        return Setting::get('relay_ticket_mode') === 'required' ? 'required' : 'optional';
+        return Setting::get('relay_ticket_mode') === 'optional' ? 'optional' : 'required';
     }
 
     public static function fingerprint(): ?string

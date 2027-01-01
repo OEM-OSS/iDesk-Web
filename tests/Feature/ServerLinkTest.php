@@ -8,6 +8,7 @@ use App\Models\Device;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\FleetDiagnostics;
+use App\Services\RelayNodeManager;
 use App\Services\ServerLink;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -62,7 +63,8 @@ it('lists approved devices by whether they may start sessions', function () {
 
     $policy = $this->getJson('/api/server/policy', linkHeaders())->assertOk()->json();
 
-    expect($policy['mode'])->toBe('open')
+    expect($policy['mode'])->toBe('approved')
+        ->and($policy['register_auth_mode'])->toBe('strict')
         ->and($policy['allow'])->toBe(['100000001'])
         ->and($policy['incoming_only'])->toBe(['100000002']);
 });
@@ -134,9 +136,11 @@ it('answers 304 while the policy is unchanged', function () {
 
 it('publishes registration policy and revision floors independently of session permissions', function () {
     linkOn();
+    Setting::put('server_access_mode', 'open');
     $device = linkDevice('123456789', ['can_initiate' => false]);
     $first = $this->getJson('/api/server/policy', linkHeaders())->assertOk()
-        ->assertJsonPath('register_auth_mode', 'open')->assertSee('"device_min_rev":{}', false);
+        ->assertJsonPath('mode', 'open')->assertJsonPath('register_auth_mode', 'strict')
+        ->assertSee('"device_min_rev":{}', false);
     Setting::put('register_auth_mode', 'approved');
     $approved = $this->getJson('/api/server/policy', linkHeaders() + ['If-None-Match' => $first->headers->get('ETag')])
         ->assertOk()->assertJsonPath('mode', 'open')->assertJsonPath('register_auth_mode', 'approved')
@@ -151,8 +155,20 @@ it('rejects unsupported registration and relay settings and returns to the serve
         ->set('registerAuthMode', 'required')->set('relayTicketMode', 'strict')
         ->call('save')->assertHasErrors(['registerAuthMode' => 'in', 'relayTicketMode' => 'in'])
         ->assertSet('tab', 'server');
-    expect(ServerLink::registerAuthMode())->toBe('open')
+    expect(ServerLink::registerAuthMode())->toBe('strict')
+        ->and(RelayNodeManager::ticketMode())->toBe('required')
+        ->and(Setting::get('register_auth_mode'))->toBeNull()
         ->and(Setting::get('relay_ticket_mode'))->toBeNull();
+});
+
+it('keeps restrictive defaults for unrecognized stored modes', function () {
+    Setting::put('register_auth_mode', 'required');
+    Setting::put('relay_ticket_mode', 'strict');
+    Setting::put('server_access_mode', 'unknown');
+
+    expect(ServerLink::registerAuthMode())->toBe('strict')
+        ->and(RelayNodeManager::ticketMode())->toBe('required')
+        ->and(ServerLink::mode())->toBe('approved');
 });
 
 it('records the server identity for settings and diagnostics', function (string $agent) {
@@ -329,17 +345,35 @@ it('hands out no ticket without a secret', function () {
 
 // ---- settings ----------------------------------------------------------------
 
-it('saves the server access mode and audits the change', function () {
+it('persists and audits explicit open modes and restores approved access independently', function () {
     $admin = User::factory()->admin()->create();
+    linkOn();
+
+    Livewire::actingAs($admin)->test(SettingsPage::class)
+        ->assertSet('serverAccessMode', 'approved')
+        ->assertSet('registerAuthMode', 'strict')
+        ->set('serverAccessMode', 'open')
+        ->set('registerAuthMode', 'open')
+        ->call('save')->assertHasNoErrors();
+
+    expect(Setting::get('server_access_mode'))->toBe('open')
+        ->and(Setting::get('register_auth_mode'))->toBe('open')
+        ->and(ConsoleAudit::where('action', 'settings.server-access')->count())->toBe(1)
+        ->and(ConsoleAudit::where('action', 'settings.register-auth')->count())->toBe(1);
+    $this->getJson('/api/server/policy', linkHeaders())->assertOk()
+        ->assertJsonPath('mode', 'open')->assertJsonPath('register_auth_mode', 'open');
 
     Livewire::actingAs($admin)->test(SettingsPage::class)
         ->assertSet('serverAccessMode', 'open')
+        ->assertSet('registerAuthMode', 'open')
         ->set('serverAccessMode', 'approved')
         ->call('save')
         ->assertHasNoErrors();
 
     expect(ServerLink::mode())->toBe('approved')
-        ->and(ConsoleAudit::where('action', 'settings.server-access')->count())->toBe(1);
+        ->and(ServerLink::registerAuthMode())->toBe('open')
+        ->and(ConsoleAudit::where('action', 'settings.server-access')->count())->toBe(2)
+        ->and(ConsoleAudit::where('action', 'settings.register-auth')->count())->toBe(1);
 });
 
 it('saves IP matching for signed-out devices and audits the change', function () {
@@ -363,7 +397,8 @@ it('rejects an unknown server access mode', function () {
         ->call('save')
         ->assertHasErrors(['serverAccessMode' => 'in']);
 
-    expect(ServerLink::mode())->toBe('open');
+    expect(ServerLink::mode())->toBe('approved')
+        ->and(Setting::get('server_access_mode'))->toBeNull();
 });
 
 it('warns in settings when the mode needs a link that is missing', function () {
@@ -389,7 +424,17 @@ it('reports the link state in diagnostics', function () {
     $admin = User::factory()->admin()->create();
 
     config(['idesk.server_secret' => '']);
-    expect(app(FleetDiagnostics::class)->report()['server_link']['ok'])->toBeNull();
+    expect(ServerLink::status())->toMatchArray(['needed' => true, 'ok' => false])
+        ->and(app(FleetDiagnostics::class)->report()['server_link'])->toMatchArray([
+            'mode' => 'approved', 'needed' => true, 'ok' => false,
+        ]);
+    Setting::put('server_access_mode', 'open');
+    expect(ServerLink::status()['needed'])->toBeTrue();
+    Setting::put('register_auth_mode', 'open');
+    expect(ServerLink::status())->toMatchArray(['needed' => false, 'ok' => null])
+        ->and(app(FleetDiagnostics::class)->report()['server_link'])->toMatchArray([
+            'mode' => 'open', 'needed' => false, 'ok' => null,
+        ]);
 
     // Something to enforce and nobody enforcing it.
     linkDevice('100000001')->update(['can_initiate' => false]);

@@ -64,16 +64,16 @@ class ServerLink
 
     public static function mode(): string
     {
-        return Setting::get('server_access_mode', self::MODE_OPEN) === self::MODE_APPROVED
-            ? self::MODE_APPROVED
-            : self::MODE_OPEN;
+        return Setting::get('server_access_mode') === self::MODE_OPEN
+            ? self::MODE_OPEN
+            : self::MODE_APPROVED;
     }
 
     public static function registerAuthMode(): string
     {
         $mode = Setting::get('register_auth_mode');
 
-        return in_array($mode, self::REGISTER_MODES, true) ? $mode : self::MODE_OPEN;
+        return in_array($mode, self::REGISTER_MODES, true) ? $mode : 'strict';
     }
 
     /** Include recycled IDs and briefly retain a floor when an ID is purged. */

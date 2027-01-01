@@ -77,7 +77,17 @@ check_sqlite_owner() {
     echo "SQLite and active sidecars are writable by www-data."
 }
 
+check_startup_modes() {
+    # PID 1 is supervisord, which passes both startup modes to the ID server.
+    docker exec "$container" sh -ec '
+        tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_POLICY_FAIL_CLOSED=Y"
+        tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_REGISTER_AUTH_BOOT=strict"
+    '
+    echo "Approved access and strict registration verified at startup."
+}
+
 wait_ready
+check_startup_modes
 check_sqlite_owner
 if [[ -n ${EXPECTED_SERVER_REF:-} ]]; then
     test "$(docker exec "$container" printenv IDESK_SERVER_REF)" = "$EXPECTED_SERVER_REF"
@@ -378,13 +388,13 @@ check_local_relay
 [[ "$instance_before" != "$(docker exec "$container" cat /data/relay-local/instance_uid)" ]]
 check_bridges
 [[ "$before" == "$(docker exec "$container" cat /data/idesk-server/id_ed25519.pub)" ]]
-# PID 1 is supervisord, which passes the approval setting to the ID server.
-docker exec "$container" sh -ec 'tr "\000" "\n" </proc/1/environ | grep -qx "IDESK_POLICY_FAIL_CLOSED=Y"'
+check_startup_modes
 docker exec -i -u www-data "$container" php <<'PHP'
 <?php
     $db = new PDO("sqlite:/data/idesk.sqlite");
     $peer = new PDO("sqlite:/data/idesk-server/db_v2.sqlite3");
     if ($db->query("SELECT COUNT(*) FROM pending_server_restores")->fetchColumn() != 0
+        || $db->query("SELECT value FROM settings WHERE key='server_access_mode'")->fetchColumn() !== 'approved'
         || $db->query("SELECT COUNT(*) FROM users WHERE browser_session_version IS NOT NULL AND account_uid IS NOT NULL AND must_change_password=0 AND name='Before backup'")->fetchColumn() != 1
         || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE name='after_backup'")->fetchColumn() != 0
         || $peer->query("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='peer'")->fetchColumn() != 1

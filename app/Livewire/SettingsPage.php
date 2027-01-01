@@ -60,7 +60,7 @@ class SettingsPage extends Component
     public bool $originalClient = false;
 
     /** Whether the sign-in page links to the published client downloads. */
-    public bool $downloadsOnLogin = true;
+    public bool $downloadsOnLogin = false;
 
     private const RETENTION_FIELDS = [
         'sessions' => 'logRetentionSessionsDays',
@@ -105,11 +105,11 @@ class SettingsPage extends Component
     public bool $serverIpMatch = false;
 
     /** Who may use the ID server (issue #81): ServerLink::MODE_OPEN or MODE_APPROVED. */
-    public string $serverAccessMode = ServerLink::MODE_OPEN;
+    public string $serverAccessMode = ServerLink::MODE_APPROVED;
 
-    public string $registerAuthMode = ServerLink::MODE_OPEN;
+    public string $registerAuthMode = 'strict';
 
-    public string $relayTicketMode = 'optional';
+    public string $relayTicketMode = 'required';
 
     public bool $twoFactorRequired = false;
 
@@ -258,6 +258,8 @@ class SettingsPage extends Component
     public int $emailTrustedDeviceDays = 30;
 
     public bool $saved = false;
+
+    public bool $serverDefaultsRestored = false;
 
     public string $pruneResult = '';
 
@@ -462,9 +464,26 @@ class SettingsPage extends Component
         };
     }
 
+    public function restoreServerDefaults(): void
+    {
+        $this->authorizeConsole('setting', 'rw');
+        $this->tab = 'server';
+        $this->resetValidation();
+        $this->saved = $this->serverDefaultsRestored = false;
+
+        if (! $this->saveServerSettings(iceServers: '', writeGroup: true, restore: true)) {
+            $this->addError('idServer', __('relays.id_conflict'));
+
+            return;
+        }
+
+        $this->saved = $this->serverDefaultsRestored = true;
+    }
+
     public function save(): void
     {
         $this->authorizeConsole('setting', 'rw');
+        $this->saved = $this->serverDefaultsRestored = false;
         $actor = auth()->user();
 
         try {
@@ -576,7 +595,7 @@ class SettingsPage extends Component
         }
 
         $this->idServer = trim($this->idServer);
-        if (! $this->saveServerIdentity()) {
+        if (! $this->saveServerSettings($replaceIceServers ? $iceServers : null, $groupChanged)) {
             $this->tab = 'server';
             $this->addError('idServer', __('relays.id_conflict'));
 
@@ -586,15 +605,6 @@ class SettingsPage extends Component
         if (! app(RelayPool::class)->migrated()) {
             $this->saveLegacyRelays();
         }
-        Setting::put('online_window', (string) $this->onlineWindow);
-        Setting::put('rdgen_url', rtrim($this->rdgenUrl, '/'));
-        // A blank legacy field keeps the existing handler when other settings are saved.
-        if (! $this->originalClient || trim($this->clientUrlScheme) !== '') {
-            $scheme = ClientLink::normalize($this->clientUrlScheme) ?: ClientLink::DEFAULT;
-            Setting::put(ClientLink::SETTING, $scheme);
-            $this->displayClientScheme($scheme);
-        }
-        Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
         if ($actor->consoleAllows('audit', 'rw')) {
             DB::transaction(function () {
                 $settings = $this->retentionForm();
@@ -605,29 +615,6 @@ class SettingsPage extends Component
                 }
             });
             $this->prunePreview = null;
-        }
-        Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
-        Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
-        Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
-        Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
-        Setting::put(IceServers::SETTING_PUBLIC_STUN, $this->webClientPublicStun ? '1' : '0');
-        Setting::put(IceServers::SETTING_RELAY_ONLY, $this->webClientWebRtcRelayOnly ? '1' : '0');
-        if ($replaceIceServers) {
-            Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $iceServers);
-            $this->webClientIceServersSet = $iceServers !== '';
-            $this->webClientIceServers = '';
-            $this->clearWebClientIceServers = false;
-        }
-        if ($groupChanged) {
-            Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
-        }
-        if ($this->serverAccessMode !== ServerLink::mode()) {
-            Setting::put('server_access_mode', $this->serverAccessMode);
-            ConsoleAudit::record('settings.server-access', 'Server access set to '.$this->serverAccessMode, 'settings', null);
-        }
-        if ($this->serverIpMatch !== ServerLink::ipMatch()) {
-            Setting::put('server_ip_match', $this->serverIpMatch ? '1' : '0');
-            ConsoleAudit::record('settings.server-ip-match', 'Signed-out devices '.($this->serverIpMatch ? 'identified' : 'not identified').' by IP address', 'settings', null);
         }
         Setting::put('two_factor_required', $this->twoFactorRequired ? '1' : '0');
         Setting::put('two_factor_required_admins', $this->twoFactorRequiredAdmins ? '1' : '0');
@@ -1005,40 +992,119 @@ class SettingsPage extends Component
         return $query->get(['id', 'name']);
     }
 
-    /** Serialize ID-port changes with relay edits, including a concurrent enable of native WS. */
-    private function saveServerIdentity(): bool
+    private function loadServerDefaults(): void
     {
-        return DB::transaction(function () {
+        $this->reset(
+            'idServer', 'webClientWebRtc', 'requireDeviceApproval', 'autoApproveSignedIn',
+            'defaultDeviceGroupId', 'newDevicesIncomingOnly', 'registerAuthMode',
+            'relayTicketMode', 'serverAccessMode', 'serverIpMatch',
+        );
+        $this->publicKey = Setting::server('public_key');
+        $this->rdgenUrl = rtrim((string) config('idesk.rdgen_url'), '/');
+        $this->displayClientScheme(ClientLink::DEFAULT);
+        $this->webClientPublicStun = (bool) config('idesk.webclient_public_stun', true);
+        $this->webClientWebRtcRelayOnly = (bool) config('idesk.webclient_webrtc_relay_only', false);
+        $this->downloadsOnLogin = (bool) config('idesk.downloads_on_login');
+        $this->onlineWindow = (int) (config('idesk.online_window') ?: 60);
+    }
+
+    /** Serialize ID-port changes with relay edits, including a concurrent enable of native WS. */
+    private function saveServerSettings(?string $iceServers, bool $writeGroup, bool $restore = false): bool
+    {
+        return DB::transaction(function () use ($iceServers, $writeGroup, $restore) {
             $pool = app(RelayPool::class);
             $migrated = $pool->lock() > 0;
             if ($migrated) {
-                $port = RelayNodeValidation::idPort($this->idServer);
-                if ($port !== RelayNodeValidation::idPort() && RelayNode::where('native_ws_enabled', true)
+                $port = RelayNodeValidation::idPort($restore ? '' : $this->idServer);
+                if (($restore || $port !== RelayNodeValidation::idPort()) && RelayNode::where('native_ws_enabled', true)
                     ->whereIn('advertise_port', [$port, $port - 1])->exists()) {
                     return false;
                 }
             }
-            Setting::put('id_server', $this->idServer);
-            if (Setting::bundledServerKey() === '') {
+
+            if ($restore) {
+                $this->loadServerDefaults();
+            } elseif (Setting::bundledServerKey() === '') {
                 Setting::put('public_key', trim($this->publicKey));
             }
-            if ($this->registerAuthMode !== ServerLink::registerAuthMode()) {
-                Setting::put('register_auth_mode', $this->registerAuthMode);
-                ConsoleAudit::record('settings.register-auth', 'Device registration set to '.$this->registerAuthMode, 'settings', null);
-            }
-            if ($this->relayTicketMode !== RelayNodeManager::ticketMode()) {
-                Setting::put('relay_ticket_mode', $this->relayTicketMode);
-                if ($migrated) {
-                    // A relay must ACK the new mode before it can rejoin the published pool.
-                    RelayNode::query()->whereIn('kind', ['embedded', 'managed'])
-                        ->increment('config_version', 1, ['applied_version' => null]);
-                    $pool->bump();
-                }
-                ConsoleAudit::record('settings.relay-ticket', 'Relay tickets set to '.$this->relayTicketMode, 'settings', null);
+
+            Setting::put('id_server', $this->idServer);
+            $this->saveServerOptions($iceServers, $writeGroup);
+            $this->saveServerPolicies($pool, $migrated, $restore);
+            if ($restore) {
+                ConsoleAudit::record('settings.update', 'Server settings restored to defaults', 'settings', null);
             }
 
             return true;
         });
+    }
+
+    private function saveServerOptions(?string $iceServers, bool $writeGroup): void
+    {
+        Setting::put('online_window', (string) $this->onlineWindow);
+        Setting::put('rdgen_url', rtrim($this->rdgenUrl, '/'));
+        // A blank legacy field keeps the existing handler when other settings are saved.
+        if (! $this->originalClient || trim($this->clientUrlScheme) !== '') {
+            $scheme = ClientLink::normalize($this->clientUrlScheme) ?: ClientLink::DEFAULT;
+            Setting::put(ClientLink::SETTING, $scheme);
+            $this->displayClientScheme($scheme);
+        }
+        Setting::put('downloads_on_login', $this->downloadsOnLogin ? '1' : '0');
+        Setting::put('require_device_approval', $this->requireDeviceApproval ? '1' : '0');
+        Setting::put(DeviceEnrollment::SETTING_AUTO_APPROVE, $this->autoApproveSignedIn ? '1' : '0');
+        Setting::put(DeviceEnrollment::SETTING_NEW_INCOMING_ONLY, $this->newDevicesIncomingOnly ? '1' : '0');
+        Setting::put(IceServers::SETTING_WEB_CLIENT, $this->webClientWebRtc ? '1' : '0');
+        Setting::put(IceServers::SETTING_PUBLIC_STUN, $this->webClientPublicStun ? '1' : '0');
+        Setting::put(IceServers::SETTING_RELAY_ONLY, $this->webClientWebRtcRelayOnly ? '1' : '0');
+        if ($iceServers !== null) {
+            Setting::put(IceServers::SETTING_WEB_CLIENT_SERVERS, $iceServers);
+            $this->webClientIceServersSet = $iceServers !== '';
+            $this->webClientIceServers = '';
+            $this->clearWebClientIceServers = false;
+        }
+        if ($writeGroup) {
+            Setting::put(DeviceEnrollment::SETTING_DEFAULT_GROUP, (string) $this->defaultDeviceGroupId);
+        }
+    }
+
+    private function saveServerPolicies(RelayPool $pool, bool $migrated, bool $restore): void
+    {
+        $registrationChanged = $this->registerAuthMode !== ServerLink::registerAuthMode();
+        $ticketsChanged = $this->relayTicketMode !== RelayNodeManager::ticketMode();
+        $accessChanged = $this->serverAccessMode !== ServerLink::mode();
+        $ipMatchChanged = $this->serverIpMatch !== ServerLink::ipMatch();
+
+        if ($restore || $registrationChanged) {
+            Setting::put('register_auth_mode', $this->registerAuthMode);
+        }
+        if ($restore || $ticketsChanged) {
+            Setting::put('relay_ticket_mode', $this->relayTicketMode);
+        }
+        if ($restore || $accessChanged) {
+            Setting::put('server_access_mode', $this->serverAccessMode);
+        }
+        if ($restore || $ipMatchChanged) {
+            Setting::put('server_ip_match', $this->serverIpMatch ? '1' : '0');
+        }
+
+        if ($registrationChanged) {
+            ConsoleAudit::record('settings.register-auth', 'Device registration set to '.$this->registerAuthMode, 'settings', null);
+        }
+        if ($ticketsChanged) {
+            if ($migrated) {
+                // A relay must ACK the new mode before it can rejoin the published pool.
+                RelayNode::query()->whereIn('kind', ['embedded', 'managed'])
+                    ->increment('config_version', 1, ['applied_version' => null]);
+                $pool->bump();
+            }
+            ConsoleAudit::record('settings.relay-ticket', 'Relay tickets set to '.$this->relayTicketMode, 'settings', null);
+        }
+        if ($accessChanged) {
+            ConsoleAudit::record('settings.server-access', 'Server access set to '.$this->serverAccessMode, 'settings', null);
+        }
+        if ($ipMatchChanged) {
+            ConsoleAudit::record('settings.server-ip-match', 'Signed-out devices '.($this->serverIpMatch ? 'identified' : 'not identified').' by IP address', 'settings', null);
+        }
     }
 
     private function saveLegacyRelays(): void

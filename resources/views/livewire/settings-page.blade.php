@@ -24,7 +24,7 @@
 
     @if ($saved)
         <div class="alert alert-success py-2" wire:poll.4s="$set('saved', false)">
-            <i class="ri-check-line me-1"></i>{{ __('settings.settings_saved') }}
+            <i class="ri-check-line me-1"></i>{{ $serverDefaultsRestored ? __('settings.server_defaults_restored') : __('settings.settings_saved') }}
         </div>
     @endif
 
@@ -252,7 +252,14 @@
                                         @if ($canManageSettings && $serverLink['ok'] === false) {{ __('settings.needs_cortendesk_server_1_1') }} @endif
                                     </div>
                                 </div>
-                                <button type="submit" class="btn btn-primary" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('settings.save_settings') }}</button>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <button type="submit" class="btn btn-primary" @disabled(! $canManageSettings)><i class="ri-save-line me-1"></i>{{ __('settings.save_settings') }}</button>
+                                    <button type="button" class="btn btn-outline-secondary" @disabled(! $canManageSettings)
+                                            wire:click="restoreServerDefaults" wire:confirm="{{ __('settings.restore_server_defaults_confirm') }}"
+                                            wire:loading.attr="disabled">
+                                        {{ __('settings.restore_server_defaults') }}
+                                    </button>
+                                </div>
                             </form>
                         </div>
                     </div>

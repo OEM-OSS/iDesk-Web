@@ -45,6 +45,15 @@ it('binds an external console only after preflight and keeps its id across resta
         ->and(trim(Artisan::output()))->toMatch('/^existing:[a-f0-9]{64}:'.$id.'$/');
 });
 
+it('starts with approved access and strict registration before either mode has been saved', function () {
+    config(['idesk.embedded_server' => false]);
+    expect(Setting::get('server_access_mode'))->toBeNull()
+        ->and(Setting::get('register_auth_mode'))->toBeNull();
+
+    $this->artisan('idesk:apply-server-restore --print-startup-modes')
+        ->expectsOutput('approved:strict')->assertSuccessful();
+});
+
 it('reads the active approval mode at server startup', function () {
     config(['idesk.embedded_server' => false]);
     foreach (['approved', 'open'] as $mode) {

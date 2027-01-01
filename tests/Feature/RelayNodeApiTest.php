@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\SettingsPage;
+use App\Models\ConsoleAudit;
 use App\Models\RelayNode;
 use App\Models\RelayNodeCredential;
 use App\Models\RelaySession;
@@ -43,31 +44,54 @@ it('invalidates managed config ETags and updates embedded and external ticket mo
     app(RelayNodeMigration::class)->migrate();
     $embedded = RelayNode::where('kind', 'embedded')->sole();
     $before = $embedded->config_version;
+    $embedded->update(['applied_version' => $before]);
     $this->postJson('/api/relay-node/register', $this->registration, $this->authHeaders)
-        ->assertOk()->assertJsonPath('relay_ticket_mode', 'optional')->assertJsonPath('config_version', 1);
+        ->assertOk()->assertJsonPath('relay_ticket_mode', 'required')->assertJsonPath('config_version', 1);
     $this->getJson('/api/relay-node/config', $this->ackHeaders)->assertStatus(304);
+    expect($this->node->refresh()->applied_version)->toBe(1)
+        ->and($this->manager->configuration($embedded)['relay_ticket_mode'])->toBe('required');
     $version = (int) Setting::get(RelayPool::VERSION);
     $settings = Livewire::actingAs(User::factory()->admin()->create())->test(SettingsPage::class)
-        ->assertSet('registerAuthMode', 'open')->assertSet('relayTicketMode', 'optional')
-        ->set('registerAuthMode', 'strict')->set('relayTicketMode', 'required')
+        ->assertSet('registerAuthMode', 'strict')->assertSet('relayTicketMode', 'required')
+        ->assertSet('serverAccessMode', 'approved')
+        ->set('registerAuthMode', 'approved')->set('relayTicketMode', 'optional')
         ->call('save')->assertHasNoErrors();
     expect((int) Setting::get(RelayPool::VERSION))->toBeGreaterThan($version)
+        ->and(Setting::get('relay_ticket_mode'))->toBe('optional')
+        ->and(ConsoleAudit::where('action', 'settings.relay-ticket')->count())->toBe(1)
         ->and($this->node->refresh()->applied_version)->toBeNull()
         ->and($embedded->refresh()->config_version)->toBe($before + 1)
-        ->and($this->manager->configuration($embedded)['relay_ticket_mode'])->toBe('required')
-        ->and(ServerLink::registerAuthMode())->toBe('strict')
-        ->and(ServerLink::mode())->toBe('open');
+        ->and($embedded->applied_version)->toBeNull()
+        ->and($this->manager->configuration($embedded)['relay_ticket_mode'])->toBe('optional')
+        ->and(ServerLink::registerAuthMode())->toBe('approved')
+        ->and(ServerLink::mode())->toBe('approved');
     $this->getJson('/api/relay-node/config', $this->ackHeaders)->assertOk()
-        ->assertJsonPath('relay_ticket_mode', 'required')->assertJsonPath('config_version', 2);
-    $this->getJson('/api/relay-node/config', [
+        ->assertJsonPath('relay_ticket_mode', 'optional')->assertJsonPath('config_version', 2);
+    $ack = [
         'X-IDesk-Applied-Version' => '2', 'If-None-Match' => '"node-2"',
-    ] + $this->ackHeaders)->assertStatus(304);
+    ] + $this->ackHeaders;
+    $this->getJson('/api/relay-node/config', $ack)->assertStatus(304);
     expect($this->node->refresh()->applied_version)->toBe(2);
+    $embedded->update(['applied_version' => $before + 1]);
+    $version = (int) Setting::get(RelayPool::VERSION);
     $settings->call('save')->assertHasNoErrors();
-    expect($this->node->refresh()->config_version)->toBe(2);
-    $settings->set('relayTicketMode', 'optional')->call('save')->assertHasNoErrors();
+    expect($this->node->refresh()->config_version)->toBe(2)
+        ->and($this->node->applied_version)->toBe(2)
+        ->and($embedded->refresh()->applied_version)->toBe($before + 1)
+        ->and(ConsoleAudit::where('action', 'settings.relay-ticket')->count())->toBe(1);
+    $settings->set('registerAuthMode', 'strict')->set('relayTicketMode', 'required')
+        ->call('save')->assertHasNoErrors();
     expect($this->node->refresh()->config_version)->toBe(3)
-        ->and($this->manager->configuration($embedded->refresh())['relay_ticket_mode'])->toBe('optional');
+        ->and($this->node->applied_version)->toBeNull()
+        ->and($embedded->refresh()->config_version)->toBe($before + 2)
+        ->and($embedded->applied_version)->toBeNull()
+        ->and($this->manager->configuration($embedded)['relay_ticket_mode'])->toBe('required')
+        ->and(Setting::get('relay_ticket_mode'))->toBe('required')
+        ->and(Setting::get('register_auth_mode'))->toBe('strict')
+        ->and((int) Setting::get(RelayPool::VERSION))->toBeGreaterThan($version)
+        ->and(ConsoleAudit::where('action', 'settings.relay-ticket')->count())->toBe(2);
+    $this->getJson('/api/relay-node/config', $ack)->assertOk()
+        ->assertJsonPath('relay_ticket_mode', 'required')->assertJsonPath('config_version', 3);
 });
 
 it('binds once, checks both identities and invalidates a lost token before rebinding', function () {
