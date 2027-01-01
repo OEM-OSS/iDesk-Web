@@ -4,10 +4,35 @@ use App\Livewire\SettingsPage;
 use App\Models\Role;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\BuildInfo;
 use App\Support\IceServers;
 use Livewire\Livewire;
 
-it('withholds saved ICE values from settings snapshots and limits runtime details to operators', function (string $access) {
+it('hides build and runtime details on settings and diagnostics for every role', function (bool $admin) {
+    config([
+        'idesk.build_version' => '89.78.67', 'idesk.build_channel' => 'release',
+        'idesk.update_check' => true,
+    ]);
+    if ($admin) {
+        $actor = User::factory()->admin()->create();
+    } else {
+        $role = Role::create(['name' => 'Observer', 'permissions' => Role::normalizePermissions(['setting' => 'r'])]);
+        $actor = User::factory()->create(['role_id' => $role->id]);
+    }
+
+    foreach (['/settings', '/diagnostics'] as $page) {
+        $response = $this->actingAs($actor)->get($page)->assertOk()
+            ->assertSee('iDesk')
+            ->assertDontSee(BuildInfo::label())
+            ->assertDontSee('89.78.67')
+            ->assertDontSee(PHP_VERSION)
+            ->assertDontSee(app()->version())
+            ->assertDontSee('rd-about', false);
+        expect($response->getContent())->not->toMatch('~github\.com|OEM-OSS~i');
+    }
+})->with(['administrator' => true, 'read only' => false]);
+
+it('withholds saved ICE values and runtime details from settings snapshots', function (string $access) {
     config(['idesk.build_version' => '89.78.67', 'idesk.server_secret' => '']);
     Setting::put('server_access_mode', 'approved');
     $role = Role::create(['name' => 'Settings access', 'permissions' => Role::normalizePermissions(['setting' => $access])]);
@@ -19,15 +44,15 @@ it('withholds saved ICE values from settings snapshots and limits runtime detail
         ->assertSet('webClientIceServers', '')
         ->assertSet('webClientIceServersSet', true)
         ->assertSee(__('settings.ice_configured'))
+        ->assertDontSee('89.78.67')
+        ->assertDontSee(PHP_VERSION)
+        ->assertDontSee(app()->version())
         ->assertDontSee('private-password')
         ->assertDontSee('private-relay.test');
 
     if ($access === 'r') {
         $component->assertDontSee('wire:model="webClientIceServers"', false)
-            ->assertDontSee('89.78.67')
             ->assertDontSee(__('settings.needs_cortendesk_server_1_1'))
-            ->assertDontSee(PHP_VERSION)
-            ->assertDontSee(app()->version())
             ->set('clearWebClientIceServers', true)
             ->call('save')->assertForbidden();
         expect(Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS))->toBe($servers);
@@ -36,8 +61,6 @@ it('withholds saved ICE values from settings snapshots and limits runtime detail
     }
 
     $component->assertSee('wire:model="webClientIceServers"', false)
-        ->assertSee('89.78.67')
-        ->assertSee(PHP_VERSION)
         ->call('save')->assertHasNoErrors();
     expect(Setting::get(IceServers::SETTING_WEB_CLIENT_SERVERS))->toBe($servers);
 

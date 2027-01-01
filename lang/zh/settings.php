@@ -2,7 +2,6 @@
 
 return [
     '0_keeps_logs_forever' => '单档填 0 可永久保留该档日志。',
-    'about' => '关于',
     'above_as_fallback' => '作为后备。',
     'account_with_no_email_address' => '没有邮箱地址的账户，或 SMTP 发生故障时，仅凭密码即可登录——中继故障不能把所有人都锁在门外。',
     'add_relay' => '添加中继',
@@ -95,7 +94,6 @@ return [
     'issuer_url' => '颁发者 URL。',
     'key' => 'Key',
     'label_for_login_page_button' => '登录页面按钮上的文字。',
-    'laravel' => 'Laravel',
     'leave_off_unless_every_account' => '除非提供商认证的每个账户都应管理此控制台，否则请保持关闭。',
     'let_operators_sign_in_with' => '让操作员通过你的身份提供商登录——Keycloak、Authentik、Entra ID、Okta、Google Workspace 或任何支持 OpenID Connect 的提供商。请在你的提供商处注册此回调 URL：',
     'link_to_client_downloads_on' => '在登录页面显示客户端下载链接',
@@ -135,7 +133,6 @@ return [
     'outbound_email_smtp' => '外发邮件（SMTP）',
     'page_stays_reachable_either_way' => '页面始终可以访问——要撤下某个版本，请取消发布。',
     'pending_accounts_show_under_users' => '待审批的账户会在“用户”中显示为“等待批准”，并提供“批准”操作。',
-    'php' => 'PHP',
     'point_rustdesk_clients_at_this' => '将 iDesk 客户端指向此控制台，位置为',
     'presence_alert_maintenance' => '在线状态告警维护',
     'provider_url' => '提供商 URL',

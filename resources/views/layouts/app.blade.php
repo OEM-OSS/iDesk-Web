@@ -56,8 +56,6 @@
 
     </div>
 
-    @include('layouts.partials.about-modal')
-
     <script src="{{ \App\Support\Asset::url('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ \App\Support\Asset::url('assets/js/shell.js') }}"></script>
     <script src="{{ \App\Support\Asset::url('assets/js/idesk.js') }}"></script>

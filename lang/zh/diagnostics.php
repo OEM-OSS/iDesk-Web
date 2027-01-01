@@ -1,7 +1,6 @@
 <?php
 
 return [
-    'app_version' => 'iDesk v:version',
     'application' => '应用',
     'bounded_probes_and_fleet_signals' => 'TCP 检查从 Web 服务发起。公网可达性需在外部网络验证。不会自动发送测试邮件。',
     'local_listener' => '容器内 TCP 监听端口为 :port。',

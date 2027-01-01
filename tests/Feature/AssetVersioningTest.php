@@ -76,7 +76,8 @@ it('omits deployment identity from public, authenticated and read-only pages', f
     }
     $admin = User::factory()->admin()->create();
     $this->actingAs($admin)->get('/diagnostics')->assertOk()
-        ->assertSee('test-abcdef123456')->assertSee('private-agent');
+        ->assertDontSee('test-abcdef123456')->assertDontSee('private-channel')
+        ->assertSee('private-agent');
     $this->actingAs($admin)->get('/webclient')->assertOk()->assertDontSee('test-abcdef123456');
 });
 

@@ -2,7 +2,6 @@
 
 return [
     '0_keeps_logs_forever' => 'Set a category to 0 to keep its logs indefinitely.',
-    'about' => 'About',
     'above_as_fallback' => 'above as the fallback.',
     'account_with_no_email_address' => 'An account with no email address, or an SMTP outage, lets the sign-in through on the password alone — a broken relay must not lock everyone out.',
     'add_relay' => 'Add relay',
@@ -95,7 +94,6 @@ return [
     'issuer_url' => 'The issuer URL.',
     'key' => 'Key',
     'label_for_login_page_button' => 'Label for the login-page button.',
-    'laravel' => 'Laravel',
     'leave_off_unless_every_account' => 'Leave off unless every account your provider authenticates should administer this console.',
     'let_operators_sign_in_with' => 'Let operators sign in with your identity provider — Keycloak, Authentik, Entra ID, Okta, Google Workspace or anything else that speaks OpenID Connect. Register this callback URL with your provider:',
     'link_to_client_downloads_on' => 'Link to client downloads on the sign-in page',
@@ -135,7 +133,6 @@ return [
     'outbound_email_smtp' => 'Outbound Email (SMTP)',
     'page_stays_reachable_either_way' => 'page stays reachable either way — unpublish a build to withdraw it.',
     'pending_accounts_show_under_users' => 'Pending accounts show as Awaiting approval under Users, with an Approve action.',
-    'php' => 'PHP',
     'point_rustdesk_clients_at_this' => 'Point iDesk clients at this console under',
     'presence_alert_maintenance' => 'Presence alert maintenance',
     'provider_url' => 'Provider URL',

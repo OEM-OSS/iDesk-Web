@@ -33,10 +33,7 @@
             }
         }
         $checks = [
-            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'],
-                'detail' => isset($report['application']['version'])
-                    ? (\App\Support\BuildInfo::comparable() ? __('diagnostics.app_version', ['version' => $report['application']['version']]) : 'iDesk '.$report['application']['version'])
-                    : 'iDesk'],
+            ['label' => __('diagnostics.application'), 'ok' => $report['application']['ok'], 'detail' => 'iDesk'],
             ['label' => __('diagnostics.database'), 'ok' => $report['database']['ok'], 'detail' => $report['database']['ok'] ? __('diagnostics.query_completed') : __('diagnostics.query_failed')],
             ...$servers,
             ['label' => __('diagnostics.public_api'), 'ok' => $report['services']['api']['ok'], 'detail' => __('diagnostics.route_registered', ['route' => $report['services']['api']['version_route']])],

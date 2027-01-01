@@ -1,6 +1,6 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "oem-oss/idesk-web",
+    "name": "idesk/console",
     "type": "project",
     "description": "iDesk Web console, client API and browser remote desktop.",
     "keywords": ["idesk", "remote-desktop", "laravel"],

@@ -188,37 +188,5 @@
         </ul>
 
     </div>
-
-    @if ($u?->consoleAllows('setting', 'rw'))
-        <div class="rd-sidebar-foot">
-            @php
-                $rdUpgrade = \App\Support\UpdateChecker::upgradeAvailable();
-                // The console has no health probe of its own, so the status line
-                // reports the one signal that is real, the release check, and
-                // says so rather than claiming anything about the servers.
-                $rdChecked = \App\Support\UpdateChecker::latestVersion() !== null;
-            @endphp
-            <div class="rd-sidebar-version">
-                <button type="button" class="rd-sidebar-version-num" data-bs-toggle="modal" data-bs-target="#rd-about"
-                        title="{{ __('nav.about_cortendesk') }}">{{ \App\Support\BuildInfo::label() }}</button>
-                {{-- With the update check off there is nothing to report. With an
-                     upgrade out, the badge says it. --}}
-                @if (\App\Support\UpdateChecker::enabled() && ! $rdUpgrade)
-                    <button type="button" class="rd-sidebar-status {{ $rdChecked ? 'rd-sidebar-status-ok' : 'rd-sidebar-status-unknown' }}"
-                            data-bs-toggle="modal" data-bs-target="#rd-about"
-                            title="{{ __('nav.release_check') }}">
-                        @if ($rdChecked)
-                            <i class="ri-check-line"></i>{{ __('nav.up_to_date') }}
-                        @else
-                            <i class="rd-dot rd-dot-lg"></i>{{ __('nav.release_check_unavailable') }}
-                        @endif
-                    </button>
-                @endif
-                @if ($rdUpgrade)
-                    <span class="rd-shell-badge">{{ __('nav.latest_release', ['version' => $rdUpgrade]) }}</span>
-                @endif
-            </div>
-        </div>
-    @endif
 </div>
 <div class="rd-sidebar-backdrop" data-rd-dismiss="sidebar" aria-hidden="true"></div>

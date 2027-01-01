@@ -1,7 +1,6 @@
 <?php
 
 return [
-    'app_version' => 'iDesk v:version',
     'application' => 'Application',
     'bounded_probes_and_fleet_signals' => 'TCP checks run from the Web service. Verify public access from another network. No test email is sent automatically.',
     'local_listener' => 'Internal TCP listener on port :port.',

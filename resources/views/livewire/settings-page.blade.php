@@ -1056,21 +1056,6 @@
                             </div>
                         </div>
                     @endif
-
-                    @if ($canManageSettings)
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="card-title mb-0">{{ __('settings.about') }}</h5>
-                            </div>
-                            <div class="card-body">
-                                <dl class="rd-deflist">
-                                    <div class="rd-def"><dt>{{ __('common.cortendesk') }}</dt><dd class="rd-mono">{{ \App\Support\BuildInfo::label() }}</dd></div>
-                                    <div class="rd-def"><dt>{{ __('settings.laravel') }}</dt><dd class="rd-mono">{{ app()->version() }}</dd></div>
-                                    <div class="rd-def"><dt>{{ __('settings.php') }}</dt><dd class="rd-mono">{{ PHP_VERSION }}</dd></div>
-                                </dl>
-                            </div>
-                        </div>
-                    @endif
                 </div>
             </div>
         </div>

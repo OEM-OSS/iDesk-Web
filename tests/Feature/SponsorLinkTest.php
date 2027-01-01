@@ -8,15 +8,21 @@ it('keeps the sign-in footer local without a license link', function () {
         ->assertDontSee('AGPL-3.0', false)
         ->assertDontSee('nav.about_license', false)
         ->assertDontSee('idesk-license.txt', false)
-        ->assertDontSee('github.com', false);
+        ->assertDontSee('github.com', false)
+        ->assertDontSee('OEM-OSS', false);
 });
 
-it('shows no repository, sponsor or unconfigured release links', function (bool $admin) {
+it('shows no about dialog, repository, sponsor or release links', function (bool $admin) {
     $user = $admin ? User::factory()->admin()->create() : User::factory()->create();
 
     $this->actingAs($user)->get('/')
         ->assertOk()
+        ->assertDontSee('id="rd-about"', false)
+        ->assertDontSee('data-bs-target="#rd-about"', false)
         ->assertDontSee('github.com', false)
+        ->assertDontSee('OEM-OSS', false)
+        ->assertDontSee('Marc Pope')
+        ->assertDontSee('CortenDesk')
         ->assertDontSee('AGPL-3.0', false)
         ->assertDontSee('nav.about_license', false)
         ->assertDontSee('idesk-license.txt', false)
